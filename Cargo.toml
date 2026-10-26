@@ -1,0 +1,11 @@
+[package]
+name = "safenum"
+version = "0.0.1"
+edition = "2024"
+description = "Exact fixed-point arithmetic for safety-critical systems (placeholder release; no API yet)"
+license = "MIT"
+repository = "https://github.com/driftsys/safenum"
+homepage = "https://github.com/driftsys/safenum"
+keywords = ["fixed-point", "no-std", "safety", "embedded"]
+categories = ["no-std", "mathematics", "embedded"]
+readme = "README.md"
