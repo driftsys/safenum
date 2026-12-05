@@ -45,7 +45,7 @@ Proved for all inputs:
 - Error bounds, saturation and monotonicity of both conversions; the round trip
   for all thirty-six pairs of modes.
 - Exactness of the integer operations; error bound of the decimal product; the
-  widening products for every pair of 32-bit operands.
+  widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
 
 Not proved, tested only:
