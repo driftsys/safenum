@@ -1,0 +1,9 @@
+# .primignore — prim's committed escape hatch (gitignore syntax).
+# Paths listed here are left byte-for-byte unchanged by prim.
+# prim is the driftsys connective-tissue formatter: https://github.com/driftsys/prim
+
+# git-std generates CHANGELOG.md; prim must not reflow generated content.
+CHANGELOG.md
+
+# Upstream licence text is carried without reformatting.
+LICENSE

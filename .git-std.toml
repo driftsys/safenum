@@ -1,0 +1,35 @@
+#:schema https://driftsys.github.io/git-std/schemas/v1/git-std.schema.json
+# git-std configuration: conventional commits, semver, changelog, hooks.
+# See https://github.com/driftsys/git-std.
+
+scheme = "semver"
+strict = true
+
+scopes = [
+  "dec",
+  "fx",
+  "convert",
+  "rounding",
+  "proofs",
+  "docs",
+  "ci",
+  "hooks",
+  "deps",
+  "repo",
+]
+types = [
+  "feat",
+  "fix",
+  "docs",
+  "style",
+  "refactor",
+  "perf",
+  "test",
+  "chore",
+  "ci",
+  "build",
+  "revert",
+]
+
+[versioning]
+tag_prefix = "v"
