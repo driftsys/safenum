@@ -80,7 +80,7 @@ a run-time value (`checked_div`, `checked_div_to`, `checked_div_int`) divide.
 | Grid       | `tests/grid.rs`       | a second `i128` reference over every `D`, every `F` and the extreme parameter combinations, with error bounds, saturation and monotonicity asserted per sample; the round-trip theorem on every `D`/`F` pair |
 | Exhaustive | `tests/exhaustive.rs` | full enumeration on small ranges; the `Dec32<2>` to `Fx32<24>` round trip for every value and mode pair; every short text through the parser                                                                 |
 | Proof      | `proofs/mod.rs`       | Kani, for the working pair `Dec32<2>` and `Fx32<24>`: no panic, saturation, monotonicity, error bounds, round trip                                                                                           |
-| Mutation   | `just mutants`        | every mutant of `src/` is caught by the tests                                                                                                                                                                |
+| Mutation   | `just mutants`        | every non-equivalent mutant of `src/` is caught by the tests                                                                                                                                                 |
 
 ## Documentation
 

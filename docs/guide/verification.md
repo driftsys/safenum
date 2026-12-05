@@ -12,7 +12,7 @@ names the specific tests and proofs behind each operation.
 | Grid       | `tests/grid.rs`       | A second, independently written 128-bit reference, over every `D`, every `F` and the extreme combinations of three-format operations |
 | Exhaustive | `tests/exhaustive.rs` | Every input on small ranges: all 16-bit by 8-bit divisions, all short texts for the parser, a whole format for the round trip        |
 | Proof      | `proofs/mod.rs`       | Kani model checking: for chosen formats, a property holds for every 32-bit input                                                     |
-| Mutation   | `just mutants`        | Every single-token change to the source is detected by the tests                                                                     |
+| Mutation   | `just mutants`        | Every single-token change to the source that can alter a result is detected by the tests                                             |
 
 ## Two references, not one
 
@@ -44,7 +44,8 @@ Proved for all inputs:
   shift and every mode.
 - Error bounds, saturation and monotonicity of both conversions; the round trip
   for all thirty-six pairs of modes.
-- Exactness of the integer operations; error bound of the decimal product.
+- Exactness of the integer operations; error bound of the decimal product; the
+  widening products for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
 
 Not proved, tested only:

@@ -30,9 +30,10 @@ Evidence comes in five layers. Each page names the specific items.
   operations, with error bounds, saturation direction and monotonicity asserted
   on every sample.
 - **`tests/exhaustive.rs`**: full enumeration on small ranges.
-- **`proofs/mod.rs`**: Kani harnesses for the working pair `Dec32<2>` and
-  `Fx32<24>`. Kani proves each stated property for every input of that
-  instantiation; other instantiations rely on the tests.
+- **`proofs/mod.rs`**: Kani harnesses, mostly for the working pair `Dec32<2>`
+  and `Fx32<24>`. Kani proves each property for every input of the domain its
+  harness states (all `i32` or `i64` values unless the harness says 8-bit,
+  16-bit or short texts); other instantiations rely on the tests.
 
 An out-of-range `D` or `F` is rejected when code is generated: `cargo build` and
 `cargo test` report it, `cargo check` alone does not.

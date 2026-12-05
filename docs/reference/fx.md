@@ -43,7 +43,10 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
 - **Intermediates**: the product `|a * b| <= 2^62` and the shifted numerator
-  `|a << F| <= 2^61` are held in `i64`. No 128-bit arithmetic.
+  `|a << F| <= 2^61` are held in `i64`. No 128-bit arithmetic. In
+  `checked_div_to` the scaled numerator is formed with a checked multiplication
+  (it may be exactly `i64::MIN`; beyond that the result is `None`), and a scaled
+  divisor is at most `2^61` in magnitude.
 - **Cost**: every division by `2^k` is a shift and a mask (`shr_round`); only
   `checked_div`, `checked_div_to` and `checked_div_int` perform a 64-bit
   division.
@@ -55,9 +58,9 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 - Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
   the exact product and the next value, clamped), `fx24_checked_mul_consistent`,
   `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
-  `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact`,
-  `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`, `fx24_div_int_total`,
-  `fx_div_to_total`.
+  `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both
+  forms, widening path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
+  `fx24_div_int_total`, `fx_div_to_total`.
 - Limit: for `checked_div` and `checked_div_to`, Kani proves the absence of
   panic and the zero divisor case only (`fx24_div_total`, `fx_div_to_total`).
   Its rounding and its range check are established by the unit, oracle, grid and

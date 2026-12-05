@@ -25,8 +25,10 @@ there is in range, when the way back rounds to nearest and
 - `10^D < 2^F`, if the way there rounds to nearest, or
 - `2 * 10^D <= 2^F`, if the way there uses a directed mode.
 
-`D = 0` is exact in both directions for every `F`. The condition is sharp: for
-`10^D > 2^F` two decimals share a binary value.
+`D = 0` is exact in both directions for every `F`. The first condition cannot be
+weakened: for `10^D > 2^F` two decimals share a binary value. Below the second,
+a directed way there can lose a step: `Dec32<2>` 0.03 through `Fx32<7>` with
+`Floor` comes back as 0.02.
 
 ## Working pair: Dec32\<2\> to Fx32\<24\>
 
@@ -51,7 +53,7 @@ there is in range, when the way back rounds to nearest and
   `grid_roundtrip_all_formats` (the round-trip conditions on all 310 pairs),
   `grid_roundtrip_needs_the_condition`, `grid_roundtrip_from_binary` (the mirror
   statement, starting from binary).
-- Exhaustive tests `dec2_fx24_roundtrip` (every value, every mode pair),
-  `dec1_to_fx8_window`.
+- Exhaustive tests `dec2_fx24_roundtrip` (every non-saturating value, every mode
+  pair), `dec1_to_fx8_window`.
 - `compile_fail` doctests: `saturating_to_fx::<31>` and `checked_to_fx::<31>` do
   not compile.

@@ -45,11 +45,16 @@ nearest modes and differ only on an exact tie.
 
 ## Internal kernels
 
-Not public; every rounding operation of the crate goes through one of them.
+Not public. Every rounding operation of the crate goes through `div_round`
+(run-time divisor of either sign) or directly through one of the two specialised
+kernels.
 
 - `div_round_pos(n, d, mode)`: `div_round` for a divisor known to be positive.
-  Used with the compile-time constant `10^D`, which the compiler turns into a
-  multiplication.
+  Called directly with the compile-time constant `10^D`, which the compiler
+  turns into a multiplication, and by `div_round` for a positive run-time
+  divisor.
+- `div_round_neg(n, d, mode)`: the negative-divisor branch of `div_round`, on
+  unsigned magnitudes.
 - `shr_round(n, k, mode)`: `round(n / 2^k, mode)` with a shift and a mask, for
   `k <= 62`. Proved equal to `div_round(n, 2^k, mode)` for every `i64` dividend
   by harness `shr_round_is_div_round`, and tested for every shift by

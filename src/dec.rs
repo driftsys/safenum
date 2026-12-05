@@ -281,7 +281,9 @@ impl<const D: u32> Dec32<D> {
     /// Nothing is rounded: text with more than `D` fractional digits is an
     /// error, fewer are padded with zeros. No `+`, exponent, separator or
     /// surrounding space is accepted. Every string produced by `Display` is
-    /// read back to the same value.
+    /// read back to the same value. Leading zeros and a negative zero are
+    /// accepted (`"007.5"`, `"-0"`), so a text that parses is not always
+    /// the one `Display` would write.
     ///
     /// ```
     /// use safenum::{Dec32, ParseDecError};
@@ -292,6 +294,11 @@ impl<const D: u32> Dec32<D> {
     /// assert_eq!(LIMIT.raw(), 13050);
     /// assert_eq!("-0.07".parse(), Ok(Dec32::<2>::from_raw(-7)));
     /// assert_eq!(Dec32::<2>::parse("1.234"), Err(ParseDecError::TooManyDigits));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // D = 10 is out of range here too.
+    /// let _ = safenum::Dec32::<10>::parse("1");
     /// ```
     pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
         let () = Self::SCALE_OK;
@@ -309,7 +316,7 @@ impl<const D: u32> Dec32<D> {
         let mut mag: i64 = 0;
         let mut int_digits = false;
         while let [b @ b'0'..=b'9', rest @ ..] = bytes {
-            // mag <= 2^31 here: the next value stays below 2^35.
+            // mag <= 2^31 + 1 here: the next value stays below 2^35.
             mag = mag * 10 + (*b - b'0') as i64;
             if mag > CAP {
                 mag = CAP + 1;
@@ -399,8 +406,8 @@ impl<const D: u32> Default for Dec32<D> {
 }
 
 /// Exact decimal text: sign, integer part, and exactly `D` fractional digits
-/// (`-12.34`, `0.05`, `7` for `D = 0`). Width, fill and precision flags of
-/// the formatter are ignored.
+/// (`-12.34`, `0.05`, `7` for `D = 0`). Every formatter flag is ignored:
+/// width, fill, precision and `+`.
 impl<const D: u32> fmt::Display for Dec32<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs() as u64;
