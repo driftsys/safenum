@@ -1,21 +1,23 @@
-# Fx\<F\>::to_dec::\<D\>
+# Fx32\<F\>::to_dec::\<D\>
 
-`fn to_dec<const D: u32>(self, mode: Rounding) -> Dec<D>`
+`fn to_dec<const D: u32>(self, mode: Rounding) -> Dec32<D>`
 
 - **Domain**: any `raw: i32`; `F <= 30` and `D <= 9`, both enforced at build
   time.
 - **Result**: `raw' = sat(round(raw * 10^D / 2^F, mode))`.
-- **Saturation**: possible only when `10^D > 2^F`; the result is then `Dec::MIN`
-  or `Dec::MAX` on the side of the input's sign.
+- **Saturation**: possible only when `10^D > 2^F`; the result is then
+  `Dec32::MIN` or `Dec32::MAX` on the side of the input's sign.
 - **Error when not saturated**, in units of the value: `Floor` and `Trunc` less
   than `10^-D`; nearest modes at most `0.5 * 10^-D`.
 - **Intermediates**: `|raw * 10^D| <= 2^31 * 10^9 < 2^61`, all in `i64`.
 
-## Working pair: Fx\<24\> to Dec\<2\>
+## Working pair: Fx32\<24\> to Dec32\<2\>
 
 Never saturates (`100 < 2^24`).
 
 ## Checked by
 
 - Harnesses `fx24_to_dec2_bound`, `dec2_fx24_roundtrip`.
-- Tests `to_dec` (five `D`/`F` pairs), `dec2_fx24_roundtrip_identity`.
+- Unit test `to_dec_known_values` in `src/fx.rs`.
+- Tests `fx8_rounding_window`, `to_dec` (five `D`/`F` pairs),
+  `dec2_fx24_roundtrip_identity`.

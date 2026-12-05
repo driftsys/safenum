@@ -1,19 +1,19 @@
-//! Exact fixed-point and decimal arithmetic for vehicle signals.
+//! Exact fixed-point and decimal arithmetic for safety-critical systems.
 //!
 //! Two types, no implicit change of base:
 //!
-//! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`.
-//! * [`Fx<F>`]: binary, `value = raw * 2^-F`.
+//! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`, `D <= 9`.
+//! * [`Fx32<F>`]: binary, `value = raw * 2^-F`, `F <= 30`.
 //!
-//! Every crossing is a named function ([`Dec32::to_fx`], [`Fx::to_dec`]) with a
-//! documented error bound and an explicit [`Rounding`] mode.
+//! Every crossing is a named function ([`Dec32::to_fx`], [`Fx32::to_dec`])
+//! with a documented error bound and an explicit [`Rounding`] mode.
 //!
 //! Convention: the sign bit counts in the integer part (as in the `fixed`
-//! crate), so `Fx<24>` is "Q8.24" and `Fx<16>` is "Q16.16". In ARM `Qm.n`
-//! notation the sign is extra, so ARM Q15.16 equals `Fx<16>`.
+//! crate), so `Fx32<24>` is "Q8.24" and `Fx32<16>` is "Q16.16". In ARM `Qm.n`
+//! notation the sign is extra, so ARM Q15.16 equals `Fx32<16>`.
 //!
 //! ```
-//! use safenum::{Dec32, Fx, Rounding};
+//! use safenum::{Dec32, Fx32, Rounding};
 //!
 //! // 12.34 as an exact decimal with two digits.
 //! let speed = Dec32::<2>::from_raw(1234);
@@ -22,8 +22,8 @@
 //! assert_eq!(speed.round_to_int(Rounding::NearestTiesEven), 12);
 //!
 //! // Cross to binary Q8.24 for a computation, then come back.
-//! let x: Fx<24> = speed.to_fx(Rounding::NearestTiesEven);
-//! let half = Fx::<24>::from_raw(1 << 23);
+//! let x: Fx32<24> = speed.to_fx(Rounding::NearestTiesEven);
+//! let half = Fx32::<24>::from_raw(1 << 23);
 //! let y = x.saturating_mul(half, Rounding::NearestTiesEven);
 //! let out: Dec32<2> = y.to_dec(Rounding::NearestTiesEven);
 //! assert_eq!(out.raw(), 617); // 6.17
@@ -50,7 +50,7 @@ mod rounding;
 
 pub use convert::{div_round, sat_i32};
 pub use dec::Dec32;
-pub use fx::Fx;
+pub use fx::Fx32;
 pub use rounding::Rounding;
 
 #[cfg(kani)]

@@ -8,7 +8,7 @@ Instructions for AI coding agents working in this repository.
 [`safeio`](https://github.com/driftsys/safeio).
 
 Rust 2024, `no_std`, no dependency, no `unsafe`, no floating point, no panic in
-the public API. Two types (`Dec<D>` decimal, `Fx<F>` binary) and explicit,
+the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and explicit,
 bounded conversions between them. Every rounding operation takes a `Rounding`
 mode and goes through `div_round` (`src/convert.rs`).
 

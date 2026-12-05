@@ -1,8 +1,8 @@
 use core::fmt;
 
 use crate::{
-    Fx, Rounding,
-    convert::{div_round, sat_i32},
+    Fx32, Rounding,
+    convert::{div_round, div_round_pos, sat_i32},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -12,7 +12,7 @@ use crate::{
 /// `Dec32::<2>::from_raw(1234)` is 12.34.
 ///
 /// Addition, subtraction and comparison are exact. There is no general
-/// multiplication or division between two decimals: go through [`Fx`].
+/// multiplication or division between two decimals: go through [`Fx32`].
 ///
 /// ```compile_fail
 /// // D = 10 is out of range: 10^10 does not fit the conversions' i64 budget.
@@ -132,10 +132,8 @@ impl<const D: u32> Dec32<D> {
     /// Round to an integer number of units (for display), per `mode`.
     /// Never fails: the magnitude of the result cannot exceed that of `raw`.
     pub const fn round_to_int(self, mode: Rounding) -> i32 {
-        match div_round(self.0 as i64, Self::SCALE, mode) {
-            Some(v) => sat_i32(v),
-            None => 0, // unreachable: SCALE > 0 and |raw| <= 2^31
-        }
+        // SCALE >= 1, so the quotient's magnitude is at most |raw|.
+        sat_i32(div_round_pos(self.0 as i64, Self::SCALE, mode))
     }
 
     /// Change the number of decimal digits.
@@ -154,10 +152,8 @@ impl<const D: u32> Dec32<D> {
                 None
             }
         } else {
-            match div_round(self.0 as i64, 10i64.pow(D - D2), mode) {
-                Some(v) => Some(Dec32(sat_i32(v))),
-                None => None, // unreachable: the divisor is positive
-            }
+            let v = div_round_pos(self.0 as i64, 10i64.pow(D - D2), mode);
+            Some(Dec32(sat_i32(v)))
         }
     }
 
@@ -167,14 +163,11 @@ impl<const D: u32> Dec32<D> {
     /// rounded to a multiple of `2^-F` per `mode`, saturating at the `i32`
     /// range. When not saturated, `Floor`/`Trunc` err by less than `2^-F`
     /// and the nearest modes by at most `2^-(F+1)`.
-    pub const fn to_fx<const F: u32>(self, mode: Rounding) -> Fx<F> {
-        let () = Fx::<F>::SCALE_OK;
+    pub const fn to_fx<const F: u32>(self, mode: Rounding) -> Fx32<F> {
+        let () = Fx32::<F>::SCALE_OK;
         // |raw| <= 2^31 and F <= 30, so the shift stays within 2^61.
         let num = (self.0 as i64) << F;
-        match div_round(num, Self::SCALE, mode) {
-            Some(v) => Fx(sat_i32(v)),
-            None => Fx(0), // unreachable: SCALE > 0
-        }
+        Fx32(sat_i32(div_round_pos(num, Self::SCALE, mode)))
     }
 }
 
@@ -441,11 +434,11 @@ mod tests {
 
     #[test]
     fn to_fx_known_values() {
-        let one: Fx<24> = D2::ONE.to_fx(NearestTiesEven);
+        let one: Fx32<24> = D2::ONE.to_fx(NearestTiesEven);
         assert_eq!(one.raw(), 1 << 24);
-        let quarter: Fx<24> = d2(25).to_fx(Floor);
+        let quarter: Fx32<24> = d2(25).to_fx(Floor);
         assert_eq!(quarter.raw(), 1 << 22);
-        let minus_half: Fx<16> = d2(-50).to_fx(Trunc);
+        let minus_half: Fx32<16> = d2(-50).to_fx(Trunc);
         assert_eq!(minus_half.raw(), -(1 << 15));
         // 0.01 * 2^24 = 167772.16
         assert_eq!(d2(1).to_fx::<24>(Floor).raw(), 167_772);
@@ -475,16 +468,16 @@ mod tests {
     fn to_fx_saturates() {
         // Q8.24 holds [-128, 128).
         assert_eq!(d2(12_799).to_fx::<24>(Floor).raw(), 2_147_315_875);
-        assert_eq!(d2(12_800).to_fx::<24>(Floor), Fx::MAX);
-        assert_eq!(d2(-12_800).to_fx::<24>(Floor), Fx::MIN);
-        assert_eq!(d2(-12_801).to_fx::<24>(Floor), Fx::MIN);
-        assert_eq!(D2::MAX.to_fx::<24>(NearestTiesEven), Fx::MAX);
-        assert_eq!(D2::MIN.to_fx::<24>(NearestTiesEven), Fx::MIN);
-        assert_eq!(Dec32::<0>::MAX.to_fx::<30>(Trunc), Fx::MAX);
-        assert_eq!(Dec32::<0>::MIN.to_fx::<30>(Trunc), Fx::MIN);
+        assert_eq!(d2(12_800).to_fx::<24>(Floor), Fx32::MAX);
+        assert_eq!(d2(-12_800).to_fx::<24>(Floor), Fx32::MIN);
+        assert_eq!(d2(-12_801).to_fx::<24>(Floor), Fx32::MIN);
+        assert_eq!(D2::MAX.to_fx::<24>(NearestTiesEven), Fx32::MAX);
+        assert_eq!(D2::MIN.to_fx::<24>(NearestTiesEven), Fx32::MIN);
+        assert_eq!(Dec32::<0>::MAX.to_fx::<30>(Trunc), Fx32::MAX);
+        assert_eq!(Dec32::<0>::MIN.to_fx::<30>(Trunc), Fx32::MIN);
         // F = 0, D = 0 never saturates.
-        assert_eq!(Dec32::<0>::MAX.to_fx::<0>(Floor), Fx::MAX);
-        assert_eq!(Dec32::<0>::MIN.to_fx::<0>(Floor), Fx::MIN);
+        assert_eq!(Dec32::<0>::MAX.to_fx::<0>(Floor), Fx32::MAX);
+        assert_eq!(Dec32::<0>::MIN.to_fx::<0>(Floor), Fx32::MIN);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 mod common;
 use common::{MODES, exact_round, is_rounded_quotient, sat};
-use safenum::{Dec32, Fx, div_round};
+use safenum::{Dec32, Fx32, div_round};
 
 #[test]
 fn div_round_small_range() {
@@ -49,14 +49,14 @@ fn div_round_extremes() {
     }
 }
 
-/// Dec32<2> -> Fx<24> -> Dec32<2> is the identity on the whole non-saturating
+/// Dec32<2> -> Fx32<24> -> Dec32<2> is the identity on the whole non-saturating
 /// range of Q8.24 (|value| < 128), for both nearest modes.
 #[test]
 fn dec2_fx24_roundtrip_identity() {
     use safenum::Rounding::{NearestTiesAway, NearestTiesEven};
     for raw in -12_800i32..=12_799 {
         for mode in [NearestTiesAway, NearestTiesEven] {
-            let fx: Fx<24> = Dec32::<2>::from_raw(raw).to_fx(mode);
+            let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(mode);
             let back: Dec32<2> = fx.to_dec(mode);
             assert_eq!(back.raw(), raw, "{mode:?}");
         }
@@ -68,9 +68,79 @@ fn dec2_fx24_roundtrip_identity() {
 fn dec1_to_fx8_window() {
     for raw in i16::MIN as i32..=i16::MAX as i32 {
         for mode in MODES {
-            let got: Fx<8> = Dec32::<1>::from_raw(raw).to_fx(mode);
+            let got: Fx32<8> = Dec32::<1>::from_raw(raw).to_fx(mode);
             let want = sat(exact_round((raw as i128) << 8, 10, mode));
             assert_eq!(got.raw() as i128, want);
+        }
+    }
+}
+
+/// Every Fx32<4> pair in a 9-bit window: multiply, divide and rescale
+/// against the oracle, all modes.
+#[test]
+fn fx4_mul_div_window() {
+    for a in -256i32..=255 {
+        for b in -256i32..=255 {
+            for mode in MODES {
+                let (x, y) = (Fx32::<4>::from_raw(a), Fx32::<4>::from_raw(b));
+                let want = exact_round((a as i128) * (b as i128), 16, mode);
+                assert_eq!(x.saturating_mul(y, mode).raw() as i128, want);
+                assert_eq!(x.checked_mul(y, mode).map(|v| v.raw() as i128), Some(want));
+                let got = x.checked_div(y, mode).map(|v| v.raw() as i128);
+                if b == 0 {
+                    assert_eq!(got, None);
+                } else {
+                    assert_eq!(got, Some(exact_round((a as i128) << 4, b as i128, mode)));
+                }
+            }
+        }
+    }
+}
+
+/// Every 16-bit value: binary round_to_int, rescale down and to_dec.
+#[test]
+fn fx8_rounding_window() {
+    for raw in i16::MIN as i32..=i16::MAX as i32 {
+        for mode in MODES {
+            let x = Fx32::<8>::from_raw(raw);
+            assert_eq!(
+                x.round_to_int(mode) as i128,
+                exact_round(raw as i128, 256, mode)
+            );
+            let down: Option<Fx32<3>> = x.checked_rescale(mode);
+            assert_eq!(
+                down.map(|v| v.raw() as i128),
+                Some(exact_round(raw as i128, 32, mode))
+            );
+            let dec: Dec32<1> = x.to_dec(mode);
+            assert_eq!(
+                dec.raw() as i128,
+                exact_round((raw as i128) * 10, 256, mode)
+            );
+        }
+    }
+}
+
+/// Every Dec32<2> in a 16-bit window: display rounding, rescale and integer
+/// division.
+#[test]
+fn dec2_rounding_window() {
+    for raw in i16::MIN as i32..=i16::MAX as i32 {
+        for mode in MODES {
+            let x = Dec32::<2>::from_raw(raw);
+            assert_eq!(
+                x.round_to_int(mode) as i128,
+                exact_round(raw as i128, 100, mode)
+            );
+            let down: Option<Dec32<1>> = x.checked_rescale(mode);
+            assert_eq!(
+                down.map(|v| v.raw() as i128),
+                Some(exact_round(raw as i128, 10, mode))
+            );
+            for k in [-7, -2, -1, 1, 2, 3, 10] {
+                let got = x.checked_div_int(k, mode).map(|v| v.raw() as i128);
+                assert_eq!(got, Some(exact_round(raw as i128, k as i128, mode)));
+            }
         }
     }
 }

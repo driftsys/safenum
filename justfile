@@ -48,6 +48,11 @@ no-std:
 kani:
     cargo kani
 
+# Mutation testing: every mutant of src/ must be caught by the tests
+# (needs cargo-mutants).
+mutants:
+    cargo mutants --no-shuffle
+
 # Lint the shell scripts.
 shellcheck:
     shellcheck -x bootstrap .githooks/pre-push-gate.sh
