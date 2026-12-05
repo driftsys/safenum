@@ -10,14 +10,20 @@ Instructions for AI coding agents working in this repository.
 Rust 2024, `no_std`, no dependency, no `unsafe`, no floating point, no panic in
 the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and explicit,
 bounded conversions between them. Every rounding operation takes a `Rounding`
-mode and goes through `div_round` (`src/convert.rs`).
+mode and goes through the rounding kernels of `src/convert.rs` (`div_round`,
+`div_round_pos`, `shr_round`).
 
 Rules that hold for every change:
 
 - No implicit change of base, and no `+`/`-`/`*` operator impls. Overflow is
-  `checked_*` or `saturating_*`.
-- A new or changed operation needs its oracle test (`tests/`), its Kani harness
-  (`proofs/mod.rs`) and its page in `docs/`, in the same change.
+  `checked_*` (returns `None`) or `saturating_*` (clamps); name every fallible
+  operation with one of the two prefixes.
+- Six rounding modes. A new rounding path is tested with a table that has one
+  column per mode.
+- A new or changed operation needs, in the same change: hand-computed unit tests
+  in its module, an oracle test (`tests/oracle.rs`), a grid test over the
+  parameter ranges (`tests/grid.rs`), a Kani harness (`proofs/mod.rs`), and its
+  entry in `docs/` (which names those tests).
 - Add Kani harnesses per parameter combination actually used, not per possible
   combination.
 

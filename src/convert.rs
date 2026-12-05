@@ -2,7 +2,7 @@ use crate::Rounding;
 
 /// Saturate an `i64` into the `i32` range.
 #[inline]
-pub const fn sat_i32(x: i64) -> i32 {
+pub(crate) const fn sat_i32(x: i64) -> i32 {
     if x > i32::MAX as i64 {
         i32::MAX
     } else if x < i32::MIN as i64 {
@@ -12,16 +12,25 @@ pub const fn sat_i32(x: i64) -> i32 {
     }
 }
 
+/// Does `x` fit in an `i32`?
+#[inline]
+pub(crate) const fn fits_i32(x: i64) -> bool {
+    x >= i32::MIN as i64 && x <= i32::MAX as i64
+}
+
 /// Divide `num` by `den`, rounding the exact quotient according to `mode`.
 ///
-/// Returns `None` if `den == 0`, or if the sign normalisation overflows
-/// (`den < 0` and either operand is `i64::MIN`). Otherwise the result is
-/// exact to the mode: for `Floor`/`Trunc` it is the floor/truncation of
-/// `num / den`; for the nearest modes it is the integer closest to
-/// `num / den`, with the tie rule of the mode.
+/// Returns `None` only when no `i64` answer exists: `den == 0`, or
+/// `i64::MIN / -1` (whose quotient is `2^63`). Otherwise the result is the
+/// exact rational `num / den` rounded by `mode`, for every sign combination,
+/// with no intermediate overflow.
 ///
-/// Correct for negative operands (unlike `(x + d / 2) / d`), with no
-/// intermediate overflow.
+/// ```
+/// use safenum::{Rounding, div_round};
+/// assert_eq!(div_round(-5, 2, Rounding::Floor), Some(-3));
+/// assert_eq!(div_round(-5, 2, Rounding::NearestTiesEven), Some(-2));
+/// assert_eq!(div_round(5, 0, Rounding::Trunc), None);
+/// ```
 #[inline]
 pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     if den > 0 {
@@ -29,10 +38,7 @@ pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     } else if den == 0 {
         None
     } else {
-        match (num.checked_neg(), den.checked_neg()) {
-            (Some(n), Some(d)) => Some(div_round_pos(n, d, mode)),
-            _ => None,
-        }
+        div_round_neg(num, den, mode)
     }
 }
 
@@ -58,8 +64,9 @@ pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
     };
     match mode {
         Rounding::Floor => q,
+        Rounding::Ceil => q + 1,
         Rounding::Trunc => t,
-        Rounding::NearestTiesAway | Rounding::NearestTiesEven => {
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
             let rest = d - r; // in (0, d); avoids the overflow of 2 * r
             if r < rest {
                 q
@@ -69,6 +76,53 @@ pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
                 round_tie(n, q, mode)
             }
         }
+    }
+}
+
+/// [`div_round`] for a negative divisor. Precondition: `den < 0`.
+///
+/// Works on unsigned magnitudes, so `i64::MIN` needs no special case as a
+/// dividend or as a divisor.
+const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
+    // den < 0: the quotient is negative exactly when num is positive.
+    let negative = num.is_positive();
+    let (un, ud) = (num.unsigned_abs(), den.unsigned_abs());
+    let q = un / ud; // ud >= 1
+    let r = un % ud;
+    // Magnitude of the rounded quotient. q <= 2^63, and q + 1 is only
+    // taken when r != 0, which implies ud >= 2 and q <= 2^62.
+    let mag = if r == 0 {
+        q
+    } else {
+        let up = match mode {
+            // Rounding the magnitude up moves away from zero.
+            Rounding::Floor => negative,
+            Rounding::Ceil => !negative,
+            Rounding::Trunc => false,
+            Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+                let rest = ud - r; // in (0, ud); avoids 2 * r
+                if r > rest {
+                    true
+                } else if r < rest {
+                    false
+                } else {
+                    match mode {
+                        Rounding::NearestTiesAway => true,
+                        Rounding::NearestTiesUp => !negative,
+                        _ => q & 1 != 0,
+                    }
+                }
+            }
+        };
+        if up { q + 1 } else { q }
+    };
+    if negative {
+        // mag <= 2^63: 0 - mag is representable.
+        0i64.checked_sub_unsigned(mag)
+    } else if mag <= i64::MAX as u64 {
+        Some(mag as i64)
+    } else {
+        None // i64::MIN / -1
     }
 }
 
@@ -88,6 +142,7 @@ pub(crate) const fn shr_round(n: i64, k: u32, mode: Rounding) -> i64 {
     let half = 1i64 << (k - 1);
     match mode {
         Rounding::Floor => q,
+        Rounding::Ceil => q + 1,
         Rounding::Trunc => {
             if n.is_negative() {
                 q + 1
@@ -95,7 +150,7 @@ pub(crate) const fn shr_round(n: i64, k: u32, mode: Rounding) -> i64 {
                 q
             }
         }
-        Rounding::NearestTiesAway | Rounding::NearestTiesEven => {
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
             if r < half {
                 q
             } else if r > half {
@@ -114,7 +169,9 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
     let up = match mode {
         // Away from zero: up for a positive value, down (q) for a negative.
         Rounding::NearestTiesAway => n >= 0,
-        // To even. Unreachable for Floor and Trunc.
+        // Towards positive infinity: always the upper neighbour.
+        Rounding::NearestTiesUp => true,
+        // To even. Unreachable for the directed modes.
         _ => q & 1 != 0,
     };
     if up { q + 1 } else { q }
@@ -123,7 +180,27 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
+
+    const MODES: [Rounding; 6] = [
+        Floor,
+        Ceil,
+        Trunc,
+        NearestTiesAway,
+        NearestTiesEven,
+        NearestTiesUp,
+    ];
+
+    /// One row: operands, then the expected quotient for each of `MODES`.
+    type Row = (i64, i64, [i64; 6]);
+
+    fn check(table: &[Row]) {
+        for &(n, d, want) in table {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(div_round(n, d, mode), Some(want), "{n} / {d} {mode:?}");
+            }
+        }
+    }
 
     #[test]
     fn sat_i32_edges() {
@@ -137,88 +214,136 @@ mod tests {
         assert_eq!(sat_i32(i64::MIN), i32::MIN);
     }
 
-    /// Every sign combination and every position relative to a tie.
     #[test]
-    fn div_round_table() {
-        // (num, den, Floor, Trunc, TiesAway, TiesEven)
-        let table = [
-            (0, 4, 0, 0, 0, 0),
-            (1, 4, 0, 0, 0, 0),
-            (2, 4, 0, 0, 1, 0),
-            (3, 4, 0, 0, 1, 1),
-            (4, 4, 1, 1, 1, 1),
-            (5, 4, 1, 1, 1, 1),
-            (6, 4, 1, 1, 2, 2),
-            (7, 4, 1, 1, 2, 2),
-            (10, 4, 2, 2, 3, 2),
-            (-1, 4, -1, 0, 0, 0),
-            (-2, 4, -1, 0, -1, 0),
-            (-3, 4, -1, 0, -1, -1),
-            (-4, 4, -1, -1, -1, -1),
-            (-5, 4, -2, -1, -1, -1),
-            (-6, 4, -2, -1, -2, -2),
-            (-10, 4, -3, -2, -3, -2),
-            (2, -4, -1, 0, -1, 0),
-            (6, -4, -2, -1, -2, -2),
-            (7, -4, -2, -1, -2, -2),
-            (-2, -4, 0, 0, 1, 0),
-            (-6, -4, 1, 1, 2, 2),
-            (-7, -4, 1, 1, 2, 2),
-            (7, 1, 7, 7, 7, 7),
-            (-7, 1, -7, -7, -7, -7),
-            (7, -1, -7, -7, -7, -7),
-            // Odd divisor: no tie exists.
-            (1, 3, 0, 0, 0, 0),
-            (2, 3, 0, 0, 1, 1),
-            (-1, 3, -1, 0, 0, 0),
-            (-2, 3, -1, 0, -1, -1),
-        ];
-        for (n, d, floor, trunc, away, even) in table {
-            assert_eq!(div_round(n, d, Floor), Some(floor), "floor {n}/{d}");
-            assert_eq!(div_round(n, d, Trunc), Some(trunc), "trunc {n}/{d}");
-            assert_eq!(div_round(n, d, NearestTiesAway), Some(away), "away {n}/{d}");
-            assert_eq!(div_round(n, d, NearestTiesEven), Some(even), "even {n}/{d}");
-        }
+    fn fits_i32_edges() {
+        assert!(fits_i32(0));
+        assert!(fits_i32(i32::MAX as i64));
+        assert!(fits_i32(i32::MIN as i64));
+        assert!(!fits_i32(i32::MAX as i64 + 1));
+        assert!(!fits_i32(i32::MIN as i64 - 1));
+        assert!(!fits_i32(i64::MAX));
+        assert!(!fits_i32(i64::MIN));
     }
 
+    /// Every sign combination and every position relative to a tie.
+    /// Columns: Floor, Ceil, Trunc, TiesAway, TiesEven, TiesUp.
+    #[test]
+    fn div_round_table() {
+        check(&[
+            // Positive divisor, quarters.
+            (0, 4, [0, 0, 0, 0, 0, 0]),
+            (1, 4, [0, 1, 0, 0, 0, 0]),
+            (2, 4, [0, 1, 0, 1, 0, 1]),
+            (3, 4, [0, 1, 0, 1, 1, 1]),
+            (4, 4, [1, 1, 1, 1, 1, 1]),
+            (5, 4, [1, 2, 1, 1, 1, 1]),
+            (6, 4, [1, 2, 1, 2, 2, 2]),
+            (7, 4, [1, 2, 1, 2, 2, 2]),
+            (10, 4, [2, 3, 2, 3, 2, 3]),
+            (-1, 4, [-1, 0, 0, 0, 0, 0]),
+            (-2, 4, [-1, 0, 0, -1, 0, 0]),
+            (-3, 4, [-1, 0, 0, -1, -1, -1]),
+            (-4, 4, [-1, -1, -1, -1, -1, -1]),
+            (-5, 4, [-2, -1, -1, -1, -1, -1]),
+            (-6, 4, [-2, -1, -1, -2, -2, -1]),
+            (-10, 4, [-3, -2, -2, -3, -2, -2]),
+            // Negative divisor.
+            (2, -4, [-1, 0, 0, -1, 0, 0]),
+            (6, -4, [-2, -1, -1, -2, -2, -1]),
+            (7, -4, [-2, -1, -1, -2, -2, -2]),
+            (-2, -4, [0, 1, 0, 1, 0, 1]),
+            (-6, -4, [1, 2, 1, 2, 2, 2]),
+            (-7, -4, [1, 2, 1, 2, 2, 2]),
+            (0, -4, [0, 0, 0, 0, 0, 0]),
+            // Divisor of magnitude one.
+            (7, 1, [7, 7, 7, 7, 7, 7]),
+            (-7, 1, [-7, -7, -7, -7, -7, -7]),
+            (7, -1, [-7, -7, -7, -7, -7, -7]),
+            (-7, -1, [7, 7, 7, 7, 7, 7]),
+            // Odd divisor: no tie exists.
+            (1, 3, [0, 1, 0, 0, 0, 0]),
+            (2, 3, [0, 1, 0, 1, 1, 1]),
+            (-1, 3, [-1, 0, 0, 0, 0, 0]),
+            (-2, 3, [-1, 0, 0, -1, -1, -1]),
+            (1, -3, [-1, 0, 0, 0, 0, 0]),
+            (-2, -3, [0, 1, 0, 1, 1, 1]),
+        ]);
+    }
+
+    /// `None` only when no i64 answer exists.
     #[test]
     fn div_round_undefined() {
-        for mode in [Floor, Trunc, NearestTiesAway, NearestTiesEven] {
+        for mode in MODES {
             assert_eq!(div_round(0, 0, mode), None);
             assert_eq!(div_round(5, 0, mode), None);
+            assert_eq!(div_round(i64::MIN, 0, mode), None);
             assert_eq!(div_round(i64::MIN, -1, mode), None);
-            assert_eq!(div_round(i64::MIN, -2, mode), None);
-            assert_eq!(div_round(1, i64::MIN, mode), None);
-            assert_eq!(div_round(i64::MIN, i64::MIN, mode), None);
         }
     }
 
     #[test]
     fn div_round_extremes() {
-        // i64::MAX = 2 * (2^62 - 1) + 1: remainder 1 of 2 is a tie.
-        let half = i64::MAX / 2;
-        assert_eq!(div_round(i64::MAX, 2, Floor), Some(half));
-        assert_eq!(div_round(i64::MAX, 2, Trunc), Some(half));
-        assert_eq!(div_round(i64::MAX, 2, NearestTiesAway), Some(half + 1));
-        assert_eq!(div_round(i64::MAX, 2, NearestTiesEven), Some(half + 1)); // half is odd
-        assert_eq!(div_round(i64::MIN, 2, Floor), Some(i64::MIN / 2));
-        assert_eq!(div_round(i64::MIN, 1, NearestTiesEven), Some(i64::MIN));
-        assert_eq!(div_round(i64::MAX, -1, Floor), Some(-i64::MAX));
-        assert_eq!(div_round(i64::MAX, i64::MAX, NearestTiesEven), Some(1));
-        assert_eq!(div_round(i64::MAX - 1, i64::MAX, Floor), Some(0));
-        assert_eq!(div_round(i64::MAX - 1, i64::MAX, NearestTiesEven), Some(1));
-        // i64::MIN / i64::MAX = -1.0000000000000000001...
-        assert_eq!(div_round(i64::MIN, i64::MAX, Floor), Some(-2));
-        assert_eq!(div_round(i64::MIN, i64::MAX, Trunc), Some(-1));
-        assert_eq!(div_round(i64::MIN, i64::MAX, NearestTiesAway), Some(-1));
-        // Remainder just below and above half of a huge odd divisor.
-        assert_eq!(div_round(half, i64::MAX, NearestTiesAway), Some(0));
-        assert_eq!(div_round(half + 1, i64::MAX, NearestTiesAway), Some(1));
-        assert_eq!(div_round(-half, i64::MAX, NearestTiesEven), Some(0));
-        assert_eq!(div_round(-half - 1, i64::MAX, NearestTiesEven), Some(-1));
+        const MAX: i64 = i64::MAX;
+        const MIN: i64 = i64::MIN;
+        const P62: i64 = 1 << 62;
+        // MAX = 2 * (2^62 - 1) + 1, so MAX / 2 is a tie above an odd floor.
+        let half = MAX / 2;
+        check(&[
+            (MAX, 2, [half, half + 1, half, half + 1, half + 1, half + 1]),
+            (MIN, 2, [-P62; 6]),
+            (MIN, 1, [MIN; 6]),
+            (MAX, 1, [MAX; 6]),
+            (MAX, -1, [-MAX; 6]),
+            (MAX, MAX, [1; 6]),
+            (MIN, MIN, [1; 6]),
+            (0, MIN, [0; 6]),
+            (MIN, -2, [P62; 6]),
+            // Just below one.
+            (MAX - 1, MAX, [0, 1, 0, 1, 1, 1]),
+            // MIN / MAX = -1.0000000000000000001...
+            (MIN, MAX, [-2, -1, -1, -1, -1, -1]),
+            // 2^63 / 3 = 3074457345618258602.67
+            (
+                MIN,
+                -3,
+                [
+                    3_074_457_345_618_258_602,
+                    3_074_457_345_618_258_603,
+                    3_074_457_345_618_258_602,
+                    3_074_457_345_618_258_603,
+                    3_074_457_345_618_258_603,
+                    3_074_457_345_618_258_603,
+                ],
+            ),
+            // Divisor MIN: the quotient lies in (-1, 1].
+            (1, MIN, [-1, 0, 0, 0, 0, 0]),
+            (-1, MIN, [0, 1, 0, 0, 0, 0]),
+            (MAX, MIN, [-1, 0, 0, -1, -1, -1]),
+            (P62, MIN, [-1, 0, 0, -1, 0, 0]), // exactly -0.5
+            (-P62, MIN, [0, 1, 0, 1, 0, 1]),  // exactly +0.5
+            (P62 + 1, MIN, [-1, 0, 0, -1, -1, -1]),
+            (P62 - 1, MIN, [-1, 0, 0, 0, 0, 0]),
+            // Remainder just below and just above half of a huge odd divisor.
+            (half, MAX, [0, 1, 0, 0, 0, 0]),
+            (half + 1, MAX, [0, 1, 0, 1, 1, 1]),
+            (-half, MAX, [-1, 0, 0, 0, 0, 0]),
+            (-half - 1, MAX, [-1, 0, 0, -1, -1, -1]),
+        ]);
     }
 
-    const MODES: [Rounding; 4] = [Floor, Trunc, NearestTiesAway, NearestTiesEven];
+    /// The signed and the unsigned kernel agree: n / d = (-n) / (-d).
+    #[test]
+    fn div_round_sign_symmetry() {
+        for n in -60i64..=60 {
+            for d in 1i64..=13 {
+                for mode in MODES {
+                    let pos = div_round(n, d, mode);
+                    assert_eq!(pos, Some(div_round_pos(n, d, mode)));
+                    assert_eq!(div_round(-n, -d, mode), pos, "{n} / {d} {mode:?}");
+                }
+            }
+        }
+    }
 
     /// shr_round agrees with div_round on every shift and around every tie.
     #[test]
@@ -253,44 +378,38 @@ mod tests {
         }
     }
 
+    /// n / 4 by shifting. Columns: Floor, Ceil, Trunc, TiesAway, TiesEven,
+    /// TiesUp.
     #[test]
     fn shr_round_table() {
-        // n / 4: (n, Floor, Trunc, TiesAway, TiesEven)
-        let table = [
-            (2, 0, 0, 1, 0),
-            (6, 1, 1, 2, 2),
-            (10, 2, 2, 3, 2),
-            (-2, -1, 0, -1, 0),
-            (-6, -2, -1, -2, -2),
-            (-10, -3, -2, -3, -2),
-            (3, 0, 0, 1, 1),
-            (-3, -1, 0, -1, -1),
-            (-1, -1, 0, 0, 0),
-            (8, 2, 2, 2, 2),
+        let table: [(i64, [i64; 6]); 12] = [
+            (1, [0, 1, 0, 0, 0, 0]),
+            (2, [0, 1, 0, 1, 0, 1]),
+            (3, [0, 1, 0, 1, 1, 1]),
+            (6, [1, 2, 1, 2, 2, 2]),
+            (8, [2, 2, 2, 2, 2, 2]),
+            (10, [2, 3, 2, 3, 2, 3]),
+            (-1, [-1, 0, 0, 0, 0, 0]),
+            (-2, [-1, 0, 0, -1, 0, 0]),
+            (-3, [-1, 0, 0, -1, -1, -1]),
+            (-6, [-2, -1, -1, -2, -2, -1]),
+            (-8, [-2, -2, -2, -2, -2, -2]),
+            (-10, [-3, -2, -2, -3, -2, -2]),
         ];
-        for (n, floor, trunc, away, even) in table {
-            assert_eq!(shr_round(n, 2, Floor), floor, "floor {n}");
-            assert_eq!(shr_round(n, 2, Trunc), trunc, "trunc {n}");
-            assert_eq!(shr_round(n, 2, NearestTiesAway), away, "away {n}");
-            assert_eq!(shr_round(n, 2, NearestTiesEven), even, "even {n}");
+        for (n, want) in table {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(shr_round(n, 2, mode), want, "{n} >> 2 {mode:?}");
+            }
         }
         for mode in MODES {
             assert_eq!(shr_round(i64::MIN, 0, mode), i64::MIN);
             assert_eq!(shr_round(i64::MAX, 0, mode), i64::MAX);
             assert_eq!(shr_round(i64::MIN, 62, mode), -2);
         }
+        // MAX / 2^62 = 1.99999...
         assert_eq!(shr_round(i64::MAX, 62, Floor), 1);
+        assert_eq!(shr_round(i64::MAX, 62, Trunc), 1);
+        assert_eq!(shr_round(i64::MAX, 62, Ceil), 2);
         assert_eq!(shr_round(i64::MAX, 62, NearestTiesEven), 2);
-    }
-
-    #[test]
-    fn div_round_pos_matches_public() {
-        for n in -60i64..=60 {
-            for d in 1i64..=13 {
-                for mode in MODES {
-                    assert_eq!(Some(div_round_pos(n, d, mode)), div_round(n, d, mode));
-                }
-            }
-        }
     }
 }

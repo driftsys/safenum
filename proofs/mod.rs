@@ -5,27 +5,30 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
-use crate::convert::shr_round;
-use crate::{Dec32, Fx32, Rounding, div_round, sat_i32};
+use crate::convert::{sat_i32, shr_round};
+use crate::{Dec32, Fx32, Rounding, div_round};
 
 fn any_mode() -> Rounding {
-    match kani::any::<u8>() % 4 {
+    match kani::any::<u8>() % 6 {
         0 => Rounding::Floor,
-        1 => Rounding::Trunc,
-        2 => Rounding::NearestTiesAway,
-        _ => Rounding::NearestTiesEven,
+        1 => Rounding::Ceil,
+        2 => Rounding::Trunc,
+        3 => Rounding::NearestTiesAway,
+        4 => Rounding::NearestTiesEven,
+        _ => Rounding::NearestTiesUp,
     }
 }
 
 /// `2^24`, the raw value of 1.0 in `Fx32<24>`.
 const ONE_24: i64 = 1 << 24;
 
-/// div_round never panics, and is `None` only in the documented cases.
+/// div_round never panics, for every pair of i64 operands and every mode,
+/// and is `None` only when no i64 answer exists.
 #[kani::proof]
 fn div_round_total() {
     let (n, d): (i64, i64) = (kani::any(), kani::any());
     let r = div_round(n, d, any_mode());
-    let undefined = d == 0 || (d < 0 && (n == i64::MIN || d == i64::MIN));
+    let undefined = d == 0 || (n == i64::MIN && d == -1);
     assert!(r.is_none() == undefined);
 }
 
@@ -50,7 +53,7 @@ fn sat_i32_correct() {
 fn dec2_to_fx24_bound() {
     let raw: i32 = kani::any();
     let mode = any_mode();
-    let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(mode);
+    let fx: Fx32<24> = Dec32::<2>::from_raw(raw).saturating_to_fx(mode);
     if raw >= 12_800 {
         assert!(fx.raw() == i32::MAX);
     } else if raw < -12_800 {
@@ -59,6 +62,7 @@ fn dec2_to_fx24_bound() {
         let err = (fx.raw() as i64) * 100 - (raw as i64) * ONE_24;
         match mode {
             Rounding::Floor => assert!(-100 < err && err <= 0),
+            Rounding::Ceil => assert!(0 <= err && err < 100),
             Rounding::Trunc => assert!(-100 < err && err < 100),
             _ => assert!(-50 <= err && err <= 50),
         }
@@ -71,40 +75,43 @@ fn dec2_to_fx24_monotonic() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     kani::assume(a <= b);
     let mode = any_mode();
-    let x: Fx32<24> = Dec32::<2>::from_raw(a).to_fx(mode);
-    let y: Fx32<24> = Dec32::<2>::from_raw(b).to_fx(mode);
+    let x: Fx32<24> = Dec32::<2>::from_raw(a).saturating_to_fx(mode);
+    let y: Fx32<24> = Dec32::<2>::from_raw(b).saturating_to_fx(mode);
     assert!(x <= y);
 }
 
 /// Fx32<24> -> Dec32<2>: never saturates. Error in units of `2^-24 * 0.01`:
-/// below one decimal step for `Floor` and `Trunc`, at most half a step for
+/// below one decimal step for the directed modes, at most half a step for
 /// the nearest modes.
 #[kani::proof]
 fn fx24_to_dec2_bound() {
     let raw: i32 = kani::any();
     let mode = any_mode();
-    let dec: Dec32<2> = Fx32::<24>::from_raw(raw).to_dec(mode);
+    let dec: Dec32<2> = Fx32::<24>::from_raw(raw).saturating_to_dec(mode);
     let err = (dec.raw() as i64) * ONE_24 - (raw as i64) * 100;
     match mode {
         Rounding::Floor => assert!(-ONE_24 < err && err <= 0),
+        Rounding::Ceil => assert!(0 <= err && err < ONE_24),
         Rounding::Trunc => assert!(-ONE_24 < err && err < ONE_24),
         _ => assert!(-ONE_24 / 2 <= err && err <= ONE_24 / 2),
     }
 }
 
 /// Round trip Dec32<2> -> Fx32<24> -> Dec32<2>, wherever the first step
-/// does not saturate, for all sixteen pairs of modes: the identity when the
+/// does not saturate, for all thirty-six pairs of modes: the identity when the
 /// way back rounds to nearest, at most one step off otherwise. This is what
 /// justifies F = 24.
 #[kani::proof]
 fn dec2_fx24_roundtrip() {
     let raw: i32 = kani::any();
     kani::assume(-12_800 <= raw && raw < 12_800);
-    let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(any_mode());
+    let fx: Fx32<24> = Dec32::<2>::from_raw(raw).saturating_to_fx(any_mode());
     let back_mode = any_mode();
-    let back: Dec32<2> = fx.to_dec(back_mode);
+    let back: Dec32<2> = fx.saturating_to_dec(back_mode);
     match back_mode {
-        Rounding::NearestTiesAway | Rounding::NearestTiesEven => assert!(back.raw() == raw),
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            assert!(back.raw() == raw)
+        }
         _ => assert!(raw - 1 <= back.raw() && back.raw() <= raw + 1),
     }
 }
@@ -115,8 +122,8 @@ fn fx24_to_dec2_monotonic() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     kani::assume(a <= b);
     let mode = any_mode();
-    let x: Dec32<2> = Fx32::<24>::from_raw(a).to_dec(mode);
-    let y: Dec32<2> = Fx32::<24>::from_raw(b).to_dec(mode);
+    let x: Dec32<2> = Fx32::<24>::from_raw(a).saturating_to_dec(mode);
+    let y: Dec32<2> = Fx32::<24>::from_raw(b).saturating_to_dec(mode);
     assert!(x <= y);
 }
 
@@ -125,7 +132,7 @@ fn fx24_to_dec2_monotonic() {
 #[kani::proof]
 fn fx0_to_dec9_saturates() {
     let raw: i32 = kani::any();
-    let dec: Dec32<9> = Fx32::<0>::from_raw(raw).to_dec(any_mode());
+    let dec: Dec32<9> = Fx32::<0>::from_raw(raw).saturating_to_dec(any_mode());
     if raw > 2 {
         assert!(dec == Dec32::MAX);
     } else if raw < -2 {
@@ -253,6 +260,7 @@ fn dec_rescale_2_4() {
             let err = (d.raw() as i64) * 100 - raw as i64;
             match mode {
                 Rounding::Floor => assert!(-100 < err && err <= 0),
+                Rounding::Ceil => assert!(0 <= err && err < 100),
                 Rounding::Trunc => assert!(-100 < err && err < 100),
                 _ => assert!(-50 <= err && err <= 50),
             }
@@ -283,6 +291,7 @@ fn div_round_spec_8() {
     let err = n - q * d; // (n/d - q) * d
     match mode {
         Rounding::Floor => assert!(0 <= err && err < d),
+        Rounding::Ceil => assert!(-d < err && err <= 0),
         Rounding::Trunc => {
             assert!(-d < err && err < d);
             assert!(err == 0 || (err < 0) == (n < 0));
@@ -303,6 +312,8 @@ fn div_round_spec_8() {
                 assert!(q % 2 == 0);
             }
         }
+        // On a tie the result is the upper one: the error is never +d/2.
+        Rounding::NearestTiesUp => assert!(-d <= 2 * err && 2 * err < d),
     }
 }
 
@@ -349,6 +360,7 @@ fn fx24_round_to_int_bound() {
     let err = (Fx32::<24>::from_raw(raw).round_to_int(mode) as i64) * ONE_24 - raw as i64;
     match mode {
         Rounding::Floor => assert!(-ONE_24 < err && err <= 0),
+        Rounding::Ceil => assert!(0 <= err && err < ONE_24),
         Rounding::Trunc => assert!(-ONE_24 < err && err < ONE_24),
         _ => assert!(-ONE_24 / 2 <= err && err <= ONE_24 / 2),
     }
@@ -372,6 +384,7 @@ fn fx_rescale_16_24() {
             let err = ((x.raw() as i64) << 8) - raw as i64;
             match mode {
                 Rounding::Floor => assert!(-256 < err && err <= 0),
+                Rounding::Ceil => assert!(0 <= err && err < 256),
                 Rounding::Trunc => assert!(-256 < err && err < 256),
                 _ => assert!(-128 <= err && err <= 128),
             }
@@ -405,5 +418,150 @@ fn fx_mul_to_0_0_24_exact() {
         assert!(p == Fx32::MIN);
     } else {
         assert!(p.raw() as i64 == prod * ONE_24);
+    }
+}
+
+/// Dec32<2> -> Fx32<24>, checked: `Some` exactly inside the Q8.24 range,
+/// and then equal to the saturating conversion.
+#[kani::proof]
+fn dec2_checked_to_fx24() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let x = Dec32::<2>::from_raw(raw);
+    match x.checked_to_fx::<24>(mode) {
+        Some(fx) => assert!(-12_800 <= raw && raw < 12_800 && fx == x.saturating_to_fx(mode)),
+        None => assert!(raw < -12_800 || raw >= 12_800),
+    }
+}
+
+/// Fx32<24> -> Dec32<2>, checked: always `Some`, equal to the saturating
+/// conversion.
+#[kani::proof]
+fn fx24_checked_to_dec2() {
+    let x = Fx32::<24>::from_raw(kani::any());
+    let mode = any_mode();
+    assert!(x.checked_to_dec::<2>(mode) == Some(x.saturating_to_dec(mode)));
+}
+
+/// Fx32<0> -> Dec32<9>, checked: `Some` exactly for -2..=2.
+#[kani::proof]
+fn fx0_checked_to_dec9() {
+    let raw: i32 = kani::any();
+    let dec = Fx32::<0>::from_raw(raw).checked_to_dec::<9>(any_mode());
+    match dec {
+        Some(d) => assert!(-2 <= raw && raw <= 2 && d.raw() == raw * 1_000_000_000),
+        None => assert!(raw < -2 || raw > 2),
+    }
+}
+
+/// Fx32<24> times an integer: `Some` exactly when the product fits.
+#[kani::proof]
+fn fx24_mul_int_exact() {
+    let (raw, k): (i32, i32) = (kani::any(), kani::any());
+    let wide = (raw as i64) * (k as i64);
+    match Fx32::<24>::from_raw(raw).checked_mul_int(k) {
+        Some(x) => assert!(x.raw() as i64 == wide),
+        None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
+    }
+}
+
+/// Fx32<24> divided by an integer: no panic; `None` exactly for a zero
+/// divisor and for `MIN / -1`; otherwise the magnitude of the quotient is at
+/// most that of the dividend.
+#[kani::proof]
+fn fx24_div_int_total() {
+    let (raw, k): (i32, i32) = (kani::any(), kani::any());
+    let q = Fx32::<24>::from_raw(raw).checked_div_int(k, any_mode());
+    assert!(q.is_none() == (k == 0 || (raw == i32::MIN && k == -1)));
+    if let Some(q) = q {
+        let (a, b) = ((raw as i64).abs(), (q.raw() as i64).abs());
+        assert!(b <= a);
+    }
+}
+
+/// Fx32<16> * Fx32<24> -> Fx32<16>, checked: the saturating product
+/// wherever it is `Some`, and `None` only where the saturating one clamps.
+#[kani::proof]
+fn fx_checked_mul_to_16_24_16() {
+    let (a, b) = (
+        Fx32::<16>::from_raw(kani::any()),
+        Fx32::<24>::from_raw(kani::any()),
+    );
+    let mode = any_mode();
+    let sat: Fx32<16> = a.saturating_mul_to(b, mode);
+    match a.checked_mul_to::<24, 16>(b, mode) {
+        Some(p) => assert!(p == sat),
+        None => assert!(sat == Fx32::MAX || sat == Fx32::MIN),
+    }
+}
+
+/// Fx32 division across formats, every pair of i32 operands: no panic on
+/// either scaling path, and `None` on a zero divisor. As for `checked_div`,
+/// the value of the quotient is checked by the tests only.
+#[kani::proof]
+fn fx_div_to_total() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    // Numerator scaled up by 2^60, the largest shift.
+    let up: Option<Fx32<30>> = Fx32::<0>::from_raw(a).checked_div_to(Fx32::<30>::from_raw(b), mode);
+    // Divisor scaled up by 2^30, the largest shift on that side.
+    let down: Option<Fx32<0>> =
+        Fx32::<30>::from_raw(a).checked_div_to(Fx32::<0>::from_raw(b), mode);
+    // The working formats.
+    let mid: Option<Fx32<16>> =
+        Fx32::<24>::from_raw(a).checked_div_to(Fx32::<16>::from_raw(b), mode);
+    if b == 0 {
+        assert!(up.is_none() && down.is_none() && mid.is_none());
+    }
+}
+
+/// Dec32<2> * Dec32<2> -> Dec32<2>: no panic; a result lies within one
+/// step of the exact product (`err` is in units of `10^-4`), on the side
+/// the mode prescribes.
+#[kani::proof]
+fn dec2_mul_to_bound() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let p: Option<Dec32<2>> = Dec32::<2>::from_raw(a).checked_mul_to(Dec32::<2>::from_raw(b), mode);
+    if let Some(p) = p {
+        let err = (p.raw() as i64) * 100 - (a as i64) * (b as i64);
+        match mode {
+            Rounding::Floor => assert!(-100 < err && err <= 0),
+            Rounding::Ceil => assert!(0 <= err && err < 100),
+            Rounding::Trunc => assert!(-100 < err && err < 100),
+            _ => assert!(-50 <= err && err <= 50),
+        }
+    }
+}
+
+/// Dec32<0> * Dec32<0> -> Dec32<2>, the exact widening path: `Some`
+/// exactly when `a * b * 100` fits, and then exact.
+#[kani::proof]
+fn dec_mul_to_0_0_2_exact() {
+    let (a, b): (i16, i16) = (kani::any(), kani::any());
+    let p: Option<Dec32<2>> =
+        Dec32::<0>::from_raw(a as i32).checked_mul_to(Dec32::<0>::from_raw(b as i32), any_mode());
+    let wide = (a as i64) * (b as i64) * 100;
+    match p {
+        Some(p) => assert!(p.raw() as i64 == wide),
+        None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
+    }
+}
+
+/// Parsing never panics and never reads out of bounds, for every text of
+/// up to four bytes; an accepted text is at least one character long.
+#[kani::proof]
+#[kani::unwind(6)]
+fn dec2_parse_total() {
+    let bytes: [u8; 4] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= 4);
+    if let Some(head) = bytes.get(..len) {
+        if let Ok(text) = core::str::from_utf8(head) {
+            let parsed = Dec32::<2>::parse(text);
+            if len == 0 {
+                assert!(parsed.is_err());
+            }
+        }
     }
 }

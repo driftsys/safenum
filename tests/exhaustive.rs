@@ -2,7 +2,7 @@
 //! every sign combination and every tie, before trusting it on 64 bits.
 
 mod common;
-use common::{MODES, exact_round, is_rounded_quotient, sat};
+use common::{MODES, exact_round, fit, is_rounded_quotient, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
@@ -35,7 +35,7 @@ fn div_round_extremes() {
     for mode in MODES {
         assert_eq!(div_round(1, 0, mode), None);
         assert_eq!(div_round(i64::MIN, -1, mode), None);
-        assert_eq!(div_round(0, i64::MIN, mode), None);
+        assert_eq!(div_round(0, i64::MIN, mode), Some(0));
         assert_eq!(div_round(i64::MIN, 1, mode), Some(i64::MIN));
         assert_eq!(div_round(i64::MAX, 1, mode), Some(i64::MAX));
         for (n, d) in [
@@ -44,6 +44,15 @@ fn div_round_extremes() {
             (i64::MAX, i64::MAX),
             (i64::MIN, i64::MAX),
             (i64::MAX - 1, i64::MAX),
+            (i64::MIN, -2),
+            (i64::MIN, i64::MIN),
+            (i64::MAX, i64::MIN),
+            (1, i64::MIN),
+            (-1, i64::MIN),
+            (1 << 62, i64::MIN),
+            (i64::MAX, -1),
+            (i64::MIN + 1, -1),
+            (i64::MIN, -i64::MAX),
         ] {
             let q = div_round(n, d, mode).expect("defined");
             assert!(
@@ -55,18 +64,18 @@ fn div_round_extremes() {
 }
 
 /// Dec32<2> -> Fx32<24> -> Dec32<2> over the whole non-saturating range of
-/// Q8.24 (|value| < 128) and all sixteen pairs of modes: the identity
+/// Q8.24 (|value| < 128) and all thirty-six pairs of modes: the identity
 /// whenever the way back rounds to nearest, and never more than one step
 /// off otherwise.
 #[test]
 fn dec2_fx24_roundtrip() {
-    use safenum::Rounding::{NearestTiesAway, NearestTiesEven};
+    use safenum::Rounding::{NearestTiesAway, NearestTiesEven, NearestTiesUp};
     for raw in -12_800i32..=12_799 {
         for there in MODES {
             for back in MODES {
-                let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(there);
-                let got: Dec32<2> = fx.to_dec(back);
-                if matches!(back, NearestTiesAway | NearestTiesEven) {
+                let fx: Fx32<24> = Dec32::<2>::from_raw(raw).saturating_to_fx(there);
+                let got: Dec32<2> = fx.saturating_to_dec(back);
+                if matches!(back, NearestTiesAway | NearestTiesEven | NearestTiesUp) {
                     assert_eq!(got.raw(), raw, "{there:?} then {back:?}");
                 } else {
                     assert!(
@@ -84,9 +93,11 @@ fn dec2_fx24_roundtrip() {
 fn dec1_to_fx8_window() {
     for raw in i16::MIN as i32..=i16::MAX as i32 {
         for mode in MODES {
-            let got: Fx32<8> = Dec32::<1>::from_raw(raw).to_fx(mode);
+            let got: Fx32<8> = Dec32::<1>::from_raw(raw).saturating_to_fx(mode);
             let want = sat(exact_round((raw as i128) << 8, 10, mode));
             assert_eq!(got.raw() as i128, want);
+            let checked: Option<Fx32<8>> = Dec32::<1>::from_raw(raw).checked_to_fx(mode);
+            assert_eq!(checked.map(|v| v.raw() as i128), Some(want));
         }
     }
 }
@@ -108,6 +119,32 @@ fn fx4_mul_div_window() {
                 } else {
                     assert_eq!(got, Some(exact_round((a as i128) << 4, b as i128, mode)));
                 }
+                // Mixed formats: Fx32<4> / Fx32<2> -> Fx32<6> and -> Fx32<0>.
+                let z = Fx32::<2>::from_raw(b);
+                let up: Option<Fx32<6>> = x.checked_div_to(z, mode);
+                let down: Option<Fx32<0>> = x.checked_div_to(z, mode);
+                if b == 0 {
+                    assert_eq!((up, down), (None, None));
+                } else {
+                    let (n, d) = (a as i128, b as i128);
+                    assert_eq!(
+                        up.map(|v| v.raw() as i128),
+                        fit(exact_round(n << 4, d, mode))
+                    );
+                    assert_eq!(
+                        down.map(|v| v.raw() as i128),
+                        fit(exact_round(n, d << 2, mode))
+                    );
+                }
+                let narrow: Fx32<0> = x.saturating_mul_to(z, mode);
+                assert_eq!(
+                    narrow.raw() as i128,
+                    exact_round((a as i128) * (b as i128), 64, mode)
+                );
+                assert_eq!(
+                    x.checked_div_int(b, mode).map(|v| v.raw() as i128),
+                    (b != 0).then(|| exact_round(a as i128, b as i128, mode))
+                );
             }
         }
     }
@@ -128,10 +165,12 @@ fn fx8_rounding_window() {
                 down.map(|v| v.raw() as i128),
                 Some(exact_round(raw as i128, 32, mode))
             );
-            let dec: Dec32<1> = x.to_dec(mode);
+            let dec: Dec32<1> = x.saturating_to_dec(mode);
+            let want = exact_round((raw as i128) * 10, 256, mode);
+            assert_eq!(dec.raw() as i128, want);
             assert_eq!(
-                dec.raw() as i128,
-                exact_round((raw as i128) * 10, 256, mode)
+                x.checked_to_dec::<1>(mode).map(|v| v.raw() as i128),
+                Some(want)
             );
         }
     }
@@ -158,5 +197,69 @@ fn dec2_rounding_window() {
                 assert_eq!(got, Some(exact_round(raw as i128, k as i128, mode)));
             }
         }
+    }
+}
+
+/// Every pair of Dec32<1> in a 9-bit window: the decimal product into the
+/// same format, into an integer, and (exactly) into three digits.
+#[test]
+fn dec1_mul_window() {
+    for a in -256i32..=255 {
+        for b in -256i32..=255 {
+            let (x, y) = (Dec32::<1>::from_raw(a), Dec32::<1>::from_raw(b));
+            let prod = (a as i128) * (b as i128);
+            for mode in MODES {
+                let same: Option<Dec32<1>> = x.checked_mul_to(y, mode);
+                assert_eq!(
+                    same.map(|v| v.raw() as i128),
+                    Some(exact_round(prod, 10, mode))
+                );
+                let int: Option<Dec32<0>> = x.checked_mul_to(y, mode);
+                assert_eq!(
+                    int.map(|v| v.raw() as i128),
+                    Some(exact_round(prod, 100, mode))
+                );
+                let wide: Option<Dec32<3>> = x.checked_mul_to(y, mode);
+                assert_eq!(wide.map(|v| v.raw() as i128), Some(prod * 10));
+            }
+        }
+    }
+}
+
+/// Every text of up to six characters over an alphabet that holds all the
+/// characters of the grammar and some intruders, for three formats.
+#[test]
+fn parse_short_texts() {
+    const ALPHABET: [char; 8] = ['-', '.', '0', '1', '9', '+', ' ', 'e'];
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let upto = texts.len();
+        for i in from..upto {
+            for c in ALPHABET {
+                let mut t = texts[i].clone();
+                t.push(c);
+                texts.push(t);
+            }
+        }
+        from = upto;
+    }
+    assert_eq!(texts.len(), 299_593);
+    for t in &texts {
+        assert_eq!(
+            Dec32::<0>::parse(t).map(|v| v.raw() as i128),
+            parse_ref(t, 0),
+            "{t:?}"
+        );
+        assert_eq!(
+            Dec32::<2>::parse(t).map(|v| v.raw() as i128),
+            parse_ref(t, 2),
+            "{t:?}"
+        );
+        assert_eq!(
+            Dec32::<9>::parse(t).map(|v| v.raw() as i128),
+            parse_ref(t, 9),
+            "{t:?}"
+        );
     }
 }

@@ -8,8 +8,16 @@
 //! monotonicity for every sample.
 
 use Rounding::*;
-use safenum::{Dec32, Fx32, Rounding, div_round, sat_i32};
-const MODES: [Rounding; 4] = [Floor, Trunc, NearestTiesAway, NearestTiesEven];
+use safenum::{Dec32, Fx32, Rounding, div_round};
+const MODES: [Rounding; 6] = [
+    Floor,
+    Ceil,
+    Trunc,
+    NearestTiesAway,
+    NearestTiesEven,
+    NearestTiesUp,
+];
+const NEAREST: [Rounding; 3] = [NearestTiesAway, NearestTiesEven, NearestTiesUp];
 
 fn rnd(n: i128, d: i128, m: Rounding) -> i128 {
     assert!(d != 0);
@@ -21,6 +29,7 @@ fn rnd(n: i128, d: i128, m: Rounding) -> i128 {
     }
     match m {
         Floor => f,
+        Ceil => f + 1,
         Trunc => {
             if n < 0 {
                 f + 1
@@ -35,6 +44,8 @@ fn rnd(n: i128, d: i128, m: Rounding) -> i128 {
                 f + 1
             } else if m == NearestTiesAway {
                 if n >= 0 { f + 1 } else { f }
+            } else if m == NearestTiesUp {
+                f + 1
             } else if f % 2 == 0 {
                 f
             } else {
@@ -215,23 +226,30 @@ fn to_fx_chk<const D: u32, const F: u32>() {
     let s = singles(D as u64 * 31 + F as u64 + 7);
     for m in MODES {
         for &r in &s {
-            let got = Dec32::<D>::from_raw(r).to_fx::<F>(m).raw();
+            let got = Dec32::<D>::from_raw(r).saturating_to_fx::<F>(m).raw();
             let exact = rnd(r as i128 * p2(F), p10(D), m);
             assert_eq!(got, sat(exact), "to_fx D={D} F={F} raw={r} {m:?}");
+            assert_eq!(
+                Dec32::<D>::from_raw(r)
+                    .checked_to_fx::<F>(m)
+                    .map(|x| x.raw()),
+                fits(exact).then_some(exact as i32),
+                "checked_to_fx D={D} F={F} raw={r} {m:?}"
+            );
             if !fits(exact) {
                 assert_eq!(got, if r < 0 { i32::MIN } else { i32::MAX });
             } else {
                 // error bound in units of 2^-F * 10^-D
                 let err = (got as i128 * p10(D) - r as i128 * p2(F)).abs();
                 match m {
-                    Floor | Trunc => assert!(err < p10(D)),
+                    Floor | Ceil | Trunc => assert!(err < p10(D)),
                     _ => assert!(2 * err <= p10(D)),
                 }
             }
             // monotonic against neighbour
             if r < i32::MAX {
                 assert!(
-                    got <= Dec32::<D>::from_raw(r + 1).to_fx::<F>(m).raw(),
+                    got <= Dec32::<D>::from_raw(r + 1).saturating_to_fx::<F>(m).raw(),
                     "mono D={D} F={F} {r} {m:?}"
                 );
             }
@@ -239,7 +257,7 @@ fn to_fx_chk<const D: u32, const F: u32>() {
         let g = grid();
         let mut prev = i32::MIN;
         for &r in &g {
-            let x = Dec32::<D>::from_raw(r).to_fx::<F>(m).raw();
+            let x = Dec32::<D>::from_raw(r).saturating_to_fx::<F>(m).raw();
             assert!(x >= prev);
             prev = x;
         }
@@ -249,16 +267,23 @@ fn to_dec_chk<const F: u32, const D: u32>() {
     let s = singles(D as u64 * 131 + F as u64 + 9);
     for m in MODES {
         for &r in &s {
-            let got = Fx32::<F>::from_raw(r).to_dec::<D>(m).raw();
+            let got = Fx32::<F>::from_raw(r).saturating_to_dec::<D>(m).raw();
             let exact = rnd(r as i128 * p10(D), p2(F), m);
             assert_eq!(got, sat(exact), "to_dec F={F} D={D} raw={r} {m:?}");
+            assert_eq!(
+                Fx32::<F>::from_raw(r)
+                    .checked_to_dec::<D>(m)
+                    .map(|x| x.raw()),
+                fits(exact).then_some(exact as i32),
+                "checked_to_dec F={F} D={D} raw={r} {m:?}"
+            );
             if !fits(exact) {
                 assert_eq!(got, if r < 0 { i32::MIN } else { i32::MAX });
                 assert!(p10(D) > p2(F));
             } else {
                 let err = (got as i128 * p2(F) - r as i128 * p10(D)).abs();
                 match m {
-                    Floor | Trunc => assert!(err < p2(F)),
+                    Floor | Ceil | Trunc => assert!(err < p2(F)),
                     _ => assert!(2 * err <= p2(F)),
                 }
             }
@@ -270,11 +295,11 @@ fn to_dec_mono_chk<const F: u32, const D: u32>() {
     for m in MODES {
         let mut prev = i32::MIN;
         for &r in &g {
-            let x = Fx32::<F>::from_raw(r).to_dec::<D>(m).raw();
+            let x = Fx32::<F>::from_raw(r).saturating_to_dec::<D>(m).raw();
             assert!(x >= prev, "to_dec mono F={F} D={D} raw={r} {m:?}");
             prev = x;
             if r < i32::MAX {
-                assert!(x <= Fx32::<F>::from_raw(r + 1).to_dec::<D>(m).raw());
+                assert!(x <= Fx32::<F>::from_raw(r + 1).saturating_to_dec::<D>(m).raw());
             }
         }
     }
@@ -333,6 +358,84 @@ fn mul_to_chk<const F: u32, const G: u32, const OUT: u32>() {
                 sat(exact),
                 "mul_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}"
             );
+            assert_eq!(
+                Fx32::<F>::from_raw(a)
+                    .checked_mul_to::<G, OUT>(Fx32::<G>::from_raw(b), m)
+                    .map(|x| x.raw()),
+                fits(exact).then_some(exact as i32),
+                "checked_mul_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}"
+            );
+        }
+    }
+}
+fn div_to_chk<const F: u32, const G: u32, const OUT: u32>() {
+    let ps = pairs(F as u64 * 2003 + G as u64 * 41 + OUT as u64);
+    for m in MODES {
+        for &(a, b) in &ps {
+            let got = Fx32::<F>::from_raw(a)
+                .checked_div_to::<G, OUT>(Fx32::<G>::from_raw(b), m)
+                .map(|x| x.raw());
+            let exp = if b == 0 {
+                None
+            } else {
+                // (a 2^-F) / (b 2^-G) 2^OUT, as one rational
+                let e = rnd(a as i128 * p2(G + OUT), b as i128 * p2(F), m);
+                fits(e).then_some(e as i32)
+            };
+            assert_eq!(got, exp, "div_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}");
+            if F == G && G == OUT {
+                let same = Fx32::<F>::from_raw(a).checked_div(Fx32::<F>::from_raw(b), m);
+                assert_eq!(got, same.map(|x| x.raw()));
+            }
+        }
+    }
+}
+fn dec_mul_to_chk<const D: u32, const D2: u32, const OUT: u32>() {
+    let ps = pairs(D as u64 * 3001 + D2 as u64 * 43 + OUT as u64);
+    for m in MODES {
+        for &(a, b) in &ps {
+            let got = Dec32::<D>::from_raw(a)
+                .checked_mul_to::<D2, OUT>(Dec32::<D2>::from_raw(b), m)
+                .map(|x| x.raw());
+            let prod = a as i128 * b as i128;
+            let exact = if OUT >= D + D2 {
+                prod * p10(OUT - D - D2)
+            } else {
+                rnd(prod, p10(D + D2 - OUT), m)
+            };
+            assert_eq!(
+                got,
+                fits(exact).then_some(exact as i32),
+                "dec mul_to D={D} D2={D2} OUT={OUT} a={a} b={b} {m:?}"
+            );
+        }
+    }
+}
+/// The round-trip theorem: decimal -> binary -> decimal is the identity
+/// when the way back rounds to nearest and the binary step is fine enough.
+fn roundtrip_chk<const D: u32, const F: u32>() {
+    let s = singles(D as u64 * 57 + F as u64 + 3);
+    // Forward nearest needs 10^D < 2^F; forward directed needs twice that.
+    // D = 0 is exact in both directions whatever F is.
+    let fine = D == 0 || p10(D) < p2(F);
+    let finer = D == 0 || 2 * p10(D) <= p2(F);
+    for fwd in MODES {
+        let holds = if NEAREST.contains(&fwd) { fine } else { finer };
+        if !holds {
+            continue;
+        }
+        for back in NEAREST {
+            for &r in &s {
+                let x = Dec32::<D>::from_raw(r);
+                // Outside the binary range there is nothing to come back from.
+                if let Some(y) = x.checked_to_fx::<F>(fwd) {
+                    assert_eq!(
+                        y.checked_to_dec::<D>(back),
+                        Some(x),
+                        "roundtrip D={D} F={F} raw={r} {fwd:?} {back:?}"
+                    );
+                }
+            }
         }
     }
 }
@@ -368,6 +471,10 @@ fn fx_ops<const F: u32>() {
             X::<F>::checked_from_int(a).map(|x| x.raw()),
             fits(w).then_some(w as i32)
         );
+        assert_eq!(
+            xa.checked_mul_int(b).map(|x| x.raw()),
+            fits(wa * wb).then(|| (wa * wb) as i32)
+        );
         for m in MODES {
             let e = rnd(wa * wb, p2(F), m);
             assert_eq!(
@@ -394,6 +501,17 @@ fn fx_ops<const F: u32>() {
             let e = rnd(wa, p2(F), m);
             assert!(fits(e));
             assert_eq!(xa.round_to_int(m), e as i32, "rti F={F} {a} {m:?}");
+            let exp = if b == 0 {
+                None
+            } else {
+                let e = rnd(wa, wb, m);
+                fits(e).then_some(e as i32)
+            };
+            assert_eq!(
+                xa.checked_div_int(b, m).map(|x| x.raw()),
+                exp,
+                "div_int F={F} {a} {b} {m:?}"
+            );
         }
     }
     assert_eq!(X::<F>::ZERO.raw(), 0);
@@ -459,6 +577,8 @@ fn dec_ops<const D: u32>() {
         assert_eq!(format!("{xa:>30}"), s);
         assert_eq!(format!("{xa:.1}"), s);
         assert_eq!(format!("{xa:+}"), s, "plus flag");
+        assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
+        assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
         let digits: String = s.chars().filter(|c| *c != '.').collect();
         assert_eq!(digits.parse::<i128>().unwrap(), wa);
@@ -540,6 +660,94 @@ fn grid_mul_to() {
     );
 }
 #[test]
+fn grid_div_to() {
+    cross3!(
+        div_to_chk,
+        [0, 1, 15, 16, 29, 30],
+        [0, 1, 15, 24, 29, 30],
+        [0, 1, 2, 16, 24, 29, 30]
+    );
+}
+#[test]
+fn grid_dec_mul_to() {
+    cross3!(
+        dec_mul_to_chk,
+        [0, 1, 2, 4, 8, 9],
+        [0, 1, 3, 5, 9],
+        [0, 1, 2, 3, 6, 9]
+    );
+}
+#[test]
+fn grid_roundtrip_all_formats() {
+    cross2!(
+        roundtrip_chk,
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+/// The conditions are needed. Below 10^D two decimals share a binary value;
+/// between 10^D and 2 * 10^D a directed way there can lose a step.
+#[test]
+fn grid_roundtrip_needs_the_condition() {
+    // D = 2, F = 6 (64 < 100): 0.01 and 0.02 both become 1/64.
+    for m in NEAREST {
+        let a: Fx32<6> = Dec32::<2>::from_raw(1).saturating_to_fx(m);
+        let b: Fx32<6> = Dec32::<2>::from_raw(2).saturating_to_fx(m);
+        assert_eq!(a, b);
+    }
+    // D = 2, F = 7 (100 < 128 < 200). 0.03 * 128 = 3.84: to nearest it is
+    // 4/128 and comes back; Floor gives 3/128 = 0.0234, nearer to 0.02.
+    let x = Dec32::<2>::from_raw(3);
+    let down: Fx32<7> = x.saturating_to_fx(Floor);
+    assert_eq!(down.raw(), 3);
+    for back in NEAREST {
+        for fwd in NEAREST {
+            let near: Fx32<7> = x.saturating_to_fx(fwd);
+            assert_eq!(near.saturating_to_dec::<2>(back), x);
+        }
+        assert_eq!(down.saturating_to_dec::<2>(back).raw(), 2);
+    }
+}
+/// The mirror theorem: binary -> decimal -> binary is the identity when
+/// the decimal step is the finer one.
+fn roundtrip_back_chk<const F: u32, const D: u32>() {
+    let s = singles(F as u64 * 61 + D as u64 + 5);
+    let fine = F == 0 || p2(F) < p10(D);
+    let finer = F == 0 || 2 * p2(F) <= p10(D);
+    for fwd in MODES {
+        let holds = if NEAREST.contains(&fwd) { fine } else { finer };
+        if !holds {
+            continue;
+        }
+        for back in NEAREST {
+            for &r in &s {
+                let x = Fx32::<F>::from_raw(r);
+                if let Some(y) = x.checked_to_dec::<D>(fwd) {
+                    assert_eq!(
+                        y.checked_to_fx::<F>(back),
+                        Some(x),
+                        "roundtrip F={F} D={D} raw={r} {fwd:?} {back:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn grid_roundtrip_from_binary() {
+    cross2!(
+        roundtrip_back_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
+}
+#[test]
 fn grid_fx_ops() {
     each!(
         fx_ops,
@@ -556,11 +764,11 @@ fn grid_dec_ops() {
 
 #[test]
 fn grid_roundtrip() {
-    for m1 in [NearestTiesAway, NearestTiesEven] {
-        for m2 in [NearestTiesAway, NearestTiesEven] {
+    for m1 in NEAREST {
+        for m2 in NEAREST {
             for r in -12800..12800 {
-                let x: Fx32<24> = Dec32::<2>::from_raw(r).to_fx(m1);
-                assert_eq!(x.to_dec::<2>(m2).raw(), r, "{r} {m1:?} {m2:?}");
+                let x: Fx32<24> = Dec32::<2>::from_raw(r).saturating_to_fx(m1);
+                assert_eq!(x.saturating_to_dec::<2>(m2).raw(), r, "{r} {m1:?} {m2:?}");
             }
         }
     }
@@ -599,7 +807,7 @@ fn grid_div_round() {
     let chk = |n: i64, d: i64| {
         for m in MODES {
             let got = div_round(n, d, m);
-            let none = d == 0 || (d < 0 && (n == i64::MIN || d == i64::MIN));
+            let none = d == 0 || (n == i64::MIN && d == -1);
             if none {
                 assert_eq!(got, None, "{n}/{d}");
             } else {
@@ -626,24 +834,5 @@ fn grid_div_round() {
                 chk(n2, d2);
             }
         }
-    }
-    for x in [
-        i64::MIN,
-        i64::MIN + 1,
-        -1,
-        0,
-        1,
-        i64::MAX - 1,
-        i64::MAX,
-        i32::MAX as i64,
-        i32::MAX as i64 + 1,
-        i32::MIN as i64,
-        i32::MIN as i64 - 1,
-    ] {
-        assert_eq!(sat_i32(x), sat(x as i128));
-    }
-    for _ in 0..N1 {
-        let x = r.i64();
-        assert_eq!(sat_i32(x), sat(x as i128));
     }
 }

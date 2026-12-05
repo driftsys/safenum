@@ -5,8 +5,9 @@
 //! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`, `D <= 9`.
 //! * [`Fx32<F>`]: binary, `value = raw * 2^-F`, `F <= 30`.
 //!
-//! Every crossing is a named function ([`Dec32::to_fx`], [`Fx32::to_dec`])
-//! with a documented error bound and an explicit [`Rounding`] mode.
+//! Every crossing is a named function ([`Dec32::saturating_to_fx`],
+//! [`Fx32::saturating_to_dec`] and their `checked_` forms) with a documented
+//! error bound and an explicit [`Rounding`] mode.
 //!
 //! Convention: the sign bit counts in the integer part (as in the `fixed`
 //! crate), so `Fx32<24>` is "Q8.24" and `Fx32<16>` is "Q16.16". In ARM `Qm.n`
@@ -22,18 +23,17 @@
 //! assert_eq!(speed.round_to_int(Rounding::NearestTiesEven), 12);
 //!
 //! // Cross to binary Q8.24 for a computation, then come back.
-//! let x: Fx32<24> = speed.to_fx(Rounding::NearestTiesEven);
+//! let x: Fx32<24> = speed.saturating_to_fx(Rounding::NearestTiesEven);
 //! let half = Fx32::<24>::from_raw(1 << 23);
 //! let y = x.saturating_mul(half, Rounding::NearestTiesEven);
-//! let out: Dec32<2> = y.to_dec(Rounding::NearestTiesEven);
+//! let out: Dec32<2> = y.saturating_to_dec(Rounding::NearestTiesEven);
 //! assert_eq!(out.raw(), 617); // 6.17
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
 //! in the public API, no dependency. Overflow is never silent wrapping:
-//! arithmetic is `checked_*` (returns `None`) or `saturating_*`, and the two
-//! conversions [`Dec32::to_fx`] and [`Fx32::to_dec`] saturate, as their
-//! documentation states. There are no `+`/`-` operators on purpose.
+//! arithmetic and conversions are `checked_*` (return `None`) or
+//! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
 //! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
 //! prints the value (`12.34`).
@@ -53,8 +53,8 @@ mod dec;
 mod fx;
 mod rounding;
 
-pub use convert::{div_round, sat_i32};
-pub use dec::Dec32;
+pub use convert::div_round;
+pub use dec::{Dec32, ParseDecError};
 pub use fx::Fx32;
 pub use rounding::Rounding;
 

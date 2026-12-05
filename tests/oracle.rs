@@ -2,9 +2,9 @@
 //! mathematically rounded value (saturated where the operation saturates).
 
 mod common;
-use common::{MODES, exact_round, is_rounded_quotient, sat};
+use common::{MODES, exact_round, fit, is_rounded_quotient, parse_ref, sat};
 use proptest::prelude::*;
-use safenum::{Dec32, Fx32, Rounding, div_round, sat_i32};
+use safenum::{Dec32, Fx32, Rounding, div_round};
 
 fn mode() -> impl Strategy<Value = Rounding> {
     prop::sample::select(MODES.to_vec())
@@ -30,23 +30,60 @@ macro_rules! conversions {
             proptest! {
                 #[test]
                 fn to_fx(r in raw(), m in mode()) {
-                    let got: Fx32<$f> = Dec32::<$d>::from_raw(r).to_fx(m);
+                    let got: Fx32<$f> = Dec32::<$d>::from_raw(r).saturating_to_fx(m);
                     let want = sat(exact_round((r as i128) << $f, 10i128.pow($d), m));
                     prop_assert_eq!(got.raw() as i128, want);
                 }
 
                 #[test]
                 fn to_dec(r in raw(), m in mode()) {
-                    let got: Dec32<$d> = Fx32::<$f>::from_raw(r).to_dec(m);
+                    let got: Dec32<$d> = Fx32::<$f>::from_raw(r).saturating_to_dec(m);
                     let want = sat(exact_round((r as i128) * 10i128.pow($d), 1i128 << $f, m));
                     prop_assert_eq!(got.raw() as i128, want);
                 }
 
                 #[test]
+                fn checked_to_fx(r in raw(), m in mode()) {
+                    let got: Option<Fx32<$f>> = Dec32::<$d>::from_raw(r).checked_to_fx(m);
+                    let want = exact_round((r as i128) << $f, 10i128.pow($d), m);
+                    prop_assert_eq!(got.map(|x| x.raw() as i128), fit(want));
+                }
+
+                #[test]
+                fn checked_to_dec(r in raw(), m in mode()) {
+                    let got: Option<Dec32<$d>> = Fx32::<$f>::from_raw(r).checked_to_dec(m);
+                    let want = exact_round((r as i128) * 10i128.pow($d), 1i128 << $f, m);
+                    prop_assert_eq!(got.map(|x| x.raw() as i128), fit(want));
+                }
+
+                #[test]
+                fn fx_mul_int(r in raw(), k in raw()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_mul_int(k).map(|v| v.raw() as i128);
+                    prop_assert_eq!(got, fit((r as i128) * (k as i128)));
+                }
+
+                #[test]
+                fn fx_div_int(r in raw(), k in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_div_int(k, m).map(|v| v.raw() as i128);
+                    if k == 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        prop_assert_eq!(got, fit(exact_round(r as i128, k as i128, m)));
+                    }
+                }
+
+                #[test]
+                fn parse_display(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(x.to_string().parse(), Ok(x));
+                    prop_assert_eq!(Dec32::<$d>::parse(&x.to_string()), Ok(x));
+                }
+
+                #[test]
                 fn to_fx_monotonic(a in raw(), b in raw(), m in mode()) {
                     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                    let x: Fx32<$f> = Dec32::<$d>::from_raw(lo).to_fx(m);
-                    let y: Fx32<$f> = Dec32::<$d>::from_raw(hi).to_fx(m);
+                    let x: Fx32<$f> = Dec32::<$d>::from_raw(lo).saturating_to_fx(m);
+                    let y: Fx32<$f> = Dec32::<$d>::from_raw(hi).saturating_to_fx(m);
                     prop_assert!(x <= y);
                 }
 
@@ -218,6 +255,8 @@ macro_rules! mul_to {
                     prod << (out - bits)
                 };
                 prop_assert_eq!(got.raw() as i128, sat(want));
+                let got: Option<Fx32<$out>> = Fx32::<$f>::from_raw(a).checked_mul_to(Fx32::<$g>::from_raw(b), m);
+                prop_assert_eq!(got.map(|x| x.raw() as i128), fit(want));
             }
         }
     };
@@ -233,25 +272,128 @@ mul_to!(mul_to_8_4_16, 8u32, 4u32, 16u32);
 mul_to!(mul_to_0_1_0, 0u32, 1u32, 0u32);
 mul_to!(mul_to_3_5_8, 3u32, 5u32, 8u32);
 
+/// Divisors that make the quotient land near the edges as well as inside.
+fn divisor() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        raw(),
+        -70_000i32..70_000,
+        (0u32..31).prop_map(|k| 1i32 << k),
+        (0u32..32).prop_map(|k| (-1i32) << k)
+    ]
+}
+
+macro_rules! div_to {
+    ($name:ident, $f:literal, $g:literal, $out:literal) => {
+        proptest! {
+            #[test]
+            fn $name(a in raw(), b in divisor(), m in mode()) {
+                let got: Option<Fx32<$out>> = Fx32::<$f>::from_raw(a).checked_div_to(Fx32::<$g>::from_raw(b), m);
+                let got = got.map(|x| x.raw() as i128);
+                if b == 0 {
+                    prop_assert_eq!(got, None);
+                } else {
+                    // (a / 2^f) / (b / 2^g) * 2^out = a * 2^(g + out) / (b * 2^f)
+                    let (f, up): (u32, u32) = ($f, $g + $out);
+                    let want = exact_round((a as i128) << up, (b as i128) << f, m);
+                    prop_assert_eq!(got, fit(want));
+                }
+            }
+        }
+    };
+}
+
+div_to!(div_to_16_16_16, 16u32, 16u32, 16u32);
+div_to!(div_to_24_24_24, 24u32, 24u32, 24u32);
+div_to!(div_to_8_16_12, 8u32, 16u32, 12u32);
+div_to!(div_to_0_0_0, 0u32, 0u32, 0u32);
+div_to!(div_to_0_0_30, 0u32, 0u32, 30u32);
+div_to!(div_to_0_30_30, 0u32, 30u32, 30u32);
+div_to!(div_to_30_0_0, 30u32, 0u32, 0u32);
+div_to!(div_to_30_30_30, 30u32, 30u32, 30u32);
+div_to!(div_to_30_1_0, 30u32, 1u32, 0u32);
+div_to!(div_to_24_16_8, 24u32, 16u32, 8u32);
+
+macro_rules! dec_mul_to {
+    ($name:ident, $d:literal, $d2:literal, $out:literal) => {
+        proptest! {
+            #[test]
+            fn $name(a in raw(), b in raw(), m in mode()) {
+                let got: Option<Dec32<$out>> = Dec32::<$d>::from_raw(a).checked_mul_to(Dec32::<$d2>::from_raw(b), m);
+                let prod = (a as i128) * (b as i128);
+                let (digits, out): (u32, u32) = ($d + $d2, $out);
+                let want = if out <= digits {
+                    exact_round(prod, 10i128.pow(digits - out), m)
+                } else {
+                    prod * 10i128.pow(out - digits)
+                };
+                prop_assert_eq!(got.map(|x| x.raw() as i128), fit(want));
+            }
+        }
+    };
+}
+
+dec_mul_to!(dec_mul_to_2_2_2, 2u32, 2u32, 2u32);
+dec_mul_to!(dec_mul_to_2_3_2, 2u32, 3u32, 2u32);
+dec_mul_to!(dec_mul_to_2_2_4, 2u32, 2u32, 4u32);
+dec_mul_to!(dec_mul_to_0_0_0, 0u32, 0u32, 0u32);
+dec_mul_to!(dec_mul_to_0_0_9, 0u32, 0u32, 9u32);
+dec_mul_to!(dec_mul_to_9_9_0, 9u32, 9u32, 0u32);
+dec_mul_to!(dec_mul_to_9_9_9, 9u32, 9u32, 9u32);
+dec_mul_to!(dec_mul_to_1_2_6, 1u32, 2u32, 6u32);
+dec_mul_to!(dec_mul_to_4_4_3, 4u32, 4u32, 3u32);
+
+macro_rules! parse {
+    ($name:ident, $d:literal) => {
+        proptest! {
+            #[test]
+            fn $name(text in prop_oneof![
+                // Mostly well formed, sometimes too long or out of range.
+                "-?[0-9]{1,12}(\\.[0-9]{0,11})?",
+                // Around the range limits of every format.
+                "-?0{0,3}214748[0-9]{0,5}(\\.[0-9]{0,10})?",
+                // Anything made of the alphabet, mostly malformed.
+                "[-+0-9. e]{0,8}",
+            ]) {
+                let got = Dec32::<$d>::parse(&text).map(|x| x.raw() as i128);
+                prop_assert_eq!(got, parse_ref(&text, $d), "{:?}", text);
+                prop_assert_eq!(text.parse::<Dec32<$d>>().map(|x| x.raw() as i128), got);
+            }
+        }
+    };
+}
+
+parse!(parse_0, 0u32);
+parse!(parse_2, 2u32);
+parse!(parse_4, 4u32);
+parse!(parse_9, 9u32);
+
 proptest! {
     #[test]
     fn div_round_matches_spec(n in any::<i64>(), d in any::<i64>(), m in mode()) {
         match div_round(n, d, m) {
             Some(q) => prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128)),
-            None => prop_assert!(d == 0 || (d < 0 && (n == i64::MIN || d == i64::MIN))),
+            None => prop_assert!(d == 0 || (n == i64::MIN && d == -1)),
         }
     }
 
     #[test]
     fn div_round_small_divisors(n in any::<i64>(), d in -1000i64..1000, m in mode()) {
-        if let Some(q) = div_round(n, d, m) {
-            prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128));
+        match div_round(n, d, m) {
+            Some(q) => prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128)),
+            None => prop_assert!(d == 0 || (n == i64::MIN && d == -1)),
         }
     }
 
+    /// Operands at the edges of i64, where the old kernel gave up.
     #[test]
-    fn sat_i32_clamps(x in any::<i64>()) {
-        prop_assert_eq!(sat_i32(x) as i128, sat(x as i128));
+    fn div_round_edges(a in 0i64..1000, b in 0i64..1000, sn in any::<bool>(), sd in any::<bool>(), m in mode()) {
+        let n = if sn { i64::MIN + a } else { i64::MAX - a };
+        for d in [if sd { i64::MIN + b } else { i64::MAX - b }, -1 - b, 1 + b] {
+            match div_round(n, d, m) {
+                Some(q) => prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128)),
+                None => prop_assert!(n == i64::MIN && d == -1),
+            }
+        }
     }
 
     #[test]
@@ -284,7 +426,7 @@ proptest! {
 /// The oracle itself, against values worked out by hand.
 #[test]
 fn oracle_self_test() {
-    use Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    use Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
     // (n, d, mode, the one correct quotient)
     let table = [
         (5, 2, Floor, 2),
@@ -305,6 +447,22 @@ fn oracle_self_test() {
         (-1, 3, Floor, -1),
         (-1, 3, Trunc, 0),
         (0, 7, Floor, 0),
+        (5, 2, Ceil, 3),
+        (-5, 2, Ceil, -2),
+        (5, -2, Ceil, -2),
+        (-5, -2, Ceil, 3),
+        (6, 2, Ceil, 3),
+        (1, 3, Ceil, 1),
+        (-1, 3, Ceil, 0),
+        (0, 7, Ceil, 0),
+        (5, 2, NearestTiesUp, 3),
+        (-5, 2, NearestTiesUp, -2),
+        (5, -2, NearestTiesUp, -2),
+        (-5, -2, NearestTiesUp, 3),
+        (-7, 2, NearestTiesUp, -3),
+        (7, 3, NearestTiesUp, 2),
+        (-8, 3, NearestTiesUp, -3),
+        (-7, 3, NearestTiesUp, -2),
     ];
     for (n, d, m, want) in table {
         for q in want - 2..=want + 2 {
