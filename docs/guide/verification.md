@@ -47,6 +47,8 @@ Proved for all inputs:
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
+- The square root is correctly rounded in every mode for every 16-bit raw value
+  (`Fx32<8>`, `Dec32<2>`), and cannot panic for any 32-bit raw value.
 
 Not proved, tested only:
 
@@ -54,6 +56,10 @@ Not proved, tested only:
   `checked_div_to`). A symbolic 64-bit division is beyond the solver. Kani
   proves these functions cannot panic; their results are established by the
   three test layers.
+- The **value** of a square root beyond 16-bit inputs. The proof squares the
+  result, and a symbolic 64-bit multiplication is as costly for the solver as a
+  division. Larger inputs are established by the tests, which check the
+  definition in 128 bits.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 
