@@ -63,7 +63,9 @@ fn dec2_to_fx24_bound() {
         match mode {
             Rounding::Floor => assert!(-100 < err && err <= 0),
             Rounding::Ceil => assert!(0 <= err && err < 100),
-            Rounding::Trunc => assert!(-100 < err && err < 100),
+            // Towards zero: the binary value is never the larger magnitude.
+            Rounding::Trunc if raw >= 0 => assert!(-100 < err && err <= 0),
+            Rounding::Trunc => assert!(0 <= err && err < 100),
             _ => assert!(-50 <= err && err <= 50),
         }
     }
@@ -517,14 +519,20 @@ fn fx_div_to_total() {
 
 /// Dec32<2> * Dec32<2> -> Dec32<2>: no panic; a result lies within one
 /// step of the exact product (`err` is in units of `10^-4`), on the side
-/// the mode prescribes.
+/// the mode prescribes; `None` only when the exact product is itself
+/// outside the range.
 #[kani::proof]
 fn dec2_mul_to_bound() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     let mode = any_mode();
     let p: Option<Dec32<2>> = Dec32::<2>::from_raw(a).checked_mul_to(Dec32::<2>::from_raw(b), mode);
+    let prod = (a as i64) * (b as i64);
+    if p.is_none() {
+        // A rounded quotient beyond the range means prod / 100 is beyond it.
+        assert!(prod > (i32::MAX as i64) * 100 || prod < (i32::MIN as i64) * 100);
+    }
     if let Some(p) = p {
-        let err = (p.raw() as i64) * 100 - (a as i64) * (b as i64);
+        let err = (p.raw() as i64) * 100 - prod;
         match mode {
             Rounding::Floor => assert!(-100 < err && err <= 0),
             Rounding::Ceil => assert!(0 <= err && err < 100),
@@ -534,13 +542,14 @@ fn dec2_mul_to_bound() {
     }
 }
 
-/// Dec32<0> * Dec32<0> -> Dec32<2>, the exact widening path: `Some`
-/// exactly when `a * b * 100` fits, and then exact.
+/// Dec32<0> * Dec32<0> -> Dec32<2>, the exact widening path, including
+/// products beyond `i32`: `Some` exactly when `a * b * 100` fits, and then
+/// exact.
 #[kani::proof]
 fn dec_mul_to_0_0_2_exact() {
-    let (a, b): (i16, i16) = (kani::any(), kani::any());
+    let (a, b): (i32, i16) = (kani::any(), kani::any());
     let p: Option<Dec32<2>> =
-        Dec32::<0>::from_raw(a as i32).checked_mul_to(Dec32::<0>::from_raw(b as i32), any_mode());
+        Dec32::<0>::from_raw(a).checked_mul_to(Dec32::<0>::from_raw(b as i32), any_mode());
     let wide = (a as i64) * (b as i64) * 100;
     match p {
         Some(p) => assert!(p.raw() as i64 == wide),

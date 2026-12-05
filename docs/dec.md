@@ -1,7 +1,7 @@
 # Dec32\<D\>
 
 `value = raw * 10^-D`, `raw: i32`, `D <= 9`. A larger `D` is a build error as
-soon as a value is constructed (`from_raw`, a constant, `default`, or a
+soon as a value is constructed (`from_raw`, a constant, `default`, `parse`, or a
 conversion); the check runs when code is generated, so `cargo check` alone does
 not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
 prints the raw integer (`Dec32(1234)`).
@@ -40,14 +40,16 @@ between two decimals; convert to `Fx32`.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
-  It ignores the formatter's width, fill and precision.
+  It ignores every formatter flag: width, fill, precision and `+`.
 - **`parse`** reads `-?digits(.digits)?` with one to `D` fractional digits (none
   for `D = 0`), padding missing digits with zeros. It never rounds: `Invalid`
   for any other syntax (`+`, spaces, exponent, empty parts), `TooManyDigits` for
   more than `D` fractional digits, even zeros, `OutOfRange` for a well-formed
   text outside the range, checked in that order. `parse(x.to_string()) == Ok(x)`
-  for every value. It is a `const fn`, so a threshold can be written as text in
-  a constant; `FromStr` is the same function.
+  for every value. Leading zeros and a negative zero are accepted (`007.5`,
+  `-0`), so the converse does not hold: `Display` writes one canonical text per
+  value. It is a `const fn`, so a threshold can be written as text in a
+  constant; `FromStr` is the same function.
 - **Constants**: `ZERO`, `ONE` (`10^D` fits in `i32` for every allowed `D`),
   `MIN`, `MAX`.
 
@@ -69,4 +71,4 @@ between two decimals; convert to `Fx32`.
   `parse_short_texts` (every text of up to six characters over an eight
   character alphabet).
 - `compile_fail` doctests: `Dec32::<10>` cannot be built by `from_raw`,
-  `checked_from_int`, `checked_rescale` or `checked_mul_to`.
+  `checked_from_int`, `checked_rescale`, `checked_mul_to` or `parse`.
