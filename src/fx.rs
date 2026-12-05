@@ -55,6 +55,10 @@ impl<const F: u32> Fx32<F> {
 
     /// The fixed-point value equal to the integer `int`, or `None` if
     /// `int * 2^F` does not fit.
+    ///
+    /// ```compile_fail
+    /// let _ = safenum::Fx32::<31>::checked_from_int(0);
+    /// ```
     pub const fn checked_from_int(int: i32) -> Option<Self> {
         let () = Self::SCALE_OK;
         // |int| <= 2^31 and F <= 30: the shift stays within 2^61.
@@ -147,6 +151,13 @@ impl<const F: u32> Fx32<F> {
     /// `let c: Fx32<24> = a.saturating_mul_to(b, mode);`. When `OUT` has at
     /// least `F + G` fractional bits the product is exact and `mode` is
     /// unused.
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 31 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let a = Fx32::<16>::ONE;
+    /// let _: Fx32<31> = a.saturating_mul_to(Fx32::<16>::ONE, Rounding::Floor);
+    /// ```
     pub const fn saturating_mul_to<const G: u32, const OUT: u32>(
         self,
         rhs: Fx32<G>,
@@ -199,6 +210,12 @@ impl<const F: u32> Fx32<F> {
     /// `None` if it does not fit. To fewer bits the value is rounded per
     /// `mode`; `None` only if rounding up leaves the `i32` range, which
     /// cannot happen for `Floor` and `Trunc`.
+    ///
+    /// ```compile_fail
+    /// // The target is checked too: F2 = 31 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let _ = Fx32::<16>::ONE.checked_rescale::<31>(Rounding::Floor);
+    /// ```
     pub const fn checked_rescale<const F2: u32>(self, mode: Rounding) -> Option<Fx32<F2>> {
         let () = Self::SCALE_OK;
         let () = Fx32::<F2>::SCALE_OK;
@@ -221,6 +238,12 @@ impl<const F: u32> Fx32<F> {
     /// rounded to a multiple of `10^-D` per `mode`, saturating at the `i32`
     /// range. When not saturated, `Floor`/`Trunc` err by less than `10^-D`
     /// and the nearest modes by at most `0.5 * 10^-D`.
+    ///
+    /// ```compile_fail
+    /// // D = 10 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let _ = Fx32::<16>::ONE.to_dec::<10>(Rounding::Floor);
+    /// ```
     pub const fn to_dec<const D: u32>(self, mode: Rounding) -> Dec32<D> {
         let () = Self::SCALE_OK;
         // |raw| * 10^D <= 2^31 * 10^9 < 2^61.

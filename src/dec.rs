@@ -53,6 +53,10 @@ impl<const D: u32> Dec32<D> {
 
     /// The decimal equal to the integer `int`, or `None` if `int * 10^D`
     /// does not fit.
+    ///
+    /// ```compile_fail
+    /// let _ = safenum::Dec32::<10>::checked_from_int(0);
+    /// ```
     pub const fn checked_from_int(int: i32) -> Option<Self> {
         // |int| <= 2^31 and SCALE <= 10^9: the product stays below 2^61.
         let wide = (int as i64) * Self::SCALE;
@@ -141,6 +145,12 @@ impl<const D: u32> Dec32<D> {
     /// To more digits (`D2 >= D`) the result is exact and `mode` is unused;
     /// `None` if it does not fit. To fewer digits the value is rounded per
     /// `mode` and always fits.
+    ///
+    /// ```compile_fail
+    /// // The target is checked too: D2 = 10 is out of range.
+    /// use safenum::{Dec32, Rounding};
+    /// let _ = Dec32::<2>::from_raw(1).checked_rescale::<10>(Rounding::Floor);
+    /// ```
     pub const fn checked_rescale<const D2: u32>(self, mode: Rounding) -> Option<Dec32<D2>> {
         let () = Dec32::<D2>::SCALE_OK;
         if D2 >= D {
@@ -163,6 +173,12 @@ impl<const D: u32> Dec32<D> {
     /// rounded to a multiple of `2^-F` per `mode`, saturating at the `i32`
     /// range. When not saturated, `Floor`/`Trunc` err by less than `2^-F`
     /// and the nearest modes by at most `2^-(F+1)`.
+    ///
+    /// ```compile_fail
+    /// // F = 31 is out of range.
+    /// use safenum::{Dec32, Rounding};
+    /// let _ = Dec32::<2>::from_raw(1).to_fx::<31>(Rounding::Floor);
+    /// ```
     pub const fn to_fx<const F: u32>(self, mode: Rounding) -> Fx32<F> {
         let () = Fx32::<F>::SCALE_OK;
         // |raw| <= 2^31 and F <= 30, so the shift stays within 2^61.

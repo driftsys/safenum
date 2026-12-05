@@ -1,0 +1,627 @@
+//! Parameter-grid sweep with a second, independent i128 reference.
+//!
+//! `oracle.rs` samples a few parameter pairs deeply; this file covers every
+//! `D`, every `F`, and the extreme combinations of the two- and
+//! three-parameter operations, on a grid of edge values (around every power
+//! of two and of ten, and both ends of the range) plus pseudo-random values.
+//! It also asserts the documented error bounds, saturation direction and
+//! monotonicity for every sample.
+
+use Rounding::*;
+use safenum::{Dec32, Fx32, Rounding, div_round, sat_i32};
+const MODES: [Rounding; 4] = [Floor, Trunc, NearestTiesAway, NearestTiesEven];
+
+fn rnd(n: i128, d: i128, m: Rounding) -> i128 {
+    assert!(d != 0);
+    let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+    let f = n.div_euclid(d);
+    let r = n.rem_euclid(d);
+    if r == 0 {
+        return f;
+    }
+    match m {
+        Floor => f,
+        Trunc => {
+            if n < 0 {
+                f + 1
+            } else {
+                f
+            }
+        }
+        _ => {
+            if 2 * r < d {
+                f
+            } else if 2 * r > d {
+                f + 1
+            } else if m == NearestTiesAway {
+                if n >= 0 { f + 1 } else { f }
+            } else if f % 2 == 0 {
+                f
+            } else {
+                f + 1
+            }
+        }
+    }
+}
+fn sat(x: i128) -> i32 {
+    x.clamp(i32::MIN as i128, i32::MAX as i128) as i32
+}
+fn fits(x: i128) -> bool {
+    x >= i32::MIN as i128 && x <= i32::MAX as i128
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn i32(&mut self) -> i32 {
+        let x = self.next();
+        let v = (x >> 32) as i32;
+        match x & 7 {
+            0 => v >> 16,
+            1 => v >> 24,
+            2 => v >> 8,
+            3 => (v >> 20).wrapping_add(i32::MAX),
+            4 => (v >> 20).wrapping_add(i32::MIN),
+            _ => v,
+        }
+    }
+    fn i64(&mut self) -> i64 {
+        let x = self.next();
+        let v = self.next() as i64;
+        match x & 7 {
+            0 => v >> 32,
+            1 => v >> 48,
+            2 => v >> 16,
+            3 => (v >> 50).wrapping_add(i64::MAX),
+            4 => (v >> 50).wrapping_add(i64::MIN),
+            _ => v,
+        }
+    }
+}
+
+fn grid() -> Vec<i32> {
+    let mut v: Vec<i64> = vec![0, i32::MIN as i64, i32::MAX as i64];
+    for k in 0..32 {
+        let p = 1i64 << k;
+        for s in [-1, 1] {
+            for o in [-2, -1, 0, 1, 2] {
+                v.push(s * p + o);
+                v.push(s * 3 * (p / 2) + o);
+            }
+        }
+    }
+    let mut p = 1i64;
+    for _ in 0..10 {
+        for s in [-1, 1] {
+            for o in [-1, 0, 1] {
+                for mlt in [1, 2, 5, 15, 25] {
+                    v.push((s * p * mlt) + o);
+                    v.push(s * p * mlt / 2 + o);
+                }
+            }
+        }
+        p *= 10;
+    }
+    let mut out: Vec<i32> = v
+        .into_iter()
+        .filter(|x| fits(*x as i128))
+        .map(|x| x as i32)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+fn small_grid() -> Vec<i32> {
+    let mut v: Vec<i64> = vec![
+        0,
+        1,
+        -1,
+        2,
+        -2,
+        3,
+        -3,
+        5,
+        -5,
+        7,
+        -7,
+        i32::MIN as i64,
+        i32::MAX as i64,
+        i32::MIN as i64 + 1,
+        i32::MAX as i64 - 1,
+    ];
+    for k in [1, 7, 8, 14, 15, 16, 23, 24, 29, 30, 31] {
+        let p = 1i64 << k;
+        for s in [-1, 1] {
+            for o in [-1, 0, 1] {
+                v.push(s * p + o);
+                v.push(s * 3 * (p / 2) + o)
+            }
+        }
+    }
+    for p in [10i64, 100, 1000, 100000, 1_000_000_000] {
+        for s in [-1, 1] {
+            for o in [-1, 0, 1] {
+                v.push(s * p + o);
+                v.push(s * p / 2 + o);
+            }
+        }
+    }
+    let mut out: Vec<i32> = v
+        .into_iter()
+        .filter(|x| fits(*x as i128))
+        .map(|x| x as i32)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+const N1: usize = if cfg!(debug_assertions) {
+    20_000
+} else {
+    2_000_000
+};
+const N2: usize = if cfg!(debug_assertions) {
+    3_000
+} else {
+    300_000
+};
+fn singles(seed: u64) -> Vec<i32> {
+    let mut g = grid();
+    let mut r = Rng(seed | 1);
+    for _ in 0..N1 {
+        g.push(r.i32());
+    }
+    g
+}
+fn pairs(seed: u64) -> Vec<(i32, i32)> {
+    let g = small_grid();
+    let mut v = Vec::new();
+    for &a in &g {
+        for &b in &g {
+            v.push((a, b));
+        }
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..N2 {
+        v.push((r.i32(), r.i32()));
+    }
+    v
+}
+
+macro_rules! cross2 {
+    ($f:ident, [$($a:literal),*], $bs:tt) => { $( cross2!(@in $f, $a, $bs); )* };
+    (@in $f:ident, $a:literal, [$($b:literal),*]) => { $( $f::<$a, $b>(); )* };
+}
+macro_rules! cross3 {
+    ($f:ident, [$($a:literal),*], $bs:tt, $cs:tt) => { $( cross3!(@b $f, $a, $bs, $cs); )* };
+    (@b $f:ident, $a:literal, [$($b:literal),*], $cs:tt) => { $( cross3!(@c $f, $a, $b, $cs); )* };
+    (@c $f:ident, $a:literal, $b:literal, [$($c:literal),*]) => { $( $f::<$a, $b, $c>(); )* };
+}
+macro_rules! each { ($f:ident, [$($a:literal),*]) => { $( $f::<$a>(); )* }; }
+
+fn p10(d: u32) -> i128 {
+    10i128.pow(d)
+}
+fn p2(f: u32) -> i128 {
+    1i128 << f
+}
+
+fn to_fx_chk<const D: u32, const F: u32>() {
+    let s = singles(D as u64 * 31 + F as u64 + 7);
+    for m in MODES {
+        for &r in &s {
+            let got = Dec32::<D>::from_raw(r).to_fx::<F>(m).raw();
+            let exact = rnd(r as i128 * p2(F), p10(D), m);
+            assert_eq!(got, sat(exact), "to_fx D={D} F={F} raw={r} {m:?}");
+            if !fits(exact) {
+                assert_eq!(got, if r < 0 { i32::MIN } else { i32::MAX });
+            } else {
+                // error bound in units of 2^-F * 10^-D
+                let err = (got as i128 * p10(D) - r as i128 * p2(F)).abs();
+                match m {
+                    Floor | Trunc => assert!(err < p10(D)),
+                    _ => assert!(2 * err <= p10(D)),
+                }
+            }
+            // monotonic against neighbour
+            if r < i32::MAX {
+                assert!(
+                    got <= Dec32::<D>::from_raw(r + 1).to_fx::<F>(m).raw(),
+                    "mono D={D} F={F} {r} {m:?}"
+                );
+            }
+        }
+        let g = grid();
+        let mut prev = i32::MIN;
+        for &r in &g {
+            let x = Dec32::<D>::from_raw(r).to_fx::<F>(m).raw();
+            assert!(x >= prev);
+            prev = x;
+        }
+    }
+}
+fn to_dec_chk<const F: u32, const D: u32>() {
+    let s = singles(D as u64 * 131 + F as u64 + 9);
+    for m in MODES {
+        for &r in &s {
+            let got = Fx32::<F>::from_raw(r).to_dec::<D>(m).raw();
+            let exact = rnd(r as i128 * p10(D), p2(F), m);
+            assert_eq!(got, sat(exact), "to_dec F={F} D={D} raw={r} {m:?}");
+            if !fits(exact) {
+                assert_eq!(got, if r < 0 { i32::MIN } else { i32::MAX });
+                assert!(p10(D) > p2(F));
+            } else {
+                let err = (got as i128 * p2(F) - r as i128 * p10(D)).abs();
+                match m {
+                    Floor | Trunc => assert!(err < p2(F)),
+                    _ => assert!(2 * err <= p2(F)),
+                }
+            }
+        }
+    }
+}
+fn dec_rescale_chk<const D: u32, const D2: u32>() {
+    let s = singles(D as u64 * 17 + D2 as u64);
+    for m in MODES {
+        for &r in &s {
+            let got = Dec32::<D>::from_raw(r)
+                .checked_rescale::<D2>(m)
+                .map(|x| x.raw());
+            let exp = if D2 >= D {
+                let w = r as i128 * p10(D2 - D);
+                if fits(w) { Some(w as i32) } else { None }
+            } else {
+                let w = rnd(r as i128, p10(D - D2), m);
+                assert!(fits(w));
+                Some(w as i32)
+            };
+            assert_eq!(got, exp, "dec rescale {D}->{D2} raw={r} {m:?}");
+        }
+    }
+}
+fn fx_rescale_chk<const F: u32, const F2: u32>() {
+    let s = singles(F as u64 * 19 + F2 as u64);
+    for m in MODES {
+        for &r in &s {
+            let got = Fx32::<F>::from_raw(r)
+                .checked_rescale::<F2>(m)
+                .map(|x| x.raw());
+            let w = if F2 >= F {
+                r as i128 * p2(F2 - F)
+            } else {
+                rnd(r as i128, p2(F - F2), m)
+            };
+            let exp = if fits(w) { Some(w as i32) } else { None };
+            assert_eq!(got, exp, "fx rescale {F}->{F2} raw={r} {m:?}");
+        }
+    }
+}
+fn mul_to_chk<const F: u32, const G: u32, const OUT: u32>() {
+    let ps = pairs(F as u64 * 1009 + G as u64 * 37 + OUT as u64);
+    for m in MODES {
+        for &(a, b) in &ps {
+            let got = Fx32::<F>::from_raw(a)
+                .saturating_mul_to::<G, OUT>(Fx32::<G>::from_raw(b), m)
+                .raw();
+            let prod = a as i128 * b as i128;
+            let exact = if OUT >= F + G {
+                prod * p2(OUT - F - G)
+            } else {
+                rnd(prod, p2(F + G - OUT), m)
+            };
+            assert_eq!(
+                got,
+                sat(exact),
+                "mul_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}"
+            );
+        }
+    }
+}
+fn fx_ops<const F: u32>() {
+    let ps = pairs(F as u64 + 12345);
+    type X<const F: u32> = Fx32<F>;
+    for &(a, b) in &ps {
+        let (xa, xb) = (X::<F>::from_raw(a), X::<F>::from_raw(b));
+        let (wa, wb) = (a as i128, b as i128);
+        assert_eq!(
+            xa.checked_add(xb).map(|x| x.raw()),
+            fits(wa + wb).then(|| (wa + wb) as i32)
+        );
+        assert_eq!(
+            xa.checked_sub(xb).map(|x| x.raw()),
+            fits(wa - wb).then(|| (wa - wb) as i32)
+        );
+        assert_eq!(xa.saturating_add(xb).raw(), sat(wa + wb));
+        assert_eq!(xa.saturating_sub(xb).raw(), sat(wa - wb));
+        assert_eq!(
+            xa.checked_neg().map(|x| x.raw()),
+            fits(-wa).then(|| (-wa) as i32)
+        );
+        assert_eq!(
+            xa.checked_abs().map(|x| x.raw()),
+            fits(wa.abs()).then(|| wa.abs() as i32)
+        );
+        assert_eq!(xa.cmp(&xb), a.cmp(&b));
+        assert_eq!(xa == xb, a == b);
+        assert_eq!(xa.partial_cmp(&xb), a.partial_cmp(&b));
+        let w = wa * p2(F);
+        assert_eq!(
+            X::<F>::checked_from_int(a).map(|x| x.raw()),
+            fits(w).then_some(w as i32)
+        );
+        for m in MODES {
+            let e = rnd(wa * wb, p2(F), m);
+            assert_eq!(
+                xa.saturating_mul(xb, m).raw(),
+                sat(e),
+                "smul F={F} {a} {b} {m:?}"
+            );
+            assert_eq!(
+                xa.checked_mul(xb, m).map(|x| x.raw()),
+                fits(e).then_some(e as i32),
+                "cmul F={F} {a} {b} {m:?}"
+            );
+            let exp = if b == 0 {
+                None
+            } else {
+                let e = rnd(wa * p2(F), wb, m);
+                fits(e).then_some(e as i32)
+            };
+            assert_eq!(
+                xa.checked_div(xb, m).map(|x| x.raw()),
+                exp,
+                "div F={F} {a} {b} {m:?}"
+            );
+            let e = rnd(wa, p2(F), m);
+            assert!(fits(e));
+            assert_eq!(xa.round_to_int(m), e as i32, "rti F={F} {a} {m:?}");
+        }
+    }
+    assert_eq!(X::<F>::ZERO.raw(), 0);
+    assert_eq!(X::<F>::ONE.raw() as i128, p2(F));
+    assert_eq!(X::<F>::SCALE as i128, p2(F));
+    assert_eq!(X::<F>::MIN.raw(), i32::MIN);
+    assert_eq!(X::<F>::MAX.raw(), i32::MAX);
+    assert_eq!(X::<F>::default().raw(), 0);
+}
+fn disp(r: i32, d: u32) -> String {
+    let w = r as i128;
+    let mag = w.abs();
+    let sign = if w < 0 { "-" } else { "" };
+    let int = mag / p10(d);
+    let frac = mag % p10(d);
+    if d == 0 {
+        format!("{sign}{int}")
+    } else {
+        let mut fs = frac.to_string();
+        while (fs.len() as u32) < d {
+            fs.insert(0, '0');
+        }
+        format!("{sign}{int}.{fs}")
+    }
+}
+fn dec_ops<const D: u32>() {
+    let ps = pairs(D as u64 + 999);
+    type X<const D: u32> = Dec32<D>;
+    for &(a, b) in &ps {
+        let (xa, xb) = (X::<D>::from_raw(a), X::<D>::from_raw(b));
+        let (wa, wb) = (a as i128, b as i128);
+        assert_eq!(
+            xa.checked_add(xb).map(|x| x.raw()),
+            fits(wa + wb).then(|| (wa + wb) as i32)
+        );
+        assert_eq!(
+            xa.checked_sub(xb).map(|x| x.raw()),
+            fits(wa - wb).then(|| (wa - wb) as i32)
+        );
+        assert_eq!(xa.saturating_add(xb).raw(), sat(wa + wb));
+        assert_eq!(xa.saturating_sub(xb).raw(), sat(wa - wb));
+        assert_eq!(
+            xa.checked_neg().map(|x| x.raw()),
+            fits(-wa).then(|| (-wa) as i32)
+        );
+        assert_eq!(
+            xa.checked_abs().map(|x| x.raw()),
+            fits(wa.abs()).then(|| wa.abs() as i32)
+        );
+        assert_eq!(xa.cmp(&xb), a.cmp(&b));
+        assert_eq!(xa == xb, a == b);
+        let w = wa * p10(D);
+        assert_eq!(
+            X::<D>::checked_from_int(a).map(|x| x.raw()),
+            fits(w).then_some(w as i32)
+        );
+        assert_eq!(
+            xa.checked_mul_int(b).map(|x| x.raw()),
+            fits(wa * wb).then(|| (wa * wb) as i32)
+        );
+        let s = format!("{xa}");
+        assert_eq!(s, disp(a, D), "display D={D} {a}");
+        assert_eq!(format!("{xa:>30}"), s);
+        assert_eq!(format!("{xa:.1}"), s);
+        assert_eq!(format!("{xa:+}"), s, "plus flag");
+        // parse back exactly
+        let digits: String = s.chars().filter(|c| *c != '.').collect();
+        assert_eq!(digits.parse::<i128>().unwrap(), wa);
+        if D > 0 {
+            assert_eq!(s.split('.').nth(1).unwrap().len() as u32, D);
+        }
+        for m in MODES {
+            let exp = if b == 0 {
+                None
+            } else {
+                let e = rnd(wa, wb, m);
+                fits(e).then_some(e as i32)
+            };
+            let got = xa.checked_div_int(b, m).map(|x| x.raw());
+            assert_eq!(got, exp, "div_int D={D} {a} {b} {m:?}");
+            if got.is_none() {
+                assert!(b == 0 || (a == i32::MIN && b == -1));
+            }
+            let e = rnd(wa, p10(D), m);
+            assert!(fits(e));
+            assert_eq!(xa.round_to_int(m), e as i32, "rti D={D} {a} {m:?}");
+        }
+    }
+    assert_eq!(X::<D>::ZERO.raw(), 0);
+    assert_eq!(X::<D>::ONE.raw() as i128, p10(D));
+    assert_eq!(X::<D>::SCALE as i128, p10(D));
+    assert_eq!(X::<D>::MIN.raw(), i32::MIN);
+    assert_eq!(X::<D>::MAX.raw(), i32::MAX);
+    assert_eq!(X::<D>::default().raw(), 0);
+}
+
+#[test]
+fn grid_to_fx() {
+    cross2!(
+        to_fx_chk,
+        [0, 1, 2, 3, 5, 8, 9],
+        [0, 1, 2, 8, 15, 16, 24, 29, 30]
+    );
+}
+#[test]
+fn grid_to_dec() {
+    cross2!(
+        to_dec_chk,
+        [0, 1, 2, 8, 15, 16, 24, 29, 30],
+        [0, 1, 2, 3, 5, 8, 9]
+    );
+}
+#[test]
+fn grid_dec_rescale() {
+    cross2!(
+        dec_rescale_chk,
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
+}
+#[test]
+fn grid_fx_rescale() {
+    cross2!(
+        fx_rescale_chk,
+        [0, 1, 2, 8, 15, 16, 24, 29, 30],
+        [0, 1, 2, 8, 15, 16, 24, 29, 30]
+    );
+}
+#[test]
+fn grid_mul_to() {
+    cross3!(
+        mul_to_chk,
+        [0, 1, 15, 16, 29, 30],
+        [0, 1, 15, 24, 29, 30],
+        [0, 1, 2, 16, 24, 29, 30]
+    );
+}
+#[test]
+fn grid_fx_ops() {
+    each!(
+        fx_ops,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+#[test]
+fn grid_dec_ops() {
+    each!(dec_ops, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+#[test]
+fn grid_roundtrip() {
+    for m1 in [NearestTiesAway, NearestTiesEven] {
+        for m2 in [NearestTiesAway, NearestTiesEven] {
+            for r in -12800..12800 {
+                let x: Fx32<24> = Dec32::<2>::from_raw(r).to_fx(m1);
+                assert_eq!(x.to_dec::<2>(m2).raw(), r, "{r} {m1:?} {m2:?}");
+            }
+        }
+    }
+}
+#[test]
+fn grid_display_known() {
+    assert_eq!(format!("{}", Dec32::<2>::from_raw(-5)), "-0.05");
+    assert_eq!(
+        format!("{}", Dec32::<9>::from_raw(i32::MIN)),
+        "-2.147483648"
+    );
+    assert_eq!(format!("{}", Dec32::<0>::from_raw(i32::MIN)), "-2147483648");
+    assert_eq!(format!("{}", Dec32::<9>::from_raw(-1)), "-0.000000001");
+    assert_eq!(format!("{}", Dec32::<9>::from_raw(0)), "0.000000000");
+}
+#[test]
+fn grid_div_round() {
+    let mut ex: Vec<i64> = vec![0];
+    for k in 0..64 {
+        let p = 1i128 << k;
+        for s in [-1i128, 1] {
+            for o in [-2i128, -1, 0, 1, 2] {
+                for mlt in [1i128, 3] {
+                    let v = s * p * mlt / if mlt == 3 { 2 } else { 1 } + o;
+                    if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                        ex.push(v as i64);
+                    }
+                }
+            }
+        }
+    }
+    ex.push(i64::MIN);
+    ex.push(i64::MAX);
+    ex.sort();
+    ex.dedup();
+    let chk = |n: i64, d: i64| {
+        for m in MODES {
+            let got = div_round(n, d, m);
+            let none = d == 0 || (d < 0 && (n == i64::MIN || d == i64::MIN));
+            if none {
+                assert_eq!(got, None, "{n}/{d}");
+            } else {
+                let e = rnd(n as i128, d as i128, m);
+                assert!(e >= i64::MIN as i128 && e <= i64::MAX as i128);
+                assert_eq!(got, Some(e as i64), "{n}/{d} {m:?}");
+            }
+        }
+    };
+    for &n in &ex {
+        for &d in &ex {
+            chk(n, d);
+        }
+    }
+    let mut r = Rng(0xdead_beef_1234_5677);
+    for _ in 0..(N1 * 20) {
+        let (n, d) = (r.i64(), r.i64());
+        chk(n, d);
+        // tie constructions
+        let d2 = (d / 2).wrapping_mul(2);
+        if d2 != 0 {
+            let q = r.i64() >> 40;
+            if let Some(n2) = q.checked_mul(d2).and_then(|x| x.checked_add(d2 / 2)) {
+                chk(n2, d2);
+            }
+        }
+    }
+    for x in [
+        i64::MIN,
+        i64::MIN + 1,
+        -1,
+        0,
+        1,
+        i64::MAX - 1,
+        i64::MAX,
+        i32::MAX as i64,
+        i32::MAX as i64 + 1,
+        i32::MIN as i64,
+        i32::MIN as i64 - 1,
+    ] {
+        assert_eq!(sat_i32(x), sat(x as i128));
+    }
+    for _ in 0..N1 {
+        let x = r.i64();
+        assert_eq!(sat_i32(x), sat(x as i128));
+    }
+}
