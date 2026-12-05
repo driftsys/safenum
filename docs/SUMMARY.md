@@ -19,6 +19,7 @@
 
 - [Choosing a format](guide/choosing.md)
 - [How the claims are checked](guide/verification.md)
+- [Proofs and their limits](guide/proofs.md)
 
 # Reference
 

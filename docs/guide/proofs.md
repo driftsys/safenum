@@ -1,0 +1,156 @@
+# Proofs and their limits
+
+The library carries forty proof harnesses, run by the Kani model checker on
+every change. This page says what such a proof is, what it rests on, and where
+each one stops. The previous page places the proofs among the other means of
+checking.
+
+## What a Kani proof is
+
+A harness is a small function that calls the library with unconstrained inputs
+and asserts a property. Kani translates the compiled program (the compiler's
+intermediate representation, after monomorphisation) into a logical formula and
+hands it to a solver, which either shows that no input violates an assertion or
+returns a counterexample.
+
+Three things follow from that.
+
+- **It is exhaustive over its inputs.** A harness with two free `i32` operands
+  covers all \\( 2^{64} \\) pairs, which no test can.
+- **It is a proof about one instantiation.** A harness on `Fx32<24>` says
+  nothing formal about `Fx32<16>`. The other formats share the same generic
+  code, and are covered by the grid tests, which sweep every format.
+- **It checks more than the assertions.** Kani also reports any arithmetic
+  overflow, out-of-range shift, out-of-bounds access, division by zero and
+  reachable panic. "No panic" in the table below means all of these.
+
+It is not a proof of the mathematics. The theorems of this book are proved in
+the text; the harnesses check that the code satisfies the statements for the
+formats they instantiate.
+
+## What it rests on
+
+A successful run establishes the property under these assumptions:
+
+- **The tools are sound.** Kani, its translation and the underlying solver are
+  trusted. The version is pinned in CI (0.68.0).
+- **The proof is about the intermediate representation.** The code generator
+  that turns it into machine code, and the processor that runs it, are outside
+  the proof. The integer operations used (addition, multiplication, shifts,
+  division) have one defined meaning in Rust, so this gap is narrow, but it
+  exists.
+- **Loop bounds are given by hand.** Harnesses over loops carry an `unwind`
+  bound. Kani checks that the bound is sufficient: a bound that is too small
+  fails the run, it does not hide a path.
+- **The harness says what it should.** A proof is only as strong as its
+  assertions. They were reviewed against the text, and the mutation tests show
+  that the test suite, which states the same properties, detects every change to
+  the source.
+
+## Why some proofs use small inputs
+
+The solver's cost grows steeply with multiplications and divisions of two
+unknown wide integers. Three patterns result:
+
+- **Linear properties are proved at full width.** Conversions by a constant,
+  shifts, additions, comparisons: every 32-bit or 64-bit input.
+- **Division by an unknown divisor is proved panic-free only.** The value of the
+  quotient is established by the tests.
+- **Properties stated by squaring or multiplying back** (the rounding
+  definition, the square root) are proved on 8-bit or 16-bit inputs, where the
+  algorithm takes the same paths, and tested at full width.
+
+## The harnesses
+
+"All" means every value of the type named. Six modes are free in every harness
+that takes a mode.
+
+### Kernels
+
+| Harness                    | Inputs                               | Property                                                   |
+| -------------------------- | ------------------------------------ | ---------------------------------------------------------- |
+| `div_round_total`          | all `i64` pairs                      | no panic; `None` exactly for a zero divisor and `MIN / -1` |
+| `div_round_spec_8`         | all `i8` pairs, non-zero divisor     | the result meets the definition of each mode               |
+| `shr_round_is_div_round`   | all `i64`, shifts 0 to 62            | the shift kernel equals `div_round` by the power of two    |
+| `sat_i32_correct`          | all `i64`                            | clamps, identity inside the range                          |
+| `isqrt_rem_definition`     | radicands below \\( 2^{16} \\)       | \\( q^2 + \rho = n \\) and \\( \rho \le 2q \\)             |
+| `isqrt_rem_high_radicands` | \\( n = k \cdot 2^{45} \\), `k: u16` | the same, on radicands up to \\( 2^{61} \\)                |
+
+### Decimal type
+
+| Harness                       | Format              | Inputs                  | Property                                                          |
+| ----------------------------- | ------------------- | ----------------------- | ----------------------------------------------------------------- |
+| `dec_add_sub_total`           | `Dec32<2>`          | all `i32` pairs         | no panic; checked and saturating forms agree                      |
+| `dec2_from_int_exact`         | `Dec32<2>`          | all `i32`               | `Some` exactly when it fits, then exact                           |
+| `dec2_mul_int_exact`          | `Dec32<2>`          | all `i32` pairs         | `Some` exactly when the product fits                              |
+| `dec2_div_int_total`          | `Dec32<2>`          | all `i32` pairs         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound    |
+| `dec2_round_to_int_bounded`   | `Dec32<2>`          | all `i32`               | no panic; magnitude at most that of the raw value                 |
+| `dec_rescale_2_4`             | `Dec32<2>`, `<4>`   | all `i32`               | exact when widening; error bound of the mode when narrowing       |
+| `dec2_mul_to_bound`           | `Dec32<2>`          | all `i32` pairs         | within one step on the side of the mode; `None` only out of range |
+| `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>` | `i32` by `i16`          | `Some` exactly when it fits, then exact                           |
+| `dec2_parse_total`            | `Dec32<2>`          | all texts up to 4 bytes | no panic, no out-of-bounds read                                   |
+| `dec2_sqrt_correctly_rounded` | `Dec32<2>`          | all `i16` raw values    | `None` for negatives; correctly rounded root otherwise            |
+
+### Binary type
+
+| Harness                       | Format                      | Inputs               | Property                                                               |
+| ----------------------------- | --------------------------- | -------------------- | ---------------------------------------------------------------------- |
+| `fx_add_sub_total`            | `Fx32<24>`                  | all `i32` pairs      | no panic; add, sub, neg, abs agree with each other                     |
+| `fx24_from_int_exact`         | `Fx32<24>`                  | all `i32`            | `Some` exactly for -128 to 127, then exact                             |
+| `fx24_mul_int_exact`          | `Fx32<24>`                  | all `i32` pairs      | `Some` exactly when the product fits                                   |
+| `fx24_div_int_total`          | `Fx32<24>`                  | all `i32` pairs      | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound         |
+| `fx24_mul_total`              | `Fx32<24>`                  | all `i32` pairs      | no panic; between the floor of the product and the next value, clamped |
+| `fx24_checked_mul_consistent` | `Fx32<24>`                  | all `i32` pairs      | checked equals saturating where `Some`; `None` only where it clamps    |
+| `fx24_div_total`              | `Fx32<24>`                  | all `i32` pairs      | no panic; `None` on a zero divisor. **Value not proved**               |
+| `fx_div_to_total`             | `<0>`/`<30>`, `<24>`/`<16>` | all `i32` pairs      | no panic on either scaling path. **Value not proved**                  |
+| `fx24_round_to_int_bound`     | `Fx32<24>`                  | all `i32`            | error bound per mode                                                   |
+| `fx_rescale_16_24`            | `Fx32<16>`, `<24>`          | all `i32`            | exact when widening; error bound of the mode when narrowing            |
+| `fx_mul_to_16_24_16_total`    | `<16>` by `<24>` to `<16>`  | all `i32` pairs      | no panic; between the floor of the product and the next value, clamped |
+| `fx_checked_mul_to_16_24_16`  | `<16>` by `<24>` to `<16>`  | all `i32` pairs      | checked equals saturating where `Some`                                 |
+| `fx_mul_to_0_0_24_exact`      | `<0>` by `<0>` to `<24>`    | all `i32` pairs      | exact when it fits, clamped by sign otherwise                          |
+| `fx8_sqrt_correctly_rounded`  | `Fx32<8>`                   | all `i16` raw values | `None` for negatives; correctly rounded root otherwise                 |
+| `sqrt_total`                  | `Fx32<30>`, `Dec32<9>`      | all `i32`            | no panic; `None` exactly for negatives; result not negative            |
+
+### Conversions
+
+| Harness                  | Formats                   | Inputs                   | Property                                                                     |
+| ------------------------ | ------------------------- | ------------------------ | ---------------------------------------------------------------------------- |
+| `dec2_to_fx24_bound`     | `Dec32<2>` to `Fx32<24>`  | all `i32`                | no panic; saturates outside the range; half-step bound for nearest modes     |
+| `dec2_to_fx24_monotonic` | `Dec32<2>` to `Fx32<24>`  | all ordered `i32` pairs  | order kept, across saturation too                                            |
+| `dec2_checked_to_fx24`   | `Dec32<2>` to `Fx32<24>`  | all `i32`                | `Some` exactly inside the range, equal to the saturating form                |
+| `fx24_to_dec2_bound`     | `Fx32<24>` to `Dec32<2>`  | all `i32`                | never saturates; error bound per mode                                        |
+| `fx24_to_dec2_monotonic` | `Fx32<24>` to `Dec32<2>`  | all ordered `i32` pairs  | order kept                                                                   |
+| `fx24_checked_to_dec2`   | `Fx32<24>` to `Dec32<2>`  | all `i32`                | always `Some`, equal to the saturating form                                  |
+| `dec2_fx24_roundtrip`    | `Dec32<2>` and `Fx32<24>` | raw from -12800 to 12799 | identity when the way back is nearest, one step otherwise; all 36 mode pairs |
+| `fx0_to_dec9_saturates`  | `Fx32<0>` to `Dec32<9>`   | all `i32`                | exact for -2 to 2, clamped by sign outside                                   |
+| `fx0_checked_to_dec9`    | `Fx32<0>` to `Dec32<9>`   | all `i32`                | `Some` exactly for -2 to 2                                                   |
+
+## Where the proofs stop
+
+| Not proved                                             | Established by                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------ |
+| Value of a quotient with a run-time divisor            | unit, oracle, grid and exhaustive tests                            |
+| Rounding definition of `div_round` beyond 8 bits       | exhaustive test on 16-bit by 8-bit, oracle tests at 64 bits        |
+| Value of a square root beyond the proved families      | oracle, grid and exhaustive tests, checked by squaring in 128 bits |
+| Any format without a harness                           | grid tests over every `D` and every `F`                            |
+| The parser on texts longer than 4 bytes                | exhaustive test on 299,593 short texts, oracle tests               |
+| The round trip for formats other than the working pair | grid tests on all 310 pairs, both directions                       |
+
+## What no layer covers
+
+- **Timing and stack use.** Nothing here measures or bounds them on a target.
+  Loop counts are fixed where the text says so, but that is a statement about
+  the source, not about a processor.
+- **The compiler back end and the hardware.** See the assumptions above. A
+  project that needs this closed runs the test suite on its target.
+- **Use.** Units, the meaning of a raw value, the choice of a format and of a
+  rounding mode are the caller's. A correct operation applied to the wrong
+  quantity is outside every check.
+
+## Running them
+
+```bash
+just kani
+```
+
+A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
