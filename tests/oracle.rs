@@ -1,0 +1,333 @@
+//! proptest against an exact i128 computation: every result must equal the
+//! mathematically rounded value (saturated where the operation saturates).
+
+mod common;
+use common::{MODES, exact_round, is_rounded_quotient, sat};
+use proptest::prelude::*;
+use safenum::{Dec32, Fx32, Rounding, div_round, sat_i32};
+
+fn mode() -> impl Strategy<Value = Rounding> {
+    prop::sample::select(MODES.to_vec())
+}
+
+/// Mix of uniform values and values near the edges.
+fn raw() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        any::<i32>(),
+        -1000i32..1000,
+        (0i32..1000).prop_map(|x| i32::MAX - x),
+        (0i32..1000).prop_map(|x| i32::MIN + x),
+        // Around the saturation edge of the working pair Dec32<2> -> Fx32<24>.
+        (-3i32..=3).prop_map(|x| 12_800 + x),
+        (-3i32..=3).prop_map(|x| -12_800 + x),
+    ]
+}
+
+macro_rules! conversions {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn to_fx(r in raw(), m in mode()) {
+                    let got: Fx32<$f> = Dec32::<$d>::from_raw(r).to_fx(m);
+                    let want = sat(exact_round((r as i128) << $f, 10i128.pow($d), m));
+                    prop_assert_eq!(got.raw() as i128, want);
+                }
+
+                #[test]
+                fn to_dec(r in raw(), m in mode()) {
+                    let got: Dec32<$d> = Fx32::<$f>::from_raw(r).to_dec(m);
+                    let want = sat(exact_round((r as i128) * 10i128.pow($d), 1i128 << $f, m));
+                    prop_assert_eq!(got.raw() as i128, want);
+                }
+
+                #[test]
+                fn to_fx_monotonic(a in raw(), b in raw(), m in mode()) {
+                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                    let x: Fx32<$f> = Dec32::<$d>::from_raw(lo).to_fx(m);
+                    let y: Fx32<$f> = Dec32::<$d>::from_raw(hi).to_fx(m);
+                    prop_assert!(x <= y);
+                }
+
+                #[test]
+                fn mul(a in raw(), b in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(a).saturating_mul(Fx32::from_raw(b), m);
+                    let want = sat(exact_round((a as i128) * (b as i128), 1i128 << $f, m));
+                    prop_assert_eq!(got.raw() as i128, want);
+                }
+
+                #[test]
+                fn checked_mul(a in raw(), b in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(a).checked_mul(Fx32::from_raw(b), m);
+                    let want = exact_round((a as i128) * (b as i128), 1i128 << $f, m);
+                    prop_assert_eq!(got.map(|x| x.raw() as i128), (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn fx_from_int(i in raw()) {
+                    let want = (i as i128) << $f;
+                    let got = Fx32::<$f>::checked_from_int(i).map(|v| v.raw() as i128);
+                    prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn fx_round_to_int(r in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).round_to_int(m);
+                    prop_assert_eq!(got as i128, exact_round(r as i128, 1i128 << $f, m));
+                }
+
+                #[test]
+                fn div(a in raw(), b in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(a).checked_div(Fx32::from_raw(b), m);
+                    if b == 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let want = exact_round((a as i128) << $f, b as i128, m);
+                        if want == sat(want) {
+                            prop_assert_eq!(got.map(|x| x.raw() as i128), Some(want));
+                        } else {
+                            prop_assert_eq!(got, None);
+                        }
+                    }
+                }
+
+                #[test]
+                fn from_int(i in raw()) {
+                    let want = (i as i128) * 10i128.pow($d);
+                    let got = Dec32::<$d>::checked_from_int(i).map(|v| v.raw() as i128);
+                    prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn mul_int(r in raw(), k in raw()) {
+                    let want = (r as i128) * (k as i128);
+                    let got = Dec32::<$d>::from_raw(r).checked_mul_int(k).map(|v| v.raw() as i128);
+                    prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn div_int(r in raw(), k in raw(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_div_int(k, m).map(|v| v.raw() as i128);
+                    if k == 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let want = exact_round(r as i128, k as i128, m);
+                        prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                    }
+                }
+
+                #[test]
+                fn display(r in raw()) {
+                    let text = Dec32::<$d>::from_raw(r).to_string();
+                    // Independent check: removing the point gives the raw
+                    // integer back, and the point sits D digits from the end.
+                    let digits: String = text.chars().filter(|c| *c != '.').collect();
+                    prop_assert_eq!(digits.parse::<i128>().ok(), Some(r as i128));
+                    match text.find('.') {
+                        Some(i) => {
+                            prop_assert_eq!(text.len() - i - 1, $d as usize);
+                            prop_assert!(i > usize::from(r < 0), "an integer digit precedes the point");
+                        }
+                        None => prop_assert_eq!($d, 0),
+                    }
+                    prop_assert_eq!(text.starts_with('-'), r < 0);
+                }
+
+                #[test]
+                fn round_to_int(r in raw(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).round_to_int(m);
+                    prop_assert_eq!(got as i128, exact_round(r as i128, 10i128.pow($d), m));
+                }
+            }
+        }
+    };
+}
+
+// The working pair (Dec32<2>, Fx32<24>), the general default, and the extremes
+// of the allowed parameter ranges.
+conversions!(dec2_fx24, 2, 24);
+conversions!(dec2_fx16, 2, 16);
+conversions!(dec3_fx8, 3, 8);
+conversions!(dec0_fx0, 0, 0);
+conversions!(dec9_fx30, 9, 30);
+
+macro_rules! rescale {
+    ($name:ident, $from:literal, $to:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw(), m in mode()) {
+                let got: Option<Dec32<$to>> = Dec32::<$from>::from_raw(r).checked_rescale(m);
+                let got = got.map(|v| v.raw() as i128);
+                let (from, to): (u32, u32) = ($from, $to);
+                let want = if to >= from {
+                    (r as i128) * 10i128.pow(to - from)
+                } else {
+                    exact_round(r as i128, 10i128.pow(from - to), m)
+                };
+                prop_assert_eq!(got, (want == sat(want)).then_some(want));
+            }
+        }
+    };
+}
+
+rescale!(rescale_2_to_2, 2u32, 2u32);
+rescale!(rescale_2_to_4, 2u32, 4u32);
+rescale!(rescale_4_to_2, 4u32, 2u32);
+rescale!(rescale_0_to_9, 0u32, 9u32);
+rescale!(rescale_9_to_0, 9u32, 0u32);
+rescale!(rescale_3_to_1, 3u32, 1u32);
+
+macro_rules! fx_rescale {
+    ($name:ident, $from:literal, $to:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw(), m in mode()) {
+                let got: Option<Fx32<$to>> = Fx32::<$from>::from_raw(r).checked_rescale(m);
+                let got = got.map(|v| v.raw() as i128);
+                let (from, to): (u32, u32) = ($from, $to);
+                let want = if to >= from {
+                    (r as i128) << (to - from)
+                } else {
+                    exact_round(r as i128, 1i128 << (from - to), m)
+                };
+                prop_assert_eq!(got, (want == sat(want)).then_some(want));
+            }
+        }
+    };
+}
+
+fx_rescale!(fx_rescale_16_to_16, 16u32, 16u32);
+fx_rescale!(fx_rescale_16_to_24, 16u32, 24u32);
+fx_rescale!(fx_rescale_24_to_16, 24u32, 16u32);
+fx_rescale!(fx_rescale_0_to_30, 0u32, 30u32);
+fx_rescale!(fx_rescale_30_to_0, 30u32, 0u32);
+fx_rescale!(fx_rescale_1_to_0, 1u32, 0u32);
+
+macro_rules! mul_to {
+    ($name:ident, $f:literal, $g:literal, $out:literal) => {
+        proptest! {
+            #[test]
+            fn $name(a in raw(), b in raw(), m in mode()) {
+                let got: Fx32<$out> = Fx32::<$f>::from_raw(a).saturating_mul_to(Fx32::<$g>::from_raw(b), m);
+                let prod = (a as i128) * (b as i128);
+                let (bits, out): (u32, u32) = ($f + $g, $out);
+                let want = if out <= bits {
+                    exact_round(prod, 1i128 << (bits - out), m)
+                } else {
+                    prod << (out - bits)
+                };
+                prop_assert_eq!(got.raw() as i128, sat(want));
+            }
+        }
+    };
+}
+
+mul_to!(mul_to_16_24_16, 16u32, 24u32, 16u32);
+mul_to!(mul_to_16_24_24, 16u32, 24u32, 24u32);
+mul_to!(mul_to_24_24_24, 24u32, 24u32, 24u32);
+mul_to!(mul_to_0_0_30, 0u32, 0u32, 30u32);
+mul_to!(mul_to_30_30_0, 30u32, 30u32, 0u32);
+mul_to!(mul_to_30_30_30, 30u32, 30u32, 30u32);
+mul_to!(mul_to_8_4_16, 8u32, 4u32, 16u32);
+mul_to!(mul_to_0_1_0, 0u32, 1u32, 0u32);
+mul_to!(mul_to_3_5_8, 3u32, 5u32, 8u32);
+
+proptest! {
+    #[test]
+    fn div_round_matches_spec(n in any::<i64>(), d in any::<i64>(), m in mode()) {
+        match div_round(n, d, m) {
+            Some(q) => prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128)),
+            None => prop_assert!(d == 0 || (d < 0 && (n == i64::MIN || d == i64::MIN))),
+        }
+    }
+
+    #[test]
+    fn div_round_small_divisors(n in any::<i64>(), d in -1000i64..1000, m in mode()) {
+        if let Some(q) = div_round(n, d, m) {
+            prop_assert!(is_rounded_quotient(n as i128, d as i128, m, q as i128));
+        }
+    }
+
+    #[test]
+    fn sat_i32_clamps(x in any::<i64>()) {
+        prop_assert_eq!(sat_i32(x) as i128, sat(x as i128));
+    }
+
+    #[test]
+    fn dec_add_sub(a in raw(), b in raw()) {
+        let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+        let sum = a as i128 + b as i128;
+        let diff = a as i128 - b as i128;
+        prop_assert_eq!(x.checked_add(y).map(|v| v.raw() as i128), (sum == sat(sum)).then_some(sum));
+        prop_assert_eq!(x.checked_sub(y).map(|v| v.raw() as i128), (diff == sat(diff)).then_some(diff));
+        prop_assert_eq!(x.saturating_add(y).raw() as i128, sat(sum));
+        prop_assert_eq!(x.saturating_sub(y).raw() as i128, sat(diff));
+        prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+    }
+
+    #[test]
+    fn fx_add_sub(a in raw(), b in raw()) {
+        let (x, y) = (Fx32::<16>::from_raw(a), Fx32::<16>::from_raw(b));
+        let sum = a as i128 + b as i128;
+        let diff = a as i128 - b as i128;
+        prop_assert_eq!(x.checked_add(y).map(|v| v.raw() as i128), (sum == sat(sum)).then_some(sum));
+        prop_assert_eq!(x.checked_sub(y).map(|v| v.raw() as i128), (diff == sat(diff)).then_some(diff));
+        prop_assert_eq!(x.saturating_add(y).raw() as i128, sat(sum));
+        prop_assert_eq!(x.saturating_sub(y).raw() as i128, sat(diff));
+        prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+        prop_assert_eq!(x.checked_neg().map(|v| v.raw() as i128), (a != i32::MIN).then_some(-(a as i128)));
+        prop_assert_eq!(x.checked_abs().map(|v| v.raw() as i128), (a != i32::MIN).then_some((a as i128).abs()));
+    }
+}
+
+/// The oracle itself, against values worked out by hand.
+#[test]
+fn oracle_self_test() {
+    use Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    // (n, d, mode, the one correct quotient)
+    let table = [
+        (5, 2, Floor, 2),
+        (5, 2, Trunc, 2),
+        (5, 2, NearestTiesAway, 3),
+        (5, 2, NearestTiesEven, 2),
+        (7, 2, NearestTiesEven, 4),
+        (-5, 2, Floor, -3),
+        (-5, 2, Trunc, -2),
+        (-5, 2, NearestTiesAway, -3),
+        (-5, 2, NearestTiesEven, -2),
+        (-7, 2, NearestTiesEven, -4),
+        (5, -2, Floor, -3),
+        (5, -2, Trunc, -2),
+        (-5, -2, NearestTiesAway, 3),
+        (7, 3, NearestTiesAway, 2),
+        (8, 3, NearestTiesEven, 3),
+        (-1, 3, Floor, -1),
+        (-1, 3, Trunc, 0),
+        (0, 7, Floor, 0),
+    ];
+    for (n, d, m, want) in table {
+        for q in want - 2..=want + 2 {
+            assert_eq!(
+                is_rounded_quotient(n, d, m, q),
+                q == want,
+                "{n}/{d} {m:?} candidate {q}"
+            );
+        }
+        assert_eq!(exact_round(n, d, m), want);
+    }
+}
+
+#[test]
+fn dec_neg_abs_min() {
+    assert_eq!(Dec32::<2>::MIN.checked_neg(), None);
+    assert_eq!(Dec32::<2>::MIN.checked_abs(), None);
+    assert_eq!(
+        Dec32::<2>::from_raw(-5).checked_abs(),
+        Some(Dec32::from_raw(5))
+    );
+    assert_eq!(
+        Dec32::<2>::from_raw(5).checked_neg(),
+        Some(Dec32::from_raw(-5))
+    );
+}
