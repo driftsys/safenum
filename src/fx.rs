@@ -261,6 +261,9 @@ impl<const F: u32> Fx32<F> {
         let quotient = if up >= F {
             // If a * 2^e leaves i64 its magnitude is at least 2^63, and
             // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
+            // (No exact quotient lies strictly between i32::MAX and
+            // i32::MAX + 1, nor just below i32::MIN, so here rounding never
+            // decides the range check.)
             match (self.0 as i64).checked_mul(1i64 << (up - F)) {
                 Some(num) => div_round(num, rhs.0 as i64, mode),
                 None => None,

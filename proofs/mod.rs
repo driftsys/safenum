@@ -94,7 +94,9 @@ fn fx24_to_dec2_bound() {
     match mode {
         Rounding::Floor => assert!(-ONE_24 < err && err <= 0),
         Rounding::Ceil => assert!(0 <= err && err < ONE_24),
-        Rounding::Trunc => assert!(-ONE_24 < err && err < ONE_24),
+        // Towards zero: never the larger magnitude.
+        Rounding::Trunc if raw >= 0 => assert!(-ONE_24 < err && err <= 0),
+        Rounding::Trunc => assert!(0 <= err && err < ONE_24),
         _ => assert!(-ONE_24 / 2 <= err && err <= ONE_24 / 2),
     }
 }
@@ -263,7 +265,9 @@ fn dec_rescale_2_4() {
             match mode {
                 Rounding::Floor => assert!(-100 < err && err <= 0),
                 Rounding::Ceil => assert!(0 <= err && err < 100),
-                Rounding::Trunc => assert!(-100 < err && err < 100),
+                // Towards zero: never the larger magnitude.
+                Rounding::Trunc if raw >= 0 => assert!(-100 < err && err <= 0),
+                Rounding::Trunc => assert!(0 <= err && err < 100),
                 _ => assert!(-50 <= err && err <= 50),
             }
         }
@@ -347,9 +351,16 @@ fn fx24_checked_mul_consistent() {
     let (a, b): (Fx32<24>, Fx32<24>) = (Fx32::from_raw(kani::any()), Fx32::from_raw(kani::any()));
     let mode = any_mode();
     let sat = a.saturating_mul(b, mode);
+    let prod = (a.raw() as i64) * (b.raw() as i64);
+    let (floor, exact) = (prod >> 24, prod & (ONE_24 - 1) == 0);
     match a.checked_mul(b, mode) {
         Some(p) => assert!(p == sat),
-        None => assert!(sat == Fx32::MAX || sat == Fx32::MIN),
+        // The rounded product is floor or floor + 1: None needs it outside.
+        None => assert!(
+            floor < i32::MIN as i64
+                || floor > i32::MAX as i64
+                || (floor == i32::MAX as i64 && !exact)
+        ),
     }
 }
 
@@ -363,7 +374,9 @@ fn fx24_round_to_int_bound() {
     match mode {
         Rounding::Floor => assert!(-ONE_24 < err && err <= 0),
         Rounding::Ceil => assert!(0 <= err && err < ONE_24),
-        Rounding::Trunc => assert!(-ONE_24 < err && err < ONE_24),
+        // Towards zero: never the larger magnitude.
+        Rounding::Trunc if raw >= 0 => assert!(-ONE_24 < err && err <= 0),
+        Rounding::Trunc => assert!(0 <= err && err < ONE_24),
         _ => assert!(-ONE_24 / 2 <= err && err <= ONE_24 / 2),
     }
 }
@@ -387,7 +400,9 @@ fn fx_rescale_16_24() {
             match mode {
                 Rounding::Floor => assert!(-256 < err && err <= 0),
                 Rounding::Ceil => assert!(0 <= err && err < 256),
-                Rounding::Trunc => assert!(-256 < err && err < 256),
+                // Towards zero: never the larger magnitude.
+                Rounding::Trunc if raw >= 0 => assert!(-256 < err && err <= 0),
+                Rounding::Trunc => assert!(0 <= err && err < 256),
                 _ => assert!(-128 <= err && err <= 128),
             }
         }
@@ -406,20 +421,23 @@ fn fx_mul_to_16_24_16_total() {
     assert!(sat_i32(floor) <= p.raw() && p.raw() <= sat_i32(floor + 1));
 }
 
-/// Widening product Fx32<0> * Fx32<0> -> Fx32<24>: exact when it fits,
-/// clamped by sign otherwise.
+/// Widening product Fx32<0> * Fx32<0> -> Fx32<24>, every pair of i32
+/// operands (so products beyond i32 too): exact when it fits, clamped by
+/// sign otherwise; the checked form is `Some` exactly when it fits.
 #[kani::proof]
 fn fx_mul_to_0_0_24_exact() {
-    let (a, b): (i16, i16) = (kani::any(), kani::any());
-    let p: Fx32<24> =
-        Fx32::<0>::from_raw(a as i32).saturating_mul_to(Fx32::<0>::from_raw(b as i32), any_mode());
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let (x, y) = (Fx32::<0>::from_raw(a), Fx32::<0>::from_raw(b));
+    let mode = any_mode();
+    let p: Fx32<24> = x.saturating_mul_to(y, mode);
+    let c: Option<Fx32<24>> = x.checked_mul_to(y, mode);
     let prod = (a as i64) * (b as i64);
     if prod > 127 {
-        assert!(p == Fx32::MAX);
+        assert!(p == Fx32::MAX && c.is_none());
     } else if prod < -128 {
-        assert!(p == Fx32::MIN);
+        assert!(p == Fx32::MIN && c.is_none());
     } else {
-        assert!(p.raw() as i64 == prod * ONE_24);
+        assert!(p.raw() as i64 == prod * ONE_24 && c == Some(p));
     }
 }
 
@@ -491,9 +509,16 @@ fn fx_checked_mul_to_16_24_16() {
     );
     let mode = any_mode();
     let sat: Fx32<16> = a.saturating_mul_to(b, mode);
+    let prod = (a.raw() as i64) * (b.raw() as i64);
+    let (floor, exact) = (prod >> 24, prod & (ONE_24 - 1) == 0);
     match a.checked_mul_to::<24, 16>(b, mode) {
         Some(p) => assert!(p == sat),
-        None => assert!(sat == Fx32::MAX || sat == Fx32::MIN),
+        // The rounded product is floor or floor + 1: None needs it outside.
+        None => assert!(
+            floor < i32::MIN as i64
+                || floor > i32::MAX as i64
+                || (floor == i32::MAX as i64 && !exact)
+        ),
     }
 }
 
@@ -536,7 +561,9 @@ fn dec2_mul_to_bound() {
         match mode {
             Rounding::Floor => assert!(-100 < err && err <= 0),
             Rounding::Ceil => assert!(0 <= err && err < 100),
-            Rounding::Trunc => assert!(-100 < err && err < 100),
+            // Towards zero: never the larger magnitude.
+            Rounding::Trunc if prod >= 0 => assert!(-100 < err && err <= 0),
+            Rounding::Trunc => assert!(0 <= err && err < 100),
             _ => assert!(-50 <= err && err <= 50),
         }
     }
