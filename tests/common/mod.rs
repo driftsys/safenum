@@ -34,6 +34,20 @@ pub fn is_rounded_quotient(n: i128, d: i128, mode: Rounding, q: i128) -> bool {
     }
 }
 
+/// Is `r` the correct rounding of the real square root of `n` under `mode`?
+/// Checked from the definition, by squaring. A root is never on a midpoint,
+/// so the nearest modes share one condition.
+pub fn is_rounded_sqrt(n: u128, mode: Rounding, r: u128) -> bool {
+    match mode {
+        Rounding::Floor | Rounding::Trunc => r * r <= n && n < (r + 1) * (r + 1),
+        Rounding::Ceil => n <= r * r && (r == 0 || (r - 1) * (r - 1) < n),
+        _ => {
+            // (r - 1/2)^2 < n < (r + 1/2)^2, multiplied by 4.
+            4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n)
+        }
+    }
+}
+
 pub const MODES: [Rounding; 6] = [
     Rounding::Floor,
     Rounding::Ceil,

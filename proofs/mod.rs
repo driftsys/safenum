@@ -5,7 +5,7 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
-use crate::convert::{sat_i32, shr_round};
+use crate::convert::{isqrt_rem, sat_i32, shr_round};
 use crate::{Dec32, Fx32, Rounding, div_round};
 
 fn any_mode() -> Rounding {
@@ -599,5 +599,98 @@ fn dec2_parse_total() {
                 assert!(parsed.is_err());
             }
         }
+    }
+}
+
+/// The square-root kernel on 16-bit radicands: the remainder identity and
+/// the definition of the floor root, with no panic. (Radicands up to
+/// `u64::MAX` are covered by the unit tests `isqrt_rem_table` and
+/// `isqrt_rem_large`.)
+#[kani::proof]
+#[kani::unwind(34)]
+fn isqrt_rem_definition() {
+    let n = kani::any::<u16>() as u64;
+    let (q, rem) = isqrt_rem(n);
+    assert!(q < 256);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
+/// The same identity on radicands up to 2^61, the largest the two types
+/// form: sixteen free bits placed at the top, so that the upper iterations of
+/// the loop are exercised.
+#[kani::proof]
+#[kani::unwind(34)]
+fn isqrt_rem_high_radicands() {
+    let n = (kani::any::<u16>() as u64) << 45;
+    let (q, rem) = isqrt_rem(n);
+    assert!(q < 1 << 31);
+    assert!(q as u128 * q as u128 + rem as u128 == n as u128);
+    assert!(rem <= 2 * q);
+}
+
+/// Fx32<8> square root on 16-bit raw values: `None` exactly for negatives;
+/// otherwise the result is the correctly rounded root in every mode (checked
+/// by squaring). A small format keeps the squares within the solver's reach;
+/// the method differs between formats only by the shift.
+#[kani::proof]
+#[kani::unwind(34)]
+fn fx8_sqrt_correctly_rounded() {
+    let raw = kani::any::<i16>() as i32;
+    let mode = any_mode();
+    let got = Fx32::<8>::from_raw(raw).checked_sqrt(mode);
+    if raw < 0 {
+        assert!(got.is_none());
+        return;
+    }
+    let r = got.unwrap().raw() as i64;
+    let n = (raw as i64) << 8;
+    assert!(r >= 0);
+    match mode {
+        Rounding::Floor | Rounding::Trunc => assert!(r * r <= n && n < (r + 1) * (r + 1)),
+        Rounding::Ceil => assert!(n <= r * r && (r == 0 || (r - 1) * (r - 1) < n)),
+        _ => assert!(
+            4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n)
+        ),
+    }
+}
+
+/// Dec32<2> square root on 16-bit raw values: same statement in decimal.
+#[kani::proof]
+#[kani::unwind(34)]
+fn dec2_sqrt_correctly_rounded() {
+    let raw = kani::any::<i16>() as i32;
+    let mode = any_mode();
+    let got = Dec32::<2>::from_raw(raw).checked_sqrt(mode);
+    if raw < 0 {
+        assert!(got.is_none());
+        return;
+    }
+    let r = got.unwrap().raw() as i64;
+    let n = raw as i64 * 100;
+    assert!(r >= 0);
+    match mode {
+        Rounding::Floor | Rounding::Trunc => assert!(r * r <= n && n < (r + 1) * (r + 1)),
+        Rounding::Ceil => assert!(n <= r * r && (r == 0 || (r - 1) * (r - 1) < n)),
+        _ => assert!(
+            4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n)
+        ),
+    }
+}
+
+/// The square root never panics and never returns a negative value, for
+/// every i32 raw value, in the two widest formats.
+#[kani::proof]
+#[kani::unwind(34)]
+fn sqrt_total() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    match Fx32::<30>::from_raw(raw).checked_sqrt(mode) {
+        Some(r) => assert!(raw >= 0 && r.raw() >= 0),
+        None => assert!(raw < 0),
+    }
+    match Dec32::<9>::from_raw(raw).checked_sqrt(mode) {
+        Some(r) => assert!(raw >= 0 && r.raw() >= 0),
+        None => assert!(raw < 0),
     }
 }

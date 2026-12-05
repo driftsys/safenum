@@ -6,24 +6,25 @@ soon as a value is constructed. The sign bit counts in the integer part:
 integer. There is no `Display`: a binary fraction is shown by converting to
 `Dec32` with an explicit rounding mode.
 
-| Operation                             | Result                                      | Fails / saturates when                              |
-| ------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
-| `from_raw`, `raw`                     | the raw integer, unchanged                  | never                                               |
-| `checked_from_int(int)`               | the value equal to `int`                    | `None` if `int * 2^F` does not fit in `i32`         |
-| `checked_add`, `checked_sub`          | exact sum or difference                     | `None` if it does not fit in `i32`                  |
-| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`              | clamps                                              |
-| `checked_neg`, `checked_abs`          | exact                                       | `None` for `Fx32::MIN`                              |
-| `==`, `<`, `cmp`                      | order of the values (same `F` only)         | never                                               |
-| `checked_mul_int(k)`                  | exact product with the integer `k`          | `None` if it does not fit in `i32`                  |
-| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                      | `None` if `k == 0`, or for `MIN / -1`               |
-| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`             | clamps to `MIN` or `MAX` by the sign of the product |
-| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                  | `None` if the rounded product does not fit          |
-| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT` | clamps to the range of `Fx32<OUT>`                  |
-| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped               | `None` if it does not fit in `Fx32<OUT>`            |
-| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT` | `None` if `b == 0` or the quotient does not fit     |
-| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                  | `None` if `b == 0` or the quotient does not fit     |
-| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`           | never                                               |
-| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits        | `None` if the result does not fit                   |
+| Operation                             | Result                                            | Fails / saturates when                              |
+| ------------------------------------- | ------------------------------------------------- | --------------------------------------------------- |
+| `from_raw`, `raw`                     | the raw integer, unchanged                        | never                                               |
+| `checked_from_int(int)`               | the value equal to `int`                          | `None` if `int * 2^F` does not fit in `i32`         |
+| `checked_add`, `checked_sub`          | exact sum or difference                           | `None` if it does not fit in `i32`                  |
+| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                    | clamps                                              |
+| `checked_neg`, `checked_abs`          | exact                                             | `None` for `Fx32::MIN`                              |
+| `==`, `<`, `cmp`                      | order of the values (same `F` only)               | never                                               |
+| `checked_mul_int(k)`                  | exact product with the integer `k`                | `None` if it does not fit in `i32`                  |
+| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                            | `None` if `k == 0`, or for `MIN / -1`               |
+| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                   | clamps to `MIN` or `MAX` by the sign of the product |
+| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                        | `None` if the rounded product does not fit          |
+| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`       | clamps to the range of `Fx32<OUT>`                  |
+| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                     | `None` if it does not fit in `Fx32<OUT>`            |
+| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`       | `None` if `b == 0` or the quotient does not fit     |
+| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                        | `None` if `b == 0` or the quotient does not fit     |
+| `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded | `None` for a negative value only                    |
+| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                 | never                                               |
+| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits              | `None` if the result does not fit                   |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -53,6 +54,11 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 - **Constants**: `ZERO`, `ONE` (`2^F` fits in `i32` for every allowed `F`),
   `MIN`, `MAX`.
 
+- **`checked_sqrt`** returns the true root rounded once. A root is never
+  half-way between two values, so the three nearest modes agree. The derivation
+  is in [The square root](../math/sqrt.md), which also lists its tests and
+  harnesses.
+
 ## Checked by
 
 - Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
@@ -75,3 +81,6 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 - `compile_fail` doctests: `Fx32::<31>` cannot be built by `from_raw`,
   `checked_from_int`, `checked_rescale`, `saturating_mul_to`, `checked_mul_to`
   or `checked_div_to`.
+- `checked_sqrt`: harnesses `fx8_sqrt_correctly_rounded` and `sqrt_total`, unit
+  test `sqrt_known_values`, oracle tests `sqrt_*`, grid test `grid_sqrt`,
+  exhaustive tests `sqrt_small_raws` and `sqrt_top_of_range`.
