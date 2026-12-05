@@ -58,8 +58,8 @@ kernels.
 - `sqrt_round(n, mode)`: the square root of an unsigned integer rounded per
   `mode`, from `isqrt_rem(n)`, the integer root with remainder (32 fixed
   iterations). Derivation and tests in [The square root](../math/sqrt.md);
-  harness `isqrt_rem_definition`, unit tests `isqrt_rem_table`,
-  `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
+  harnesses `isqrt_rem_definition` and `isqrt_rem_high_radicands`, unit tests
+  `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
 - `shr_round(n, k, mode)`: `round(n / 2^k, mode)` with a shift and a mask, for
   `k <= 62`. Proved equal to `div_round(n, 2^k, mode)` for every `i64` dividend
   by harness `shr_round_is_div_round`, and tested for every shift by

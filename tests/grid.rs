@@ -27,8 +27,8 @@ fn sqrt_ref(n: u128, m: Rounding) -> u128 {
     match m {
         Floor | Trunc => lo,
         Ceil => lo + u128::from(lo * lo != n),
-        // Above the midpoint lo + 1/2 when n > lo^2 + lo.
-        _ => lo + u128::from(n > lo * lo + lo),
+        // Above the midpoint when n > (lo + 1/2)^2, multiplied by 4.
+        _ => lo + u128::from(4 * n > (2 * lo + 1) * (2 * lo + 1)),
     }
 }
 fn matches_sqrt_ref(n: u128, m: Rounding, r: u128) -> bool {
@@ -787,7 +787,8 @@ fn fx_sqrt_chk<const F: u32>() {
         }
     }
     // A representable root comes back exactly, in every mode.
-    for r in [0i64, 1, 2, 3, 255, 1 << F, (1 << F) + 1, 46_340] {
+    // Roots k * 2^ceil(F/2) have a representable square.
+    for r in [0i64, 1, 2, 3, 5, 255, 4096, 32_767, 46_340].map(|k| k << F.div_ceil(2)) {
         let sq = (r * r) >> F;
         if (sq << F) == r * r && sq <= i32::MAX as i64 {
             for m in MODES {
@@ -822,7 +823,7 @@ fn dec_sqrt_chk<const D: u32>() {
             prev = r;
         }
     }
-    for r in [0i128, 1, 2, 3, 255, p10(D), p10(D) + 1, 46_340] {
+    for r in [0i128, 1, 2, 3, 5, 14, 255, 4096, 46_340].map(|k| k * p10(D.div_ceil(2))) {
         if (r * r) % p10(D) == 0 && r * r / p10(D) <= i32::MAX as i128 {
             for m in MODES {
                 assert_eq!(

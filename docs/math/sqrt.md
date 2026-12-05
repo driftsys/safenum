@@ -120,6 +120,6 @@ constant.
   bisection, with exact squares and monotonicity.
 - Exhaustive tests `sqrt_small_raws` (every raw value below \\( 2^{18} \\) in
   four formats, every mode) and `sqrt_top_of_range`.
-- Kani harnesses `isqrt_rem_definition`, `fx8_sqrt_correctly_rounded`,
-  `dec2_sqrt_correctly_rounded` (16-bit inputs) and `sqrt_total` (every 32-bit
-  input, widest formats, no panic).
+- Kani harnesses `isqrt_rem_definition`, `isqrt_rem_high_radicands`,
+  `fx8_sqrt_correctly_rounded`, `dec2_sqrt_correctly_rounded` (16-bit inputs)
+  and `sqrt_total` (every 32-bit input, widest formats, no panic).

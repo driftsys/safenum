@@ -616,8 +616,23 @@ fn isqrt_rem_definition() {
     assert!(rem <= 2 * q);
 }
 
-/// Fx32<8> square root: `None` exactly for negatives; otherwise the result
-/// is the correctly rounded root in every mode (checked by squaring).
+/// The same identity on radicands up to 2^61, the largest the two types
+/// form: sixteen free bits placed at the top, so that the upper iterations of
+/// the loop are exercised.
+#[kani::proof]
+#[kani::unwind(34)]
+fn isqrt_rem_high_radicands() {
+    let n = (kani::any::<u16>() as u64) << 45;
+    let (q, rem) = isqrt_rem(n);
+    assert!(q < 1 << 31);
+    assert!(q as u128 * q as u128 + rem as u128 == n as u128);
+    assert!(rem <= 2 * q);
+}
+
+/// Fx32<8> square root on 16-bit raw values: `None` exactly for negatives;
+/// otherwise the result is the correctly rounded root in every mode (checked
+/// by squaring). A small format keeps the squares within the solver's reach;
+/// the method differs between formats only by the shift.
 #[kani::proof]
 #[kani::unwind(34)]
 fn fx8_sqrt_correctly_rounded() {
@@ -640,7 +655,7 @@ fn fx8_sqrt_correctly_rounded() {
     }
 }
 
-/// Dec32<2> square root: same statement in decimal.
+/// Dec32<2> square root on 16-bit raw values: same statement in decimal.
 #[kani::proof]
 #[kani::unwind(34)]
 fn dec2_sqrt_correctly_rounded() {

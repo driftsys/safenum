@@ -181,8 +181,6 @@ macro_rules! conversions {
     };
 }
 
-// The working pair (Dec32<2>, Fx32<24>), the general default, and the extremes
-// of the allowed parameter ranges.
 macro_rules! sqrt {
     ($name:ident, $d:literal, $f:literal) => {
         mod $name {
@@ -221,6 +219,8 @@ sqrt!(sqrt_dec9_fx30, 9, 30);
 sqrt!(sqrt_dec4_fx16, 4, 16);
 sqrt!(sqrt_dec1_fx1, 1, 1);
 
+// The working pair (Dec32<2>, Fx32<24>), the general default, and the extremes
+// of the allowed parameter ranges.
 conversions!(dec2_fx24, 2, 24);
 conversions!(dec2_fx16, 2, 16);
 conversions!(dec3_fx8, 3, 8);
