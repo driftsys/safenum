@@ -218,7 +218,8 @@ impl<const D: u32> Dec32<D> {
     /// point of the table it is the table's value. The segment is found by
     /// bisection. If `xs` is not increasing the call still cannot panic, and
     /// returns an interpolation between two adjacent entries whose points
-    /// bracket `self`.
+    /// bracket `self`. With repeated points, the last of the equal points gives
+    /// the value at that abscissa.
     ///
     /// ```
     /// use safenum::{Dec32, Rounding};

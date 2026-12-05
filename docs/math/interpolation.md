@@ -41,24 +41,34 @@ Properties, for every mode:
 
 ## Why one rounding is enough
 
-The exact value is \\( a + p / d \\) with \\( p = (b - a) n \\), an integer.
-Since \\( a \\) is an integer, rounding the sum is rounding the fraction and
-adding \\( a \\). The kernel writes the value as
+The exact value is \\( a + p / d \\) with \\( p = (b - a) n \\), an integer. The
+kernel writes the value as
 
 \\[ a + \frac{p}{d} = B + \frac{\rho}{d}, \qquad 0 \le \rho < d, \\]
 
-with \\( B \\) an integer, and decides from \\( \rho \\): the value is exact
-when \\( \rho = 0 \\), above the midpoint when \\( 2 \rho > d \\), on it when
-\\( 2 \rho = d \\). A tie can occur here, unlike for the square root, and the
-three nearest modes then differ as usual.
+with \\( B \\) an integer: \\( B \\) is the floor of the value and \\( \rho / d
+\\) its fractional part. The rounding is decided from \\( \rho \\) and \\( B \\)
+together, never from the step alone:
+
+- the value is exact when \\( \rho = 0 \\), and every mode returns \\( B \\);
+- otherwise `Floor` returns \\( B \\), `Ceil` returns \\( B + 1 \\), and `Trunc`
+  returns \\( B + 1 \\) exactly when \\( B < 0 \\) (the value is then negative);
+- a nearest mode returns \\( B + 1 \\) when \\( 2 \rho > d \\) and \\( B \\)
+  when \\( 2 \rho < d \\);
+- on a tie, \\( 2 \rho = d \\): away from zero is \\( B + 1 \\) when \\( B \ge 0
+  \\), to even is \\( B + 1 \\) when \\( B \\) is odd, and upwards is always \\(
+  B
+  - 1 \\).
+
+A tie can occur here, unlike for the square root.
 
 The product is formed on magnitudes. \\( \lvert b - a \rvert \le 2^{32} - 1 \\)
 and \\( n \le d \le 2^{32} - 1 \\), so \\( \lvert p \rvert < 2^{64} \\): it fits
 an unsigned 64-bit integer, and a signed one would not be enough. With \\(
 \lvert p \rvert = q d + \sigma \\), \\( 0 \le \sigma < d \\):
 
-- rising slope, or \\( \sigma = 0 \\): \\( B = a \pm q \\) and \\( \rho = \sigma
-  \\);
+- rising slope: \\( B = a + q \\) and \\( \rho = \sigma \\);
+- falling slope with \\( \sigma = 0 \\): \\( B = a - q \\) and \\( \rho = 0 \\);
 - falling slope with \\( \sigma > 0 \\): \\( B = a - q - 1 \\) and \\( \rho =
   d - \sigma \\).
 
@@ -104,11 +114,14 @@ Properties:
 The segment is found by bisection on the index: the last index \\( i \\) with
 \\( x_i \le x \\) is built one binary digit at a time from the top, so the
 number of steps is \\( \lfloor \log_2 k \rfloor + 1 \\) for \\( k \\) points,
-whatever \\( x \\). The index \\( i + 1 \\) is always one the search compared
-and rejected, so \\( x_i \le x < x_{i+1} \\) holds at the end whatever the order
-of the points. A table that is not increasing is a caller's error, but it cannot
-cause a panic, an out-of-bounds access or a division by zero: the result is then
-an interpolation between two adjacent entries whose points bracket \\( x \\).
+whatever \\( x \\). If \\( x = x_i \\) the table value \\( y_i \\) is returned.
+Otherwise the index \\( i + 1 \\) exists and is one the search compared and
+rejected, so \\( x_i < x < x_{i+1} \\) whenever a segment is used, whatever the
+order of the points. A table that is not increasing is a caller's error, but it
+cannot cause a panic, an out-of-bounds access or a division by zero: the result
+is then an interpolation between two adjacent entries whose points bracket \\( x
+\\). With repeated points in an otherwise increasing table, the last of the
+equal points gives the value at that abscissa.
 
 ## Error
 
@@ -117,19 +130,25 @@ an interpolation between two adjacent entries whose points bracket \\( x \\).
 | nearest                  | at most half a step of the result format                   |
 | `Floor`, `Trunc`, `Ceil` | strictly less than one step, on the side the mode defines  |
 
-This is the error of the arithmetic. If the table samples a smooth function \\(
-f \\), the piecewise-linear function itself differs from \\( f \\): between two
-points a distance \\( h \\) apart, by at most
+This is the error of the arithmetic. If the table samples a function \\( f \\)
+with a continuous second derivative, two more terms separate the result from \\(
+f(x) \\), and both belong to the table:
 
-\\[ \frac{h^2}{8} \max \lvert f'' \rvert. \\]
+- **The chord.** Between two points a distance \\( h \\) apart, the straight
+  line differs from \\( f \\) by at most \\( \tfrac{h^2}{8} \max \lvert f''
+  \rvert \\), the maximum being taken over that segment.
+- **The samples.** The stored values \\( y_i \\) are themselves rounded: the
+  line through them is off by at most the largest \\( \lvert y_i - f(x_i) \rvert
+  \\), half a step if the table was rounded to nearest.
 
-That term depends on the table, not on the library. It is the caller's to bound,
-by choosing the spacing of the points.
+They are the caller's to bound, by choosing the spacing of the points and the
+format of the values.
 
 ## Cost
 
-One 64-bit multiplication and one 64-bit division, plus the bisection for a
-table. For `checked_lerp` the divisor is a constant of the weight format.
+One 64-bit multiplication and one 64-bit division with remainder, plus the
+bisection for a table. An abscissa that is a point of the table costs neither.
+For `checked_lerp` the divisor is a constant of the weight format.
 
 ## Checked by
 

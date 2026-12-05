@@ -27,6 +27,10 @@ rounded once with the requested mode:
 
 \\[ r = \operatorname{round}_m(y). \\]
 
+Integer powers are not in this list: the exact value of \\( x^n \\) outgrows 64
+bits for general \\( n \\), so a power cannot be correctly rounded within the
+cost rules below. Powers will be specified with the faithful functions.
+
 This is the same guarantee as multiplication and division. It is affordable
 because the question "on which side of a rounding boundary is \\( y \\)?" has an
 exact integer answer: for the square root, compare an integer with a square.

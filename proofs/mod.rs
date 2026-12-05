@@ -767,8 +767,9 @@ fn lerp_total() {
 
 /// Table lookup never panics and never reads out of bounds, for every table
 /// of up to four entries with arbitrary 8-bit contents (sorted or not,
-/// lengths equal or not) and every 8-bit abscissa; a result lies between two
-/// adjacent values of the table. The search and the bounds do not depend on
+/// lengths equal or not) and every 8-bit abscissa; a result is the value of
+/// an entry at that abscissa, or lies between the values of two adjacent
+/// entries whose points bracket it. The search and the bounds do not depend on
 /// the width of the values; 8 bits keep the division within the solver's
 /// reach.
 #[kani::proof]
@@ -787,12 +788,20 @@ fn interp_total() {
     }
     if let Some(r) = got {
         let r = r.raw();
-        let mut inside = ny == 1 && r == ys[0] as i32;
+        // Some entry holds x exactly and gives its value, or two adjacent
+        // entries bracket x and the result lies between their values.
+        let mut inside = false;
         let mut i = 0;
-        while i + 1 < ny {
-            let (p, q) = (ys[i] as i32, ys[i + 1] as i32);
-            if (p <= r && r <= q) || (q <= r && r <= p) {
+        while i < ny {
+            if xs[i] as i32 == x && r == ys[i] as i32 {
                 inside = true;
+            }
+            if i + 1 < ny {
+                let (p, q) = (ys[i] as i32, ys[i + 1] as i32);
+                let brackets = xs[i] as i32 <= x && x <= xs[i + 1] as i32;
+                if brackets && ((p <= r && r <= q) || (q <= r && r <= p)) {
+                    inside = true;
+                }
             }
             i += 1;
         }
