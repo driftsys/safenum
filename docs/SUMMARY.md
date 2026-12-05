@@ -14,6 +14,7 @@
 - [Error propagation](math/errors.md)
 - [Mathematical functions: the precision contract](math/functions.md)
   - [The square root](math/sqrt.md)
+  - [Linear interpolation](math/interpolation.md)
 
 # Using the library
 

@@ -5,7 +5,7 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
-use crate::convert::{isqrt_rem, sat_i32, shr_round};
+use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::{Dec32, Fx32, Rounding, div_round};
 
 fn any_mode() -> Rounding {
@@ -692,5 +692,107 @@ fn sqrt_total() {
     match Dec32::<9>::from_raw(raw).checked_sqrt(mode) {
         Some(r) => assert!(raw >= 0 && r.raw() >= 0),
         None => assert!(raw < 0),
+    }
+}
+
+/// The interpolation kernel on 8-bit ends and weights with a denominator up
+/// to 8: the result is the exact value `y0 + (y1 - y0) * num / den` rounded
+/// per the definition of each mode, and lies between the ends.
+#[kani::proof]
+fn interp_round_spec_8() {
+    let (y0, y1) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    let den = kani::any::<u8>() as u32;
+    let num = kani::any::<u8>() as u32;
+    kani::assume(0 < den && den <= 8 && num <= den);
+    let mode = any_mode();
+    let r = interp_round(y0, y1, num, den, mode) as i64;
+    let (lo, hi) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+    assert!(lo as i64 <= r && r <= hi as i64);
+    // Exact value n / d, compared with r by cross-multiplication.
+    let d = den as i64;
+    let n = y0 as i64 * d + (y1 as i64 - y0 as i64) * num as i64;
+    match mode {
+        Rounding::Floor => assert!(r * d <= n && n < (r + 1) * d),
+        Rounding::Ceil => assert!((r - 1) * d < n && n <= r * d),
+        Rounding::Trunc => {
+            if n >= 0 {
+                assert!(r * d <= n && n < (r + 1) * d);
+            } else {
+                assert!((r - 1) * d < n && n <= r * d);
+            }
+        }
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            let twice = 2 * (n - r * d);
+            assert!(-d <= twice && twice <= d);
+            if twice == d {
+                // The value is r + 1/2 and r was kept: the tie went down.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n < 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => assert!(false),
+                }
+            }
+            if twice == -d {
+                // The value is r - 1/2: the tie went up.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n > 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// Interpolation with a weight never panics and stays between its ends, for
+/// every pair of i32 ends and every i32 weight: `None` exactly outside
+/// `[0, 1]`. Fx32<16> with a Fx32<8> weight, Dec32<2> with a Dec32<2> weight.
+#[kani::proof]
+fn lerp_total() {
+    let (a, b, t): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let fx = Fx32::<16>::from_raw(a).checked_lerp(Fx32::from_raw(b), Fx32::<8>::from_raw(t), mode);
+    match fx {
+        Some(r) => assert!(0 <= t && t <= 256 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 256),
+    }
+    let dec =
+        Dec32::<2>::from_raw(a).checked_lerp(Dec32::from_raw(b), Dec32::<2>::from_raw(t), mode);
+    match dec {
+        Some(r) => assert!(0 <= t && t <= 100 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 100),
+    }
+}
+
+/// Table lookup never panics and never reads out of bounds, for every table
+/// of up to four entries with arbitrary contents (sorted or not, lengths
+/// equal or not) and every abscissa; a result lies between two values of
+/// the table.
+#[kani::proof]
+#[kani::unwind(6)]
+fn interp_total() {
+    let xs: [i32; 4] = kani::any();
+    let ys: [i32; 4] = kani::any();
+    let (nx, ny): (usize, usize) = (kani::any(), kani::any());
+    kani::assume(nx <= 4 && ny <= 4);
+    let x: i32 = kani::any();
+    let fx = xs.map(Fx32::<8>::from_raw);
+    let fy = ys.map(Fx32::<16>::from_raw);
+    let got = Fx32::<8>::from_raw(x).checked_interp(&fx[..nx], &fy[..ny], any_mode());
+    if nx == 0 || nx != ny {
+        assert!(got.is_none());
+    }
+    if let Some(r) = got {
+        let mut inside = false;
+        let mut i = 0;
+        while i + 1 < ny {
+            let (p, q) = (ys[i], ys[i + 1]);
+            if (p <= r.raw() && r.raw() <= q) || (q <= r.raw() && r.raw() <= p) {
+                inside = true;
+            }
+            i += 1;
+        }
+        assert!(inside || (ny == 1 && r.raw() == ys[0]) || r.raw() == ys[ny - 1]);
     }
 }

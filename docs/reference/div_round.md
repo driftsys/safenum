@@ -60,6 +60,11 @@ kernels.
   iterations). Derivation and tests in [The square root](../math/sqrt.md);
   harnesses `isqrt_rem_definition` and `isqrt_rem_high_radicands`, unit tests
   `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
+- `interp_round(y0, y1, num, den, mode)`: `y0 + (y1 - y0) * num / den` rounded
+  once, for `0 < den` and `num <= den`, with the product held as an unsigned
+  64-bit magnitude. Derivation in
+  [Linear interpolation](../math/interpolation.md); harness
+  `interp_round_spec_8`, unit test `interp_round_table`.
 - `shr_round(n, k, mode)`: `round(n / 2^k, mode)` with a shift and a mask, for
   `k <= 62`. Proved equal to `div_round(n, 2^k, mode)` for every `i64` dividend
   by harness `shr_round_is_div_round`, and tested for every shift by

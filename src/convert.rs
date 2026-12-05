@@ -215,6 +215,60 @@ pub(crate) const fn sqrt_round(n: u64, mode: Rounding) -> u64 {
     q + up as u64
 }
 
+/// `xs[i]`, or `None` out of bounds: checked indexing usable in `const fn`.
+pub(crate) const fn at<T: Copy>(xs: &[T], i: usize) -> Option<T> {
+    match xs.split_at_checked(i) {
+        Some((_, [v, ..])) => Some(*v),
+        _ => None,
+    }
+}
+
+/// Linear interpolation between two raw values: `y0 + (y1 - y0) * num / den`,
+/// rounded per `mode`. Precondition: `0 < den` and `num <= den`.
+///
+/// The result is the exact interpolated value rounded once: `mode` applies
+/// to the value itself, not to the step from `y0`. It lies between `y0` and
+/// `y1`, so it always fits.
+///
+/// The product `|y1 - y0| * num` is below `2^64` and is held unsigned.
+pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rounding) -> i32 {
+    let dy = y1 as i64 - y0 as i64;
+    let den = den as u64;
+    let m = dy.unsigned_abs() * num as u64;
+    let (q, r) = (m / den, m % den);
+    // The exact value is base + rem / den with 0 <= rem < den: for a falling
+    // slope the floor of -m / den is -q - 1 when r != 0, and rem = den - r.
+    let (base, rem) = if dy >= 0 || r == 0 {
+        (y0 as i64 + if dy >= 0 { q as i64 } else { -(q as i64) }, r)
+    } else {
+        (y0 as i64 - q as i64 - 1, den - r)
+    };
+    if rem == 0 {
+        return base as i32;
+    }
+    // rem < den < 2^32: 2 * rem cannot overflow.
+    let up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil => true,
+        // Towards zero: up exactly when the value is negative.
+        Rounding::Trunc => base < 0,
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            if 2 * rem > den {
+                true
+            } else if 2 * rem < den {
+                false
+            } else {
+                match mode {
+                    Rounding::NearestTiesAway => base >= 0,
+                    Rounding::NearestTiesUp => true,
+                    _ => base & 1 != 0,
+                }
+            }
+        }
+    };
+    (base + up as i64) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +378,172 @@ mod tests {
                 assert_eq!(sqrt_round(n, mode), want, "{n} {mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn interp_round_table() {
+        // Columns follow MODES: Floor, Ceil, Trunc, TiesAway, TiesEven, TiesUp.
+        for (y0, y1, num, den, want) in [
+            // Ends and exact points.
+            (10, 20, 0, 4, [10, 10, 10, 10, 10, 10]),
+            (10, 20, 4, 4, [20, 20, 20, 20, 20, 20]),
+            (10, 20, 2, 4, [15, 15, 15, 15, 15, 15]),
+            (20, 10, 2, 4, [15, 15, 15, 15, 15, 15]),
+            (7, 7, 3, 8, [7, 7, 7, 7, 7, 7]),
+            // 10.25 and 10.75, rising and falling.
+            (10, 11, 1, 4, [10, 11, 10, 10, 10, 10]),
+            (10, 11, 3, 4, [10, 11, 10, 11, 11, 11]),
+            (11, 10, 1, 4, [10, 11, 10, 11, 11, 11]),
+            (11, 10, 3, 4, [10, 11, 10, 10, 10, 10]),
+            // Ties at 10.5 and 11.5, rising and falling.
+            (10, 11, 1, 2, [10, 11, 10, 11, 10, 11]),
+            (10, 13, 1, 2, [11, 12, 11, 12, 12, 12]),
+            (11, 10, 1, 2, [10, 11, 10, 11, 10, 11]),
+            (13, 10, 1, 2, [11, 12, 11, 12, 12, 12]),
+            // Negative values: -10.5, -10.25, -10.75, and ties -11.5, -0.5, 0.5.
+            (-11, -10, 1, 2, [-11, -10, -10, -11, -10, -10]),
+            (-11, -10, 1, 4, [-11, -10, -10, -11, -11, -11]),
+            (-10, -11, 3, 4, [-11, -10, -10, -11, -11, -11]),
+            (-10, -13, 1, 2, [-12, -11, -11, -12, -12, -11]),
+            (-1, 0, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (1, 0, 1, 2, [0, 1, 0, 1, 0, 1]),
+            (-1, 1, 1, 4, [-1, 0, 0, -1, 0, 0]),
+            (1, -1, 1, 4, [0, 1, 0, 1, 0, 1]),
+            // The widest slope, both directions.
+            (
+                i32::MIN,
+                i32::MAX,
+                1,
+                3,
+                [
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                ],
+            ),
+            (
+                i32::MIN,
+                i32::MAX,
+                u32::MAX,
+                u32::MAX,
+                [i32::MAX, i32::MAX, i32::MAX, i32::MAX, i32::MAX, i32::MAX],
+            ),
+            (
+                i32::MAX,
+                i32::MIN,
+                u32::MAX,
+                u32::MAX,
+                [i32::MIN, i32::MIN, i32::MIN, i32::MIN, i32::MIN, i32::MIN],
+            ),
+            (
+                i32::MAX,
+                i32::MIN,
+                u32::MAX - 1,
+                u32::MAX,
+                [
+                    -2_147_483_647,
+                    -2_147_483_647,
+                    -2_147_483_647,
+                    -2_147_483_647,
+                    -2_147_483_647,
+                    -2_147_483_647,
+                ],
+            ),
+            (i32::MIN, i32::MAX, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (i32::MAX, i32::MIN, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (
+                i32::MIN,
+                i32::MAX,
+                u32::MAX - 1,
+                u32::MAX,
+                [
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                ],
+            ),
+            (
+                i32::MAX,
+                i32::MIN,
+                1,
+                u32::MAX,
+                [
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                    2_147_483_646,
+                ],
+            ),
+            (
+                i32::MAX,
+                i32::MIN,
+                2,
+                3,
+                [
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                ],
+            ),
+            (
+                0,
+                i32::MIN,
+                1,
+                3,
+                [
+                    -715_827_883,
+                    -715_827_882,
+                    -715_827_882,
+                    -715_827_883,
+                    -715_827_883,
+                    -715_827_883,
+                ],
+            ),
+            (
+                0,
+                i32::MAX,
+                2,
+                3,
+                [
+                    1_431_655_764,
+                    1_431_655_765,
+                    1_431_655_764,
+                    1_431_655_765,
+                    1_431_655_765,
+                    1_431_655_765,
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    interp_round(y0, y1, num, den, mode),
+                    want,
+                    "{y0} {y1} {num}/{den} {mode:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn at_bounds() {
+        let xs = [7, 8, 9];
+        assert_eq!(at(&xs, 0), Some(7));
+        assert_eq!(at(&xs, 1), Some(8));
+        assert_eq!(at(&xs, 2), Some(9));
+        assert_eq!(at(&xs, 3), None);
+        assert_eq!(at(&xs, usize::MAX), None);
+        assert_eq!(at::<i32>(&[], 0), None);
     }
 
     #[test]

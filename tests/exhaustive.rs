@@ -325,3 +325,115 @@ fn sqrt_top_of_range() {
         }
     }
 }
+
+/// Interpolation on a small window, in full: every pair of ends in -9..=9,
+/// every weight denominator the decimal weight formats allow up to 100 and
+/// the binary ones up to 64, every weight, every mode.
+#[test]
+fn lerp_small_window() {
+    fn chk(a: i32, b: i32, t: i32, den: i32, got: Option<i32>, mode: safenum::Rounding) {
+        let n = a as i128 * den as i128 + (b as i128 - a as i128) * t as i128;
+        let got = got.expect("weight in range") as i128;
+        assert!(
+            is_rounded_quotient(n, den as i128, mode, got),
+            "{a}->{b} {t}/{den} {mode:?} = {got}"
+        );
+    }
+    for a in -9..=9 {
+        for b in -9..=9 {
+            for mode in MODES {
+                let (xa, xb) = (Fx32::<3>::from_raw(a), Fx32::<3>::from_raw(b));
+                for t in 0..=64 {
+                    chk(
+                        a,
+                        b,
+                        t,
+                        64,
+                        xa.checked_lerp(xb, Fx32::<6>::from_raw(t), mode)
+                            .map(|x| x.raw()),
+                        mode,
+                    );
+                }
+                for t in 0..=8 {
+                    chk(
+                        a,
+                        b,
+                        t,
+                        8,
+                        xa.checked_lerp(xb, Fx32::<3>::from_raw(t), mode)
+                            .map(|x| x.raw()),
+                        mode,
+                    );
+                }
+                let (da, db) = (Dec32::<1>::from_raw(a), Dec32::<1>::from_raw(b));
+                for t in 0..=100 {
+                    chk(
+                        a,
+                        b,
+                        t,
+                        100,
+                        da.checked_lerp(db, Dec32::<2>::from_raw(t), mode)
+                            .map(|x| x.raw()),
+                        mode,
+                    );
+                }
+                for t in 0..=10 {
+                    chk(
+                        a,
+                        b,
+                        t,
+                        10,
+                        da.checked_lerp(db, Dec32::<1>::from_raw(t), mode)
+                            .map(|x| x.raw()),
+                        mode,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Every three-point table with points in 0..=6 and values in -3..=3, read at
+/// every abscissa from -1 to 7, every mode.
+#[test]
+fn interp_small_tables() {
+    for x1 in 1..=5 {
+        for x2 in x1 + 1..=6 {
+            for y0 in -3..=3 {
+                for y1 in -3..=3 {
+                    for y2 in -3..=3 {
+                        let (px, py) = ([0, x1, x2], [y0, y1, y2]);
+                        let xs = px.map(Fx32::<4>::from_raw);
+                        let ys = py.map(Fx32::<9>::from_raw);
+                        let dxs = px.map(Dec32::<0>::from_raw);
+                        let dys = py.map(Dec32::<5>::from_raw);
+                        for x in -1..=7 {
+                            for mode in MODES {
+                                let got = Fx32::<4>::from_raw(x)
+                                    .checked_interp(&xs, &ys, mode)
+                                    .map(|v| v.raw());
+                                let dgot = Dec32::<0>::from_raw(x)
+                                    .checked_interp(&dxs, &dys, mode)
+                                    .map(|v| v.raw());
+                                assert_eq!(got, dgot);
+                                if x < 0 || x > x2 {
+                                    assert_eq!(got, None);
+                                    continue;
+                                }
+                                let i = if x < x1 { 0 } else { 1 };
+                                let den = (px[i + 1] - px[i]) as i128;
+                                let n = py[i] as i128 * den
+                                    + (py[i + 1] - py[i]) as i128 * (x - px[i]) as i128;
+                                let got = got.expect("inside the table") as i128;
+                                assert!(
+                                    is_rounded_quotient(n, den, mode, got),
+                                    "{px:?} {py:?} x={x} {mode:?} = {got}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

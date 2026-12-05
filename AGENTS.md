@@ -11,7 +11,8 @@ Rust 2024, `no_std`, no dependency, no `unsafe`, no floating point, no panic in
 the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and explicit,
 bounded conversions between them. Every rounding operation takes a `Rounding`
 mode and goes through the rounding kernels of `src/convert.rs` (`div_round`,
-`div_round_pos`, `shr_round`, and `sqrt_round` for the square root).
+`div_round_pos`, `shr_round`, `sqrt_round` for the square root, `interp_round`
+for interpolation).
 
 Rules that hold for every change:
 
