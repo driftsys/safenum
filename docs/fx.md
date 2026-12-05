@@ -2,7 +2,9 @@
 
 `value = raw * 2^-F`, `raw: i32`, `F <= 30`. A larger `F` is a build error as
 soon as a value is constructed. The sign bit counts in the integer part:
-`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`.
+`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` prints the raw
+integer. There is no `Display`: a binary fraction is shown by converting to
+`Dec32` with an explicit rounding mode.
 
 | Operation                             | Result                                      | Fails / saturates when                              |
 | ------------------------------------- | ------------------------------------------- | --------------------------------------------------- |
@@ -38,11 +40,17 @@ soon as a value is constructed. The sign bit counts in the integer part:
 
 ## Checked by
 
-- Harnesses `fx24_mul_total`, `fx24_checked_mul_consistent`, `fx24_div_total`,
-  `fx24_from_int_exact`, `fx24_round_to_int_bound`, `fx_rescale_16_24`,
-  `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact`.
+- Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
+  the exact product and the next value, clamped), `fx24_checked_mul_consistent`,
+  `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
+  `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact`.
+- Limit: for `checked_div`, Kani proves the absence of panic and the zero
+  divisor case only (`fx24_div_total`). Its rounding and its range check are
+  established by the unit, oracle, grid and exhaustive tests.
 - Unit tests in `src/fx.rs` (known values, ties, every edge of the range).
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`.
+- Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to`.
 - Exhaustive tests `fx4_mul_div_window`, `fx8_rounding_window`.
-- Doctest on `Fx32`: `Fx32::<31>` does not compile.
+- `compile_fail` doctests: `Fx32::<31>` cannot be built by `from_raw`,
+  `checked_from_int`, `checked_rescale` or `saturating_mul_to`.

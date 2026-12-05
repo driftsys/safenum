@@ -7,8 +7,13 @@ use crate::{
 ///
 /// `F` is the number of fractional bits and must be at most 30; a larger
 /// `F` is a build error as soon as a value is constructed. The sign bit
-/// counts in the integer part: `Fx32<24>` is Q8.24 (range `[-128, 128)`),
-/// `Fx32<16>` is Q16.16.
+/// counts in the integer part, as in the `fixed` crate: `Fx32<24>` is Q8.24
+/// (range `[-128, 128)`), `Fx32<16>` is Q16.16. In ARM `Qm.n` notation the
+/// sign bit is extra, so ARM Q15.16 is `Fx32<16>` and ARM Q7.24 is
+/// `Fx32<24>`.
+///
+/// The range check on `F` is evaluated when the code is generated: `cargo
+/// build` and `cargo test` report it, `cargo check` alone does not.
 ///
 /// ```compile_fail
 /// // F = 31 is out of range.
@@ -208,8 +213,7 @@ impl<const F: u32> Fx32<F> {
     ///
     /// To more bits (`F2 >= F`) the result is exact and `mode` is unused;
     /// `None` if it does not fit. To fewer bits the value is rounded per
-    /// `mode`; `None` only if rounding up leaves the `i32` range, which
-    /// cannot happen for `Floor` and `Trunc`.
+    /// `mode` and always fits.
     ///
     /// ```compile_fail
     /// // The target is checked too: F2 = 31 is out of range.

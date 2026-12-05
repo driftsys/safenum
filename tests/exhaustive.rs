@@ -5,10 +5,15 @@ mod common;
 use common::{MODES, exact_round, is_rounded_quotient, sat};
 use safenum::{Dec32, Fx32, div_round};
 
+/// The whole 8-bit operand space, and every 16-bit dividend against every
+/// 8-bit divisor: the algorithm is enumerated in full on small widths. (The
+/// kernel itself is 64-bit only; its behaviour at the edges of i64 is
+/// covered by `div_round_extremes`, the unit tests and the Kani harness
+/// `div_round_total`.)
 #[test]
-fn div_round_small_range() {
-    for n in -400i64..=400 {
-        for d in -41i64..=41 {
+fn div_round_small_widths() {
+    for n in i16::MIN as i64..=i16::MAX as i64 {
+        for d in i8::MIN as i64..=i8::MAX as i64 {
             for mode in MODES {
                 let got = div_round(n, d, mode);
                 if d == 0 {
@@ -49,16 +54,27 @@ fn div_round_extremes() {
     }
 }
 
-/// Dec32<2> -> Fx32<24> -> Dec32<2> is the identity on the whole non-saturating
-/// range of Q8.24 (|value| < 128), for both nearest modes.
+/// Dec32<2> -> Fx32<24> -> Dec32<2> over the whole non-saturating range of
+/// Q8.24 (|value| < 128) and all sixteen pairs of modes: the identity
+/// whenever the way back rounds to nearest, and never more than one step
+/// off otherwise.
 #[test]
-fn dec2_fx24_roundtrip_identity() {
+fn dec2_fx24_roundtrip() {
     use safenum::Rounding::{NearestTiesAway, NearestTiesEven};
     for raw in -12_800i32..=12_799 {
-        for mode in [NearestTiesAway, NearestTiesEven] {
-            let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(mode);
-            let back: Dec32<2> = fx.to_dec(mode);
-            assert_eq!(back.raw(), raw, "{mode:?}");
+        for there in MODES {
+            for back in MODES {
+                let fx: Fx32<24> = Dec32::<2>::from_raw(raw).to_fx(there);
+                let got: Dec32<2> = fx.to_dec(back);
+                if matches!(back, NearestTiesAway | NearestTiesEven) {
+                    assert_eq!(got.raw(), raw, "{there:?} then {back:?}");
+                } else {
+                    assert!(
+                        (got.raw() - raw).abs() <= 1,
+                        "{raw}: {there:?} then {back:?}"
+                    );
+                }
+            }
         }
     }
 }
@@ -75,8 +91,8 @@ fn dec1_to_fx8_window() {
     }
 }
 
-/// Every Fx32<4> pair in a 9-bit window: multiply, divide and rescale
-/// against the oracle, all modes.
+/// Every Fx32<4> pair in a 9-bit window: multiply and divide against the
+/// oracle, all modes.
 #[test]
 fn fx4_mul_div_window() {
     for a in -256i32..=255 {

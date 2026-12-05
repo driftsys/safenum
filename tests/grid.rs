@@ -265,6 +265,20 @@ fn to_dec_chk<const F: u32, const D: u32>() {
         }
     }
 }
+fn to_dec_mono_chk<const F: u32, const D: u32>() {
+    let g = grid();
+    for m in MODES {
+        let mut prev = i32::MIN;
+        for &r in &g {
+            let x = Fx32::<F>::from_raw(r).to_dec::<D>(m).raw();
+            assert!(x >= prev, "to_dec mono F={F} D={D} raw={r} {m:?}");
+            prev = x;
+            if r < i32::MAX {
+                assert!(x <= Fx32::<F>::from_raw(r + 1).to_dec::<D>(m).raw());
+            }
+        }
+    }
+}
 fn dec_rescale_chk<const D: u32, const D2: u32>() {
     let s = singles(D as u64 * 17 + D2 as u64);
     for m in MODES {
@@ -482,6 +496,14 @@ fn grid_to_fx() {
         to_fx_chk,
         [0, 1, 2, 3, 5, 8, 9],
         [0, 1, 2, 8, 15, 16, 24, 29, 30]
+    );
+}
+#[test]
+fn grid_to_dec_monotonic() {
+    cross2!(
+        to_dec_mono_chk,
+        [0, 1, 2, 8, 15, 16, 24, 29, 30],
+        [0, 1, 2, 3, 5, 8, 9]
     );
 }
 #[test]

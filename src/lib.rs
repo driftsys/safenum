@@ -30,8 +30,13 @@
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
-//! in the public API, no dependency. Overflow is always `checked_*` (returns
-//! `None`) or `saturating_*`; there are no `+`/`-` operators on purpose.
+//! in the public API, no dependency. Overflow is never silent wrapping:
+//! arithmetic is `checked_*` (returns `None`) or `saturating_*`, and the two
+//! conversions [`Dec32::to_fx`] and [`Fx32::to_dec`] saturate, as their
+//! documentation states. There are no `+`/`-` operators on purpose.
+//!
+//! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
+//! prints the value (`12.34`).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -56,3 +61,8 @@ pub use rounding::Rounding;
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
 mod proofs;
+
+/// The README example, compiled and run as a doctest.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

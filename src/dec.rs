@@ -14,6 +14,14 @@ use crate::{
 /// Addition, subtraction and comparison are exact. There is no general
 /// multiplication or division between two decimals: go through [`Fx32`].
 ///
+/// Convention: `raw` is a two's-complement `i32` that carries the sign, and
+/// `D` counts only the digits after the decimal point, so the range is
+/// `i32::MIN * 10^-D ..= i32::MAX * 10^-D` (about +-21 474 836.47 for
+/// `D = 2`).
+///
+/// The range check on `D` is evaluated when the code is generated: `cargo
+/// build` and `cargo test` report it, `cargo check` alone does not.
+///
 /// ```compile_fail
 /// // D = 10 is out of range: 10^10 does not fit the conversions' i64 budget.
 /// let _ = safenum::Dec32::<10>::from_raw(1);
@@ -155,14 +163,16 @@ impl<const D: u32> Dec32<D> {
         let () = Dec32::<D2>::SCALE_OK;
         if D2 >= D {
             // Factor <= 10^9 and |raw| <= 2^31: the product stays below 2^61.
-            let wide = (self.0 as i64) * 10i64.pow(D2 - D);
+            // The power is a compile-time constant of this instantiation.
+            let wide = (self.0 as i64) * const { 10i64.pow(D2.saturating_sub(D)) };
             if wide >= i32::MIN as i64 && wide <= i32::MAX as i64 {
                 Some(Dec32(wide as i32))
             } else {
                 None
             }
         } else {
-            let v = div_round_pos(self.0 as i64, 10i64.pow(D - D2), mode);
+            let step = const { 10i64.pow(D.saturating_sub(D2)) };
+            let v = div_round_pos(self.0 as i64, step, mode);
             Some(Dec32(sat_i32(v)))
         }
     }

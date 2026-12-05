@@ -17,6 +17,9 @@ fn raw() -> impl Strategy<Value = i32> {
         -1000i32..1000,
         (0i32..1000).prop_map(|x| i32::MAX - x),
         (0i32..1000).prop_map(|x| i32::MIN + x),
+        // Around the saturation edge of the working pair Dec32<2> -> Fx32<24>.
+        (-3i32..=3).prop_map(|x| 12_800 + x),
+        (-3i32..=3).prop_map(|x| -12_800 + x),
     ]
 }
 
@@ -141,7 +144,7 @@ macro_rules! conversions {
     };
 }
 
-// The working pair of the technote, the general default, and the extremes
+// The working pair (Dec32<2>, Fx32<24>), the general default, and the extremes
 // of the allowed parameter ranges.
 conversions!(dec2_fx24, 2, 24);
 conversions!(dec2_fx16, 2, 16);
@@ -275,6 +278,43 @@ proptest! {
         prop_assert_eq!(x.cmp(&y), a.cmp(&b));
         prop_assert_eq!(x.checked_neg().map(|v| v.raw() as i128), (a != i32::MIN).then_some(-(a as i128)));
         prop_assert_eq!(x.checked_abs().map(|v| v.raw() as i128), (a != i32::MIN).then_some((a as i128).abs()));
+    }
+}
+
+/// The oracle itself, against values worked out by hand.
+#[test]
+fn oracle_self_test() {
+    use Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    // (n, d, mode, the one correct quotient)
+    let table = [
+        (5, 2, Floor, 2),
+        (5, 2, Trunc, 2),
+        (5, 2, NearestTiesAway, 3),
+        (5, 2, NearestTiesEven, 2),
+        (7, 2, NearestTiesEven, 4),
+        (-5, 2, Floor, -3),
+        (-5, 2, Trunc, -2),
+        (-5, 2, NearestTiesAway, -3),
+        (-5, 2, NearestTiesEven, -2),
+        (-7, 2, NearestTiesEven, -4),
+        (5, -2, Floor, -3),
+        (5, -2, Trunc, -2),
+        (-5, -2, NearestTiesAway, 3),
+        (7, 3, NearestTiesAway, 2),
+        (8, 3, NearestTiesEven, 3),
+        (-1, 3, Floor, -1),
+        (-1, 3, Trunc, 0),
+        (0, 7, Floor, 0),
+    ];
+    for (n, d, m, want) in table {
+        for q in want - 2..=want + 2 {
+            assert_eq!(
+                is_rounded_quotient(n, d, m, q),
+                q == want,
+                "{n}/{d} {m:?} candidate {q}"
+            );
+        }
+        assert_eq!(exact_round(n, d, m), want);
     }
 }
 

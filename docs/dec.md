@@ -2,7 +2,9 @@
 
 `value = raw * 10^-D`, `raw: i32`, `D <= 9`. A larger `D` is a build error as
 soon as a value is constructed (`from_raw`, a constant, `default`, or a
-conversion). `Dec32::<D>::SCALE` is `10^D`, resolved at compile time.
+conversion); the check runs when code is generated, so `cargo check` alone does
+not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
+prints the raw integer (`Dec32(1234)`).
 
 | Operation                          | Result                                           | Fails / saturates when                           |
 | ---------------------------------- | ------------------------------------------------ | ------------------------------------------------ |
@@ -40,6 +42,9 @@ multiplication or division between two decimals; convert to `Fx32`.
   `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
   `dec_rescale_2_4`.
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range).
-- Oracle tests `dec_add_sub`, `from_int`, `mul_int`, `div_int`, `display`,
-  `round_to_int`, `rescale_*`.
-- Doctest on `Dec32`: `Dec32::<10>` does not compile.
+- Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
+  `div_int`, `display`, `round_to_int`, `rescale_*`.
+- Grid tests `grid_dec_ops` (every `D`), `grid_dec_rescale` (every pair).
+- Exhaustive test `dec2_rounding_window`.
+- `compile_fail` doctests: `Dec32::<10>` cannot be built by `from_raw`,
+  `checked_from_int` or `checked_rescale`.

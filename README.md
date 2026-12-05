@@ -44,28 +44,34 @@ assert_eq!(out.raw(), 617); // 6.17
 
 ## What each type exposes
 
-| Item        | Operations                                                                                                                                                                                                         |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Dec32<D>`  | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering, `checked_from_int`, `checked_mul_int`, `checked_div_int`, `round_to_int`, `checked_rescale`, `Display`, `to_fx`                      |
-| `Fx32<F>`   | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering, `checked_from_int`, `saturating_mul`, `checked_mul`, `saturating_mul_to`, `checked_div`, `round_to_int`, `checked_rescale`, `to_dec` |
-| `div_round` | `i64` division rounded per mode                                                                                                                                                                                    |
-| `sat_i32`   | saturate an `i64` into `i32`                                                                                                                                                                                       |
+| Item        | Operations                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Dec32<D>`  | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`; `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering; `checked_mul_int`, `checked_div_int`, `round_to_int`, `checked_rescale`, `Display`; `to_fx`                      |
+| `Fx32<F>`   | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`; `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering; `saturating_mul`, `checked_mul`, `saturating_mul_to`, `checked_div`, `round_to_int`, `checked_rescale`; `to_dec` |
+| `Rounding`  | `Floor`, `Trunc`, `NearestTiesAway`, `NearestTiesEven`                                                                                                                                                                                                                                           |
+| `div_round` | `i64` division rounded per mode                                                                                                                                                                                                                                                                  |
+| `sat_i32`   | saturate an `i64` into `i32`                                                                                                                                                                                                                                                                     |
 
 `Dec32` has no multiplication or division between two decimals: go through
-`Fx32`. An out-of-range `D` or `F` is a build error. All intermediates fit in
-`i64`; divisions by a power of two are shifts, and divisions by `10^D` use a
-compile-time constant.
+`Fx32`. An out-of-range `D` or `F` is a build error (reported by `cargo build`
+and `cargo test`, not by `cargo check` alone). The conversions `to_fx` and
+`to_dec` saturate. All intermediates fit in `i64`. Scaling by `2^F` is a shift
+and scaling by `10^D` uses a compile-time constant; only `checked_div` and
+`checked_div_int` divide by a run-time value.
 
 ## Verification
 
-| Level      | Where                 | Covers                                                                            |
-| ---------- | --------------------- | --------------------------------------------------------------------------------- |
-| Oracle     | `tests/oracle.rs`     | proptest against an exact `i128` specification, every rounding mode               |
-| Exhaustive | `tests/exhaustive.rs` | full enumeration on small ranges; `Dec32<2>` to `Fx32<24>` round trip is identity |
-| Proof      | `proofs/mod.rs`       | Kani: no panic, saturation, monotonicity, error bounds, round trip                |
+| Level      | Where                 | Covers                                                                                                                                                         |
+| ---------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit       | `src/*.rs`            | values worked out by hand, every tie and sign, every edge of the `i32` and `i64` ranges                                                                        |
+| Oracle     | `tests/oracle.rs`     | proptest against an exact `i128` definition of every rounding mode                                                                                             |
+| Grid       | `tests/grid.rs`       | a second `i128` reference over every `D`, every `F` and the extreme parameter combinations, with error bounds, saturation and monotonicity asserted per sample |
+| Exhaustive | `tests/exhaustive.rs` | full enumeration on small ranges; the `Dec32<2>` to `Fx32<24>` round trip for every value and mode pair                                                        |
+| Proof      | `proofs/mod.rs`       | Kani, for the working pair `Dec32<2>` and `Fx32<24>`: no panic, saturation, monotonicity, error bounds, round trip                                             |
+| Mutation   | `just mutants`        | every mutant of `src/` is caught by the tests                                                                                                                  |
 
-One specification page per operation lives in [`docs/`](docs/), each linked to
-its Kani harness.
+The specification pages live in [`docs/`](docs/), one per group of operations,
+each naming the tests and Kani harnesses behind its claims.
 
 ```bash
 just build   # the full local gate
@@ -73,6 +79,10 @@ just build   # the full local gate
 
 ```bash
 just kani    # the proof harnesses (needs cargo-kani)
+```
+
+```bash
+just mutants # mutation testing (needs cargo-mutants)
 ```
 
 ## Scope

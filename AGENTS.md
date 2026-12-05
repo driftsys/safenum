@@ -28,6 +28,7 @@ just            # list recipes
 just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck)
 just kani       # Kani proof harnesses (needs cargo-kani)
+just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just verify     # commit-message lint + full gate — run before opening a PR
 just release    # git-std bump (changelog + tag) on a clean, CI-green main
 ```

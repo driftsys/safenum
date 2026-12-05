@@ -1,7 +1,7 @@
 # Operation specifications
 
-One page per operation: input domain, result, error bound, rounding, and the
-tests and Kani harnesses that check it. Harness names refer to
+One page per group of operations: input domain, result, error bound, rounding,
+and the tests and Kani harnesses that check it. Harness names refer to
 [`proofs/mod.rs`](../proofs/mod.rs); tests to [`tests/`](../tests/).
 
 | Page                      | Operations                                                                         |
@@ -14,3 +14,20 @@ tests and Kani harnesses that check it. Harness names refer to
 
 Notation: `round(x, mode)` is the exact rational `x` rounded to an integer by
 `mode`; `sat(x)` clamps to `[i32::MIN, i32::MAX]`.
+
+Evidence comes in five layers. Each page names the specific items.
+
+- **Unit tests** in `src/*.rs`: values worked out by hand, every tie and sign.
+- **`tests/oracle.rs`**: proptest against an exact `i128` definition of each
+  rounding mode, on a few parameter pairs.
+- **`tests/grid.rs`**: a second, independent `i128` reference over every `D`,
+  every `F` and the extreme combinations of the two- and three-parameter
+  operations, with error bounds, saturation direction and monotonicity asserted
+  on every sample.
+- **`tests/exhaustive.rs`**: full enumeration on small ranges.
+- **`proofs/mod.rs`**: Kani harnesses for the working pair `Dec32<2>` and
+  `Fx32<24>`. Kani proves each stated property for every input of that
+  instantiation; other instantiations rely on the tests.
+
+An out-of-range `D` or `F` is rejected when code is generated: `cargo build` and
+`cargo test` report it, `cargo check` alone does not.

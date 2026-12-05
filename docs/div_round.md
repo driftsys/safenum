@@ -18,15 +18,22 @@
 - **Error**: `Floor`: `0 <= x - q < 1`. `Trunc`: `|x - q| < 1`, `|q| <= |x|`.
   Nearest modes: `|x - q| <= 1/2`.
 - **Method**: normalise to `den > 0`, then one division gives the truncated
-  quotient and its remainder; these are adjusted to the floor quotient and a
-  remainder `r` in `(0, den)`, and `r` is compared with `den - r`. No `2 * r`
-  and no `num + den / 2`, so there is no intermediate overflow and negative
-  numerators are handled by construction.
+  quotient and its remainder. An exact quotient is returned at once. Otherwise
+  these are adjusted to the floor quotient and a remainder `r` in `(0, den)`,
+  and `r` is compared with `den - r`. No `2 * r` and no `num + den / 2`, so
+  there is no intermediate overflow and negative numerators are handled by
+  construction.
 - **Checked by**: harnesses `div_round_total` (never panics, `None` only as
-  stated) and `div_round_pos_spec_8` (definition of each mode, all 8-bit
-  operands); unit tests in `src/convert.rs`; tests `div_round_small_range`
-  (every pair in a small window, all modes, all signs, all ties),
-  `div_round_extremes`, `div_round_matches_spec`, `div_round_small_divisors`.
+  stated, every `i64` pair) and `div_round_spec_8` (definition of each mode,
+  every 8-bit dividend and non-zero 8-bit divisor); unit tests in
+  `src/convert.rs`; tests `div_round_small_widths` (every 16-bit dividend
+  against every 8-bit divisor, all modes), `div_round_extremes`,
+  `div_round_matches_spec`, `div_round_small_divisors`, `grid_div_round`.
+- **Limit**: the kernel exists for `i64` only, so the full enumeration runs on
+  small values of the 64-bit code, not on a narrow copy of it. The edges of
+  `i64` are covered by `div_round_total` and the tests of extremes.
+- **Not total**: `None` is also returned for a few representable results with a
+  negative divisor, such as `div_round(0, i64::MIN, _)`.
 
 ## Internal kernels
 

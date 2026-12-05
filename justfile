@@ -51,7 +51,7 @@ kani:
 # Mutation testing: every mutant of src/ must be caught by the tests
 # (needs cargo-mutants).
 mutants:
-    cargo mutants --no-shuffle
+    cargo mutants --no-shuffle --jobs 4
 
 # Lint the shell scripts.
 shellcheck:

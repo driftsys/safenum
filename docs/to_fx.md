@@ -16,15 +16,20 @@
 
 - Range of `Fx32<24>` is `[-128, 128)`, so `Dec32<2>` saturates for
   `raw >= 12800` and `raw < -12800`.
-- One decimal step is `2^24 / 100 = 167772.16` raw units, so the round trip
-  `Dec32<2> -> Fx32<24> -> Dec32<2>` with nearest rounding is the identity on
-  the non-saturating range. This is what justifies `F = 24`.
+- One decimal step is `2^24 / 100 = 167772.16` raw units. On the non-saturating
+  range, the round trip `Dec32<2> -> Fx32<24> -> Dec32<2>` is the identity
+  whenever the way back rounds to nearest, whatever the mode of the way there.
+  If the way back uses `Floor` or `Trunc`, the result is at most one decimal
+  step off. This is what justifies `F = 24`.
 
 ## Checked by
 
 - Harnesses `dec2_to_fx24_bound` (no panic, saturation, error bound per mode),
-  `dec2_to_fx24_monotonic`, `dec2_fx24_roundtrip`.
+  `dec2_to_fx24_monotonic`, `dec2_fx24_roundtrip` (all sixteen mode pairs).
 - Unit tests `to_fx_known_values`, `to_fx_saturates` in `src/dec.rs`.
-- Tests `to_fx` and `to_fx_monotonic` (five `D`/`F` pairs including the extremes
-  `0/0` and `9/30`), `dec2_fx24_roundtrip_identity` (every value),
+- Oracle tests `to_fx` and `to_fx_monotonic` (five `D`/`F` pairs).
+- Grid test `grid_to_fx`: 7 values of `D` by 9 of `F`, with the error bound,
+  saturation direction and monotonicity asserted on every sample.
+- Exhaustive tests `dec2_fx24_roundtrip` (every value, every mode pair),
   `dec1_to_fx8_window`.
+- `compile_fail` doctest: `to_fx::<31>` does not compile.
