@@ -1,7 +1,7 @@
 # Dec32\<D\>
 
 `value = raw * 10^-D`, `raw: i32`, `D <= 9`. A larger `D` is a build error as
-soon as a value is constructed (`from_raw`, a constant, `default`, or a
+soon as a value is constructed (`from_raw`, a constant, `default`, `parse`, or a
 conversion); the check runs when code is generated, so `cargo check` alone does
 not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
 prints the raw integer (`Dec32(1234)`).
@@ -16,23 +16,40 @@ prints the raw integer (`Dec32(1234)`).
 | `==`, `<`, `cmp`                   | order of the values (same `D` only, by the type) | never                                            |
 | `checked_mul_int(k)`               | exact product with the integer `k`               | `None` if it does not fit in `i32`               |
 | `checked_div_int(k, mode)`         | `round(raw / k, mode)`                           | `None` if `k == 0`, or for `MIN / -1`            |
+| `checked_mul_to::<D2, OUT>(b, m)`  | product of `Dec32<D>` and `Dec32<D2>` in `OUT`   | `None` if it does not fit in `Dec32<OUT>`        |
 | `round_to_int(mode)`               | `round(raw / 10^D, mode)` as `i32`               | never: the magnitude cannot exceed that of `raw` |
 | `checked_rescale::<D2>(mode)`      | same value with `D2` digits                      | `None` if `D2 > D` and the result does not fit   |
 | `Display`                          | sign, integer part, exactly `D` fraction digits  | never                                            |
+| `parse(text)`, `FromStr`           | the value written by `text`, exactly             | `Err(ParseDecError)`, see below                  |
 
 Addition, subtraction, comparison, `checked_mul_int`, and `checked_rescale` to
-more digits are exact: there is no rounding inside them. There is no
-multiplication or division between two decimals; convert to `Fx32`.
+more digits are exact: there is no rounding inside them. There is no division
+between two decimals; convert to `Fx32`.
 
-- **`checked_div_int`** errs by less than one raw step for `Floor` and `Trunc`,
+- **`checked_div_int`** errs by less than one raw step for the directed modes,
   and by at most half a raw step for the nearest modes.
+- **`checked_mul_to`** computes `fit(round(a * b * 10^(OUT - D - D2), mode))`.
+  The product `a * b` is exact in `i64` (`|a * b| <= 2^62`) and is rounded once.
+  When `OUT >= D + D2` the result is exact and `mode` is unused. Otherwise the
+  error is below `10^-OUT` for the directed modes and at most `0.5 * 10^-OUT`
+  for the nearest modes. The result format is given by the binding
+  (`let tax: Option<Dec32<2>> = price.checked_mul_to(rate, mode)`).
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
-  It ignores the formatter's width, fill and precision.
+  It ignores every formatter flag: width, fill, precision and `+`.
+- **`parse`** reads `-?digits(.digits)?` with one to `D` fractional digits (none
+  for `D = 0`), padding missing digits with zeros. It never rounds: `Invalid`
+  for any other syntax (`+`, spaces, exponent, empty parts), `TooManyDigits` for
+  more than `D` fractional digits, even zeros, `OutOfRange` for a well-formed
+  text outside the range, checked in that order. `parse(x.to_string()) == Ok(x)`
+  for every value. Leading zeros and a negative zero are accepted (`007.5`,
+  `-0`), so the converse does not hold: `Display` writes one canonical text per
+  value. It is a `const fn`, so a threshold can be written as text in a
+  constant; `FromStr` is the same function.
 - **Constants**: `ZERO`, `ONE` (`10^D` fits in `i32` for every allowed `D`),
   `MIN`, `MAX`.
 
@@ -40,11 +57,18 @@ multiplication or division between two decimals; convert to `Fx32`.
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
   `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
-  `dec_rescale_2_4`.
+  `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
+  `dec_mul_to_0_0_2_exact`, `dec2_parse_total` (no panic on any text of up to
+  four bytes).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range).
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `display`, `round_to_int`, `rescale_*`.
-- Grid tests `grid_dec_ops` (every `D`), `grid_dec_rescale` (every pair).
-- Exhaustive test `dec2_rounding_window`.
+  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
+  `parse_display`, `parse_*` (generated texts against an independent reader).
+- Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
+  value), `grid_dec_rescale` (every pair), `grid_dec_mul_to` (180 format
+  triples).
+- Exhaustive tests `dec2_rounding_window`, `dec1_mul_window`,
+  `parse_short_texts` (every text of up to six characters over an eight
+  character alphabet).
 - `compile_fail` doctests: `Dec32::<10>` cannot be built by `from_raw`,
-  `checked_from_int` or `checked_rescale`.
+  `checked_from_int`, `checked_rescale`, `checked_mul_to` or `parse`.

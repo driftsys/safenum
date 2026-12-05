@@ -1,6 +1,6 @@
 use crate::{
     Dec32, Rounding,
-    convert::{div_round, sat_i32, shr_round},
+    convert::{div_round, fits_i32, sat_i32, shr_round},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -21,12 +21,6 @@ use crate::{
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Fx32<const F: u32>(pub(crate) i32);
-
-/// Does `x` fit in an `i32`?
-#[inline]
-const fn fits_i32(x: i64) -> bool {
-    x >= i32::MIN as i64 && x <= i32::MAX as i64
-}
 
 impl<const F: u32> Fx32<F> {
     pub(crate) const SCALE_OK: () = assert!(F <= 30, "Fx32<F>: F must be at most 30");
@@ -149,6 +143,46 @@ impl<const F: u32> Fx32<F> {
         }
     }
 
+    /// Exact product with an integer, or `None` on overflow.
+    #[inline]
+    pub const fn checked_mul_int(self, k: i32) -> Option<Self> {
+        match self.0.checked_mul(k) {
+            Some(v) => Some(Self(v)),
+            None => None,
+        }
+    }
+
+    /// Quotient by an integer, rounded per `mode`. `None` if `k == 0` or if
+    /// the result does not fit (only `MIN / -1`).
+    pub const fn checked_div_int(self, k: i32, mode: Rounding) -> Option<Self> {
+        match div_round(self.0 as i64, k as i64, mode) {
+            Some(v) if fits_i32(v) => Some(Self(v as i32)),
+            _ => None,
+        }
+    }
+
+    /// The product `self * rhs` with `OUT` fractional bits, rounded per
+    /// `mode`, before the range check. A result outside the `i32` range has
+    /// the right sign but not necessarily the right magnitude.
+    #[inline]
+    const fn mul_to_wide<const G: u32, const OUT: u32>(self, rhs: Fx32<G>, mode: Rounding) -> i64 {
+        let () = Self::SCALE_OK;
+        let () = Fx32::<G>::SCALE_OK;
+        let () = Fx32::<OUT>::SCALE_OK;
+        // |a * b| <= 2^62, with F + G <= 60 fractional bits.
+        let prod = (self.0 as i64) * (rhs.0 as i64);
+        let bits = F + G;
+        if OUT <= bits {
+            shr_round(prod, bits - OUT, mode)
+        } else if fits_i32(prod) {
+            // |prod| <= 2^31 and the shift is at most 30: within 2^61.
+            prod << (OUT - bits)
+        } else {
+            // Shifting left by at least one bit only moves further out.
+            prod
+        }
+    }
+
     /// Product of two formats into a third: `Fx32<F> * Fx32<G> -> Fx32<OUT>`,
     /// rounded per `mode` and clamped to the range of the result.
     ///
@@ -168,24 +202,79 @@ impl<const F: u32> Fx32<F> {
         rhs: Fx32<G>,
         mode: Rounding,
     ) -> Fx32<OUT> {
+        Fx32(sat_i32(self.mul_to_wide::<G, OUT>(rhs, mode)))
+    }
+
+    /// Product of two formats into a third, or `None` if the rounded
+    /// product does not fit. See [`Self::saturating_mul_to`].
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 31 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let a = Fx32::<16>::ONE;
+    /// let _: Option<Fx32<31>> = a.checked_mul_to(Fx32::<16>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_mul_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx32<G>,
+        mode: Rounding,
+    ) -> Option<Fx32<OUT>> {
+        let wide = self.mul_to_wide::<G, OUT>(rhs, mode);
+        if fits_i32(wide) {
+            Some(Fx32(wide as i32))
+        } else {
+            None
+        }
+    }
+
+    /// Quotient of two formats into a third: `Fx32<F> / Fx32<G> -> Fx32<OUT>`,
+    /// rounded per `mode`. `None` on a zero divisor or when the rounded
+    /// quotient does not fit.
+    ///
+    /// The exact quotient is rounded once; there is no intermediate
+    /// rounding whatever the three formats are.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let distance = Fx32::<8>::from_raw(300 << 8); // 300
+    /// let time = Fx32::<16>::from_raw(8 << 16); // 8
+    /// let speed: Option<Fx32<12>> = distance.checked_div_to(time, Rounding::Floor);
+    /// assert_eq!(speed, Some(Fx32::from_raw(37 << 12 | 1 << 11))); // 37.5
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 31 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let a = Fx32::<16>::ONE;
+    /// let _: Option<Fx32<31>> = a.checked_div_to(Fx32::<16>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_div_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx32<G>,
+        mode: Rounding,
+    ) -> Option<Fx32<OUT>> {
         let () = Self::SCALE_OK;
         let () = Fx32::<G>::SCALE_OK;
         let () = Fx32::<OUT>::SCALE_OK;
-        // |a * b| <= 2^62, with F + G <= 60 fractional bits.
-        let prod = (self.0 as i64) * (rhs.0 as i64);
-        let bits = F + G;
-        if OUT <= bits {
-            Fx32(sat_i32(shr_round(prod, bits - OUT, mode)))
-        } else if !fits_i32(prod) {
-            // Shifting left by at least one bit only moves further out.
-            Fx32(if prod.is_negative() {
-                i32::MIN
-            } else {
-                i32::MAX
-            })
+        // raw_out = a * 2^(OUT + G - F) / b, with the exponent in -30..=60.
+        let up = OUT + G;
+        let quotient = if up >= F {
+            // If a * 2^e leaves i64 its magnitude is at least 2^63, and
+            // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
+            // (No exact quotient lies strictly between i32::MAX and
+            // i32::MAX + 1, nor just below i32::MIN, so here rounding never
+            // decides the range check.)
+            match (self.0 as i64).checked_mul(1i64 << (up - F)) {
+                Some(num) => div_round(num, rhs.0 as i64, mode),
+                None => None,
+            }
         } else {
-            // |prod| <= 2^31 and the shift is at most 30: within 2^61.
-            Fx32(sat_i32(prod << (OUT - bits)))
+            // |b| <= 2^31 and the shift is at most 30: within 2^61.
+            div_round(self.0 as i64, (rhs.0 as i64) << (F - up), mode)
+        };
+        match quotient {
+            Some(v) if fits_i32(v) => Some(Fx32(v as i32)),
+            _ => None,
         }
     }
 
@@ -236,23 +325,51 @@ impl<const F: u32> Fx32<F> {
         }
     }
 
-    /// Convert to decimal with `D` digits.
+    /// The value as a `D`-digit decimal, before the range check:
+    /// `round(raw * 10^D / 2^F)`.
+    #[inline]
+    const fn to_dec_wide<const D: u32>(self, mode: Rounding) -> i64 {
+        let () = Self::SCALE_OK;
+        // |raw| * 10^D <= 2^31 * 10^9 < 2^61.
+        let num = (self.0 as i64) * Dec32::<D>::SCALE;
+        shr_round(num, F, mode)
+    }
+
+    /// Convert to decimal with `D` digits, clamping to the range of the
+    /// result.
     ///
     /// `D` must be at most 9 (compile-time check). The result is the value
     /// rounded to a multiple of `10^-D` per `mode`, saturating at the `i32`
-    /// range. When not saturated, `Floor`/`Trunc` err by less than `10^-D`
-    /// and the nearest modes by at most `0.5 * 10^-D`.
+    /// range. When not saturated, the directed modes (`Floor`, `Ceil`,
+    /// `Trunc`) err by less than `10^-D` and the nearest modes by at most
+    /// `0.5 * 10^-D`.
     ///
     /// ```compile_fail
     /// // D = 10 is out of range.
     /// use safenum::{Fx32, Rounding};
-    /// let _ = Fx32::<16>::ONE.to_dec::<10>(Rounding::Floor);
+    /// let _ = Fx32::<16>::ONE.saturating_to_dec::<10>(Rounding::Floor);
     /// ```
-    pub const fn to_dec<const D: u32>(self, mode: Rounding) -> Dec32<D> {
-        let () = Self::SCALE_OK;
-        // |raw| * 10^D <= 2^31 * 10^9 < 2^61.
-        let num = (self.0 as i64) * Dec32::<D>::SCALE;
-        Dec32(sat_i32(shr_round(num, F, mode)))
+    pub const fn saturating_to_dec<const D: u32>(self, mode: Rounding) -> Dec32<D> {
+        Dec32(sat_i32(self.to_dec_wide::<D>(mode)))
+    }
+
+    /// Convert to decimal with `D` digits, or `None` if the rounded value
+    /// does not fit.
+    ///
+    /// Same rounding and error bounds as [`Self::saturating_to_dec`].
+    ///
+    /// ```compile_fail
+    /// // D = 10 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let _ = Fx32::<16>::ONE.checked_to_dec::<10>(Rounding::Floor);
+    /// ```
+    pub const fn checked_to_dec<const D: u32>(self, mode: Rounding) -> Option<Dec32<D>> {
+        let wide = self.to_dec_wide::<D>(mode);
+        if fits_i32(wide) {
+            Some(Dec32(wide as i32))
+        } else {
+            None
+        }
     }
 }
 
@@ -265,9 +382,16 @@ impl<const F: u32> Default for Fx32<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
 
-    const MODES: [Rounding; 4] = [Floor, Trunc, NearestTiesAway, NearestTiesEven];
+    const MODES: [Rounding; 6] = [
+        Floor,
+        Ceil,
+        Trunc,
+        NearestTiesAway,
+        NearestTiesEven,
+        NearestTiesUp,
+    ];
 
     type Q24 = Fx32<24>;
     type Q16 = Fx32<16>;
@@ -628,36 +752,338 @@ mod tests {
     #[test]
     fn to_dec_known_values() {
         for mode in MODES {
-            assert_eq!(Q24::ONE.to_dec::<2>(mode).raw(), 100);
-            assert_eq!(q24(HALF).to_dec::<2>(mode).raw(), 50);
-            assert_eq!(q24(-(1 << 22)).to_dec::<2>(mode).raw(), -25);
-            assert_eq!(Q24::ZERO.to_dec::<2>(mode).raw(), 0);
+            assert_eq!(Q24::ONE.saturating_to_dec::<2>(mode).raw(), 100);
+            assert_eq!(q24(HALF).saturating_to_dec::<2>(mode).raw(), 50);
+            assert_eq!(q24(-(1 << 22)).saturating_to_dec::<2>(mode).raw(), -25);
+            assert_eq!(Q24::ZERO.saturating_to_dec::<2>(mode).raw(), 0);
         }
         // 1/8 at two digits is 12.5: a tie.
         let eighth = q24(1 << 21);
-        assert_eq!(eighth.to_dec::<2>(Floor).raw(), 12);
-        assert_eq!(eighth.to_dec::<2>(Trunc).raw(), 12);
-        assert_eq!(eighth.to_dec::<2>(NearestTiesAway).raw(), 13);
-        assert_eq!(eighth.to_dec::<2>(NearestTiesEven).raw(), 12);
-        assert_eq!(q24(3 << 21).to_dec::<2>(NearestTiesEven).raw(), 38); // 37.5
+        assert_eq!(eighth.saturating_to_dec::<2>(Floor).raw(), 12);
+        assert_eq!(eighth.saturating_to_dec::<2>(Trunc).raw(), 12);
+        assert_eq!(eighth.saturating_to_dec::<2>(NearestTiesAway).raw(), 13);
+        assert_eq!(eighth.saturating_to_dec::<2>(NearestTiesEven).raw(), 12);
+        assert_eq!(
+            q24(3 << 21).saturating_to_dec::<2>(NearestTiesEven).raw(),
+            38
+        ); // 37.5
         let minus = q24(-(1 << 21));
-        assert_eq!(minus.to_dec::<2>(Floor).raw(), -13);
-        assert_eq!(minus.to_dec::<2>(Trunc).raw(), -12);
-        assert_eq!(minus.to_dec::<2>(NearestTiesAway).raw(), -13);
-        assert_eq!(minus.to_dec::<2>(NearestTiesEven).raw(), -12);
+        assert_eq!(minus.saturating_to_dec::<2>(Floor).raw(), -13);
+        assert_eq!(minus.saturating_to_dec::<2>(Trunc).raw(), -12);
+        assert_eq!(minus.saturating_to_dec::<2>(NearestTiesAway).raw(), -13);
+        assert_eq!(minus.saturating_to_dec::<2>(NearestTiesEven).raw(), -12);
         // The ends of Q8.24: -128.00 and 127.99999994.
-        assert_eq!(Q24::MIN.to_dec::<2>(Floor).raw(), -12_800);
-        assert_eq!(Q24::MAX.to_dec::<2>(Floor).raw(), 12_799);
-        assert_eq!(Q24::MAX.to_dec::<2>(NearestTiesEven).raw(), 12_800);
+        assert_eq!(Q24::MIN.saturating_to_dec::<2>(Floor).raw(), -12_800);
+        assert_eq!(Q24::MAX.saturating_to_dec::<2>(Floor).raw(), 12_799);
+        assert_eq!(
+            Q24::MAX.saturating_to_dec::<2>(NearestTiesEven).raw(),
+            12_800
+        );
         // Saturation needs 10^D > 2^F: Q32.0 to nine digits.
         assert_eq!(
-            Fx32::<0>::from_raw(2).to_dec::<9>(Floor).raw(),
+            Fx32::<0>::from_raw(2).saturating_to_dec::<9>(Floor).raw(),
             2_000_000_000
         );
-        assert_eq!(Fx32::<0>::from_raw(3).to_dec::<9>(Floor), Dec32::MAX);
-        assert_eq!(Fx32::<0>::from_raw(-3).to_dec::<9>(Floor), Dec32::MIN);
-        assert_eq!(Fx32::<0>::MAX.to_dec::<9>(Trunc), Dec32::MAX);
-        assert_eq!(Fx32::<0>::MIN.to_dec::<9>(Trunc), Dec32::MIN);
-        assert_eq!(Fx32::<0>::MIN.to_dec::<0>(Floor), Dec32::MIN);
+        assert_eq!(
+            Fx32::<0>::from_raw(3).saturating_to_dec::<9>(Floor),
+            Dec32::MAX
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(-3).saturating_to_dec::<9>(Floor),
+            Dec32::MIN
+        );
+        assert_eq!(Fx32::<0>::MAX.saturating_to_dec::<9>(Trunc), Dec32::MAX);
+        assert_eq!(Fx32::<0>::MIN.saturating_to_dec::<9>(Trunc), Dec32::MIN);
+        assert_eq!(Fx32::<0>::MIN.saturating_to_dec::<0>(Floor), Dec32::MIN);
+    }
+
+    #[test]
+    fn mul_div_int() {
+        assert_eq!(q24(HALF).checked_mul_int(3), Some(q24(3 * HALF)));
+        assert_eq!(q24(HALF).checked_mul_int(-1), Some(q24(-HALF)));
+        assert_eq!(q24(HALF).checked_mul_int(0), Some(Q24::ZERO));
+        assert_eq!(Q24::MAX.checked_mul_int(2), None);
+        assert_eq!(Q24::MIN.checked_mul_int(-1), None);
+        assert_eq!(Q24::MIN.checked_mul_int(1), Some(Q24::MIN));
+        assert_eq!(q24(1 << 30).checked_mul_int(2), None);
+        assert_eq!(q24(-(1 << 30)).checked_mul_int(2), Some(Q24::MIN));
+        // 5 lsb / 2 and its opposite: ties. Columns as MODES.
+        for (raw, k, want) in [
+            (5, 2, [2, 3, 2, 3, 2, 3]),
+            (-5, 2, [-3, -2, -2, -3, -2, -2]),
+            (5, -2, [-3, -2, -2, -3, -2, -2]),
+            (-5, -2, [2, 3, 2, 3, 2, 3]),
+            (7, 3, [2, 3, 2, 2, 2, 2]),
+            (3 * ONE, 3, [ONE; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    q24(raw).checked_div_int(k, mode),
+                    Some(q24(want)),
+                    "{raw} / {k} {mode:?}"
+                );
+            }
+        }
+        for mode in MODES {
+            assert_eq!(q24(1).checked_div_int(0, mode), None);
+            assert_eq!(Q24::ZERO.checked_div_int(0, mode), None);
+            assert_eq!(Q24::MIN.checked_div_int(-1, mode), None);
+            assert_eq!(Q24::MIN.checked_div_int(1, mode), Some(Q24::MIN));
+            assert_eq!(Q24::MAX.checked_div_int(-1, mode), Some(q24(i32::MIN + 1)));
+            assert_eq!(Q24::MIN.checked_div_int(i32::MIN, mode), Some(q24(1)));
+        }
+    }
+
+    /// The two modes added after the first four, on every rounding path.
+    #[test]
+    fn ceil_and_ties_up() {
+        // Half an lsb, positive and negative.
+        assert_eq!(q24(1).saturating_mul(q24(HALF), Ceil), q24(1));
+        assert_eq!(q24(1).saturating_mul(q24(HALF), NearestTiesUp), q24(1));
+        assert_eq!(q24(-1).saturating_mul(q24(HALF), Ceil), q24(0));
+        assert_eq!(q24(-1).saturating_mul(q24(HALF), NearestTiesUp), q24(0));
+        assert_eq!(q24(-3).saturating_mul(q24(HALF), Ceil), q24(-1));
+        assert_eq!(q24(-3).saturating_mul(q24(HALF), NearestTiesUp), q24(-1));
+        assert_eq!(
+            q24(-3).checked_mul(q24(HALF), NearestTiesAway),
+            Some(q24(-2))
+        );
+        // (value in halves at F = 1, Ceil, TiesUp)
+        for (raw, ceil, up) in [
+            (0, 0, 0),
+            (1, 1, 1),
+            (2, 1, 1),
+            (3, 2, 2),
+            (-1, 0, 0),
+            (-2, -1, -1),
+            (-3, -1, -1),
+            (-5, -2, -2),
+            (i32::MAX, 1_073_741_824, 1_073_741_824),
+            (i32::MIN, -1_073_741_824, -1_073_741_824),
+        ] {
+            let x = Fx32::<1>::from_raw(raw);
+            assert_eq!(x.round_to_int(Ceil), ceil, "ceil {raw}");
+            assert_eq!(x.round_to_int(NearestTiesUp), up, "up {raw}");
+        }
+        assert_eq!(q24(1).round_to_int(Ceil), 1);
+        assert_eq!(q24(-1).round_to_int(Ceil), 0);
+        assert_eq!(q24(HALF - 1).round_to_int(NearestTiesUp), 0);
+        // 1/8 at two digits is 12.5.
+        assert_eq!(q24(1 << 21).saturating_to_dec::<2>(Ceil).raw(), 13);
+        assert_eq!(q24(1 << 21).saturating_to_dec::<2>(NearestTiesUp).raw(), 13);
+        assert_eq!(q24(-(1 << 21)).saturating_to_dec::<2>(Ceil).raw(), -12);
+        assert_eq!(
+            q24(-(1 << 21)).saturating_to_dec::<2>(NearestTiesUp).raw(),
+            -12
+        );
+        // 1.5 lsb when eight bits are dropped.
+        for (raw, mode, want) in [
+            (0x180, Ceil, 2),
+            (0x180, NearestTiesUp, 2),
+            (0x101, Ceil, 2),
+            (-0x180, Ceil, -1),
+            (-0x180, NearestTiesUp, -1),
+            (-0x181, NearestTiesUp, -2),
+        ] {
+            let got: Option<Q16> = q24(raw).checked_rescale(mode);
+            assert_eq!(got, Some(q16(want)), "{raw:#x} {mode:?}");
+        }
+        // 1 / 3 = 0.333...: 2^24 / 3 = 5592405.33
+        assert_eq!(
+            Q24::ONE.checked_div(q24(3 * ONE), Ceil),
+            Some(q24(5_592_406))
+        );
+        assert_eq!(
+            q24(-ONE).checked_div(q24(3 * ONE), Ceil),
+            Some(q24(-5_592_405))
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(-1).checked_div(Fx32::from_raw(2), NearestTiesUp),
+            Some(Fx32::from_raw(0))
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(1).checked_div(Fx32::from_raw(-2), NearestTiesUp),
+            Some(Fx32::from_raw(0))
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(-1).checked_div(Fx32::from_raw(-2), NearestTiesUp),
+            Some(Fx32::from_raw(1))
+        );
+    }
+
+    #[test]
+    fn checked_mul_to_range() {
+        for mode in MODES {
+            // Q16.16 * Q8.24 -> Q16.16: 3.0 * 0.5 = 1.5.
+            let c: Option<Q16> = q16(3 << 16).checked_mul_to(q24(HALF), mode);
+            assert_eq!(c, Some(q16(3 << 15)));
+            // Integers into Q8.24: 16 * 8 = 128 is out, 16 * -8 is MIN.
+            let int = |a: i32, b: i32| -> Option<Q24> {
+                Fx32::<0>::from_raw(a).checked_mul_to(Fx32::<0>::from_raw(b), mode)
+            };
+            assert_eq!(int(5, -7), Some(q24(-35 * ONE)));
+            assert_eq!(int(16, 8), None);
+            assert_eq!(int(16, -8), Some(Q24::MIN));
+            assert_eq!(int(-16, -9), None);
+            assert_eq!(int(i32::MIN, i32::MIN), None);
+            assert_eq!(int(i32::MIN, i32::MAX), None);
+            assert_eq!(int(65_536, 65_536), None);
+            // Same format: checked_mul.
+            for (a, b) in [
+                (1, HALF),
+                (-3, HALF),
+                (ONE, ONE),
+                (i32::MIN, i32::MAX),
+                (16 * ONE, 8 * ONE),
+            ] {
+                let c: Option<Q24> = q24(a).checked_mul_to(q24(b), mode);
+                assert_eq!(c, q24(a).checked_mul(q24(b), mode));
+            }
+        }
+        // Q2.30 squared into integers: 2.0 * 2.0 = 4.
+        let c: Option<Fx32<0>> = Fx32::<30>::MIN.checked_mul_to(Fx32::<30>::MIN, Floor);
+        assert_eq!(c, Some(Fx32::from_raw(4)));
+        // Rounding up across the top of the range, as for checked_mul.
+        let (a, b) = (Fx32::<1>::from_raw(65_535), Fx32::<0>::from_raw(65_537));
+        let c: Option<Fx32<0>> = a.checked_mul_to(b, Floor);
+        assert_eq!(c, Some(Fx32::MAX));
+        let c: Option<Fx32<0>> = a.checked_mul_to(b, Ceil);
+        assert_eq!(c, None);
+    }
+
+    #[test]
+    fn div_to_formats() {
+        // 300 (Q24.8) / 8 (Q16.16) -> Q20.12: 37.5.
+        let (distance, time) = (Fx32::<8>::from_raw(300 << 8), q16(8 << 16));
+        for mode in MODES {
+            let speed: Option<Fx32<12>> = distance.checked_div_to(time, mode);
+            assert_eq!(speed, Some(Fx32::from_raw((37 << 12) + (1 << 11))));
+            // Same format in and out is checked_div.
+            for (a, b) in [
+                (ONE, 3 * ONE),
+                (-ONE, 3 * ONE),
+                (ONE, 1),
+                (i32::MIN, -ONE),
+                (i32::MIN, i32::MIN),
+                (5, 0),
+            ] {
+                let c: Option<Q24> = q24(a).checked_div_to(q24(b), mode);
+                assert_eq!(c, q24(a).checked_div(q24(b), mode));
+            }
+            let c: Option<Q16> = q24(ONE).checked_div_to(Q16::ZERO, mode);
+            assert_eq!(c, None);
+        }
+        // 1 / 3 into Q16.16: 65536 / 3 = 21845.33
+        let third = |mode| -> Option<Q16> { Q24::ONE.checked_div_to(q24(3 * ONE), mode) };
+        assert_eq!(third(Floor), Some(q16(21_845)));
+        assert_eq!(third(Ceil), Some(q16(21_846)));
+        assert_eq!(third(NearestTiesEven), Some(q16(21_845)));
+        // Integers: 1 / 2 is a tie at F = 0. Columns as MODES.
+        for (a, b, want) in [
+            (1, 2, [0, 1, 0, 1, 0, 1]),
+            (-1, 2, [-1, 0, 0, -1, 0, 0]),
+            (3, -2, [-2, -1, -1, -2, -2, -1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let c: Option<Fx32<0>> =
+                    Fx32::<0>::from_raw(a).checked_div_to(Fx32::<0>::from_raw(b), mode);
+                assert_eq!(c, Some(Fx32::from_raw(want)), "{a} / {b} {mode:?}");
+            }
+        }
+        // The widest scaling up: integers into Q2.30. 2^30 / 3 = 357913941.33
+        let c: Option<Fx32<30>> =
+            Fx32::<0>::from_raw(1).checked_div_to(Fx32::<0>::from_raw(3), Floor);
+        assert_eq!(c, Some(Fx32::from_raw(357_913_941)));
+        // ... and the widest scaling down: Q2.30 by an integer into integers.
+        let c: Option<Fx32<0>> = Fx32::<30>::ONE.checked_div_to(Fx32::<0>::from_raw(2), Floor);
+        assert_eq!(c, Some(Fx32::from_raw(0)));
+        let c: Option<Fx32<0>> = Fx32::<30>::ONE.checked_div_to(Fx32::<0>::from_raw(2), Ceil);
+        assert_eq!(c, Some(Fx32::from_raw(1)));
+        let c: Option<Fx32<0>> = Fx32::<30>::MIN.checked_div_to(Fx32::<0>::ONE, Floor);
+        assert_eq!(c, Some(Fx32::from_raw(-2)));
+        // -2 / -2^31 = 2^-30: between 0 and 1.
+        let c: Option<Fx32<0>> = Fx32::<30>::MIN.checked_div_to(Fx32::<0>::MIN, Floor);
+        assert_eq!(c, Some(Fx32::from_raw(0)));
+        let c: Option<Fx32<0>> = Fx32::<30>::MIN.checked_div_to(Fx32::<0>::MIN, Ceil);
+        assert_eq!(c, Some(Fx32::from_raw(1)));
+    }
+
+    #[test]
+    fn div_to_range() {
+        let tiny = Fx32::<30>::from_raw(1); // 2^-30
+        for mode in MODES {
+            // The numerator needs up to 2^91: None, not a wrong answer.
+            let c: Option<Fx32<30>> = Fx32::<0>::MAX.checked_div_to(tiny, mode);
+            assert_eq!(c, None);
+            let c: Option<Fx32<30>> = Fx32::<0>::MIN.checked_div_to(tiny, mode);
+            assert_eq!(c, None);
+            // -8 * 2^60 is exactly i64::MIN: still out of range, both signs.
+            let c: Option<Fx32<30>> = Fx32::<0>::from_raw(-8).checked_div_to(tiny, mode);
+            assert_eq!(c, None);
+            let c: Option<Fx32<30>> =
+                Fx32::<0>::from_raw(-8).checked_div_to(Fx32::<30>::from_raw(-1), mode);
+            assert_eq!(c, None);
+            let c: Option<Fx32<30>> = Fx32::<0>::from_raw(7).checked_div_to(tiny, mode);
+            assert_eq!(c, None);
+            // 1 / 2^-30 = 2^30 fits integers; into one fractional bit it is 2^31.
+            let c: Option<Fx32<0>> = Fx32::<0>::ONE.checked_div_to(tiny, mode);
+            assert_eq!(c, Some(Fx32::from_raw(1 << 30)));
+            let c: Option<Fx32<1>> = Fx32::<0>::ONE.checked_div_to(tiny, mode);
+            assert_eq!(c, None);
+            let c: Option<Fx32<1>> = Fx32::<0>::from_raw(-1).checked_div_to(tiny, mode);
+            assert_eq!(c, Some(Fx32::MIN));
+            // MIN / -1 in any format.
+            let c: Option<Q16> = Q16::MIN.checked_div_to(q24(-ONE), mode);
+            assert_eq!(c, None);
+            let c: Option<Q16> = Q16::MIN.checked_div_to(q24(ONE), mode);
+            assert_eq!(c, Some(Q16::MIN));
+        }
+    }
+
+    #[test]
+    fn checked_to_dec_range() {
+        for mode in MODES {
+            // Q8.24 to two digits always fits.
+            assert_eq!(
+                Q24::MIN.checked_to_dec::<2>(mode),
+                Some(Dec32::from_raw(-12_800))
+            );
+            assert!(Q24::MAX.checked_to_dec::<2>(mode).is_some());
+            assert_eq!(Q24::ONE.checked_to_dec::<2>(mode), Some(Dec32::ONE));
+            // Integers to nine digits: only -2..=2 fit.
+            assert_eq!(
+                Fx32::<0>::from_raw(2).checked_to_dec::<9>(mode),
+                Some(Dec32::from_raw(2_000_000_000))
+            );
+            assert_eq!(Fx32::<0>::from_raw(3).checked_to_dec::<9>(mode), None);
+            assert_eq!(Fx32::<0>::from_raw(-3).checked_to_dec::<9>(mode), None);
+            assert_eq!(Fx32::<0>::MIN.checked_to_dec::<9>(mode), None);
+            assert_eq!(Fx32::<0>::MIN.checked_to_dec::<0>(mode), Some(Dec32::MIN));
+        }
+        assert_eq!(
+            Q24::MAX.checked_to_dec::<2>(Floor),
+            Some(Dec32::from_raw(12_799))
+        );
+        assert_eq!(
+            Q24::MAX.checked_to_dec::<2>(Ceil),
+            Some(Dec32::from_raw(12_800))
+        );
+        // Eighths to tenths: one lsb is 1.25 tenths.
+        // 1717986918 * 1.25 = 2147483647.5: fits only when rounded down.
+        let top = Fx32::<3>::from_raw(1_717_986_918);
+        assert_eq!(top.checked_to_dec::<1>(Floor), Some(Dec32::MAX));
+        assert_eq!(top.checked_to_dec::<1>(Trunc), Some(Dec32::MAX));
+        for mode in [Ceil, NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(top.checked_to_dec::<1>(mode), None, "{mode:?}");
+            assert_eq!(top.saturating_to_dec::<1>(mode), Dec32::MAX);
+        }
+        // -1717986919 * 1.25 = -2147483648.75: fits only when rounded up.
+        let bottom = Fx32::<3>::from_raw(-1_717_986_919);
+        assert_eq!(bottom.checked_to_dec::<1>(Ceil), Some(Dec32::MIN));
+        assert_eq!(bottom.checked_to_dec::<1>(Trunc), Some(Dec32::MIN));
+        for mode in [Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(bottom.checked_to_dec::<1>(mode), None, "{mode:?}");
+            assert_eq!(bottom.saturating_to_dec::<1>(mode), Dec32::MIN);
+        }
     }
 }

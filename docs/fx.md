@@ -14,27 +14,42 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`              | clamps                                              |
 | `checked_neg`, `checked_abs`          | exact                                       | `None` for `Fx32::MIN`                              |
 | `==`, `<`, `cmp`                      | order of the values (same `F` only)         | never                                               |
+| `checked_mul_int(k)`                  | exact product with the integer `k`          | `None` if it does not fit in `i32`                  |
+| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                      | `None` if `k == 0`, or for `MIN / -1`               |
 | `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`             | clamps to `MIN` or `MAX` by the sign of the product |
 | `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                  | `None` if the rounded product does not fit          |
 | `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT` | clamps to the range of `Fx32<OUT>`                  |
+| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped               | `None` if it does not fit in `Fx32<OUT>`            |
+| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT` | `None` if `b == 0` or the quotient does not fit     |
 | `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                  | `None` if `b == 0` or the quotient does not fit     |
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`           | never                                               |
 | `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits        | `None` if the result does not fit                   |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
-  saturated or `None`: `Floor` and `Trunc` less than `2^-F`; nearest modes at
-  most `2^-(F+1)`.
+  saturated or `None`: directed modes less than `2^-F`; nearest modes at most
+  `2^-(F+1)`.
 - **`saturating_mul_to`** computes `sat(round(a * b * 2^(OUT - F - G), mode))`.
   When `OUT >= F + G` the product is exact and `mode` is unused. The result
   format is given by the binding (`let c: Fx32<24> = a.saturating_mul_to(b, m)`)
-  or explicitly.
+  or explicitly. `checked_mul_to` is the same computation with `fit` in place of
+  `sat`.
+- **`checked_div_to`** computes `fit(round(a * 2^(OUT + G - F) / b, mode))`: the
+  exact quotient of the two values, rounded once into `OUT`. When the exponent
+  is negative the divisor is scaled instead, so nothing is rounded before the
+  division. If the scaled numerator leaves `i64` the quotient is at least `2^32`
+  in magnitude and the result is `None`. Error when `Some`: directed modes less
+  than `2^-OUT`, nearest modes at most `2^-(OUT+1)`.
 - **`checked_rescale`** to more bits multiplies by `2^(F2 - F)`, exactly, and
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
 - **Intermediates**: the product `|a * b| <= 2^62` and the shifted numerator
-  `|a << F| <= 2^61` are held in `i64`. No 128-bit arithmetic.
+  `|a << F| <= 2^61` are held in `i64`. No 128-bit arithmetic. In
+  `checked_div_to` the scaled numerator is formed with a checked multiplication
+  (it may be exactly `i64::MIN`; beyond that the result is `None`), and a scaled
+  divisor is at most `2^61` in magnitude.
 - **Cost**: every division by `2^k` is a shift and a mask (`shr_round`); only
-  `checked_div` performs a 64-bit division.
+  `checked_div`, `checked_div_to` and `checked_div_int` perform a 64-bit
+  division.
 - **Constants**: `ZERO`, `ONE` (`2^F` fits in `i32` for every allowed `F`),
   `MIN`, `MAX`.
 
@@ -43,14 +58,20 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 - Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
   the exact product and the next value, clamped), `fx24_checked_mul_consistent`,
   `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
-  `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact`.
-- Limit: for `checked_div`, Kani proves the absence of panic and the zero
-  divisor case only (`fx24_div_total`). Its rounding and its range check are
-  established by the unit, oracle, grid and exhaustive tests.
+  `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both
+  forms, widening path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
+  `fx24_div_int_total`, `fx_div_to_total`.
+- Limit: for `checked_div` and `checked_div_to`, Kani proves the absence of
+  panic and the zero divisor case only (`fx24_div_total`, `fx_div_to_total`).
+  Its rounding and its range check are established by the unit, oracle, grid and
+  exhaustive tests.
 - Unit tests in `src/fx.rs` (known values, ties, every edge of the range).
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
-  `fx_add_sub`, `fx_rescale_*`, `mul_to_*`.
-- Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to`.
+  `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*`, `fx_mul_int`,
+  `fx_div_int`.
+- Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to` and
+  `grid_div_to` (252 format triples each).
 - Exhaustive tests `fx4_mul_div_window`, `fx8_rounding_window`.
 - `compile_fail` doctests: `Fx32::<31>` cannot be built by `from_raw`,
-  `checked_from_int`, `checked_rescale` or `saturating_mul_to`.
+  `checked_from_int`, `checked_rescale`, `saturating_mul_to`, `checked_mul_to`
+  or `checked_div_to`.

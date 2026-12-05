@@ -2,7 +2,7 @@ use core::fmt;
 
 use crate::{
     Fx32, Rounding,
-    convert::{div_round, div_round_pos, sat_i32},
+    convert::{div_round, div_round_pos, fits_i32, sat_i32},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -11,8 +11,10 @@ use crate::{
 /// is a build error as soon as a value is constructed. Example:
 /// `Dec32::<2>::from_raw(1234)` is 12.34.
 ///
-/// Addition, subtraction and comparison are exact. There is no general
-/// multiplication or division between two decimals: go through [`Fx32`].
+/// Addition, subtraction and comparison are exact. The product of two
+/// decimals is exact in the integers and rounded once into the result
+/// format ([`Self::checked_mul_to`]). There is no division between two
+/// decimals: go through [`Fx32`].
 ///
 /// Convention: `raw` is a two's-complement `i32` that carries the sign, and
 /// `D` counts only the digits after the decimal point, so the range is
@@ -177,23 +179,223 @@ impl<const D: u32> Dec32<D> {
         }
     }
 
-    /// Convert to binary fixed point with `F` fractional bits.
+    /// Product of two decimals into a third format:
+    /// `Dec32<D> * Dec32<D2> -> Dec32<OUT>`, or `None` if it does not fit.
+    ///
+    /// The product is computed exactly, then rounded once per `mode` to
+    /// `OUT` digits. When `OUT >= D + D2` the result is exact and `mode` is
+    /// unused.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let price = Dec32::<2>::from_raw(1999); // 19.99
+    /// let rate = Dec32::<3>::from_raw(175); // 0.175
+    /// let tax: Option<Dec32<2>> = price.checked_mul_to(rate, Rounding::NearestTiesEven);
+    /// assert_eq!(tax, Some(Dec32::from_raw(350))); // 3.49825 -> 3.50
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 10 is out of range.
+    /// use safenum::{Dec32, Rounding};
+    /// let a = Dec32::<2>::ONE;
+    /// let _: Option<Dec32<10>> = a.checked_mul_to(Dec32::<2>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_mul_to<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> Option<Dec32<OUT>> {
+        let () = Self::SCALE_OK;
+        let () = Dec32::<D2>::SCALE_OK;
+        let () = Dec32::<OUT>::SCALE_OK;
+        // |a * b| <= 2^62, with D + D2 <= 18 decimal digits.
+        let prod = (self.0 as i64) * (rhs.0 as i64);
+        let wide = if OUT <= D + D2 {
+            // The step is at most 10^18 < 2^63.
+            let step = const { 10i64.pow((D + D2).saturating_sub(OUT)) };
+            div_round_pos(prod, step, mode)
+        } else if fits_i32(prod) {
+            // |prod| <= 2^31 and the factor is at most 10^9: within 2^61.
+            prod * const { 10i64.pow(OUT.saturating_sub(D + D2)) }
+        } else {
+            // Scaling up by at least 10 only moves further out.
+            return None;
+        };
+        if fits_i32(wide) {
+            Some(Dec32(wide as i32))
+        } else {
+            None
+        }
+    }
+
+    /// The value as an `F`-bit binary fraction, before the range check:
+    /// `round(raw * 2^F / 10^D)`.
+    #[inline]
+    const fn to_fx_wide<const F: u32>(self, mode: Rounding) -> i64 {
+        let () = Fx32::<F>::SCALE_OK;
+        // |raw| <= 2^31 and F <= 30, so the shift stays within 2^61.
+        let num = (self.0 as i64) << F;
+        div_round_pos(num, Self::SCALE, mode)
+    }
+
+    /// Convert to binary fixed point with `F` fractional bits, clamping to
+    /// the range of the result.
     ///
     /// `F` must be at most 30 (compile-time check). The result is the value
     /// rounded to a multiple of `2^-F` per `mode`, saturating at the `i32`
-    /// range. When not saturated, `Floor`/`Trunc` err by less than `2^-F`
-    /// and the nearest modes by at most `2^-(F+1)`.
+    /// range. When not saturated, the directed modes (`Floor`, `Ceil`,
+    /// `Trunc`) err by less than `2^-F` and the nearest modes by at most
+    /// `2^-(F+1)`.
     ///
     /// ```compile_fail
     /// // F = 31 is out of range.
     /// use safenum::{Dec32, Rounding};
-    /// let _ = Dec32::<2>::from_raw(1).to_fx::<31>(Rounding::Floor);
+    /// let _ = Dec32::<2>::from_raw(1).saturating_to_fx::<31>(Rounding::Floor);
     /// ```
-    pub const fn to_fx<const F: u32>(self, mode: Rounding) -> Fx32<F> {
-        let () = Fx32::<F>::SCALE_OK;
-        // |raw| <= 2^31 and F <= 30, so the shift stays within 2^61.
-        let num = (self.0 as i64) << F;
-        Fx32(sat_i32(div_round_pos(num, Self::SCALE, mode)))
+    pub const fn saturating_to_fx<const F: u32>(self, mode: Rounding) -> Fx32<F> {
+        Fx32(sat_i32(self.to_fx_wide::<F>(mode)))
+    }
+
+    /// Convert to binary fixed point with `F` fractional bits, or `None` if
+    /// the rounded value does not fit.
+    ///
+    /// Same rounding and error bounds as [`Self::saturating_to_fx`].
+    ///
+    /// ```compile_fail
+    /// // F = 31 is out of range.
+    /// use safenum::{Dec32, Rounding};
+    /// let _ = Dec32::<2>::from_raw(1).checked_to_fx::<31>(Rounding::Floor);
+    /// ```
+    pub const fn checked_to_fx<const F: u32>(self, mode: Rounding) -> Option<Fx32<F>> {
+        let wide = self.to_fx_wide::<F>(mode);
+        if fits_i32(wide) {
+            Some(Fx32(wide as i32))
+        } else {
+            None
+        }
+    }
+
+    /// Parse exact decimal text: an optional `-`, at least one digit, then
+    /// optionally a `.` followed by one to `D` digits.
+    ///
+    /// Nothing is rounded: text with more than `D` fractional digits is an
+    /// error, fewer are padded with zeros. No `+`, exponent, separator or
+    /// surrounding space is accepted. Every string produced by `Display` is
+    /// read back to the same value. Leading zeros and a negative zero are
+    /// accepted (`"007.5"`, `"-0"`), so a text that parses is not always
+    /// the one `Display` would write.
+    ///
+    /// ```
+    /// use safenum::{Dec32, ParseDecError};
+    /// const LIMIT: Dec32<2> = match Dec32::parse("130.5") {
+    ///     Ok(v) => v,
+    ///     Err(_) => panic!(),
+    /// };
+    /// assert_eq!(LIMIT.raw(), 13050);
+    /// assert_eq!("-0.07".parse(), Ok(Dec32::<2>::from_raw(-7)));
+    /// assert_eq!(Dec32::<2>::parse("1.234"), Err(ParseDecError::TooManyDigits));
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // D = 10 is out of range here too.
+    /// let _ = safenum::Dec32::<10>::parse("1");
+    /// ```
+    pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
+        let () = Self::SCALE_OK;
+        // Magnitudes above 2^31 never fit; the accumulator stops there so
+        // that it cannot overflow, and the syntax check carries on.
+        const CAP: i64 = 1 << 31;
+        let mut bytes = text.as_bytes();
+        let negative = match bytes {
+            [b'-', rest @ ..] => {
+                bytes = rest;
+                true
+            }
+            _ => false,
+        };
+        let mut mag: i64 = 0;
+        let mut int_digits = false;
+        while let [b @ b'0'..=b'9', rest @ ..] = bytes {
+            // mag <= 2^31 + 1 here: the next value stays below 2^35.
+            mag = mag * 10 + (*b - b'0') as i64;
+            if mag > CAP {
+                mag = CAP + 1;
+            }
+            int_digits = true;
+            bytes = rest;
+        }
+        if !int_digits {
+            return Err(ParseDecError::Invalid);
+        }
+        let mut frac_digits: u32 = 0;
+        if let [b'.', rest @ ..] = bytes {
+            bytes = rest;
+            while let [b @ b'0'..=b'9', rest @ ..] = bytes {
+                frac_digits = frac_digits.saturating_add(1);
+                if frac_digits <= D {
+                    mag = mag * 10 + (*b - b'0') as i64;
+                    if mag > CAP {
+                        mag = CAP + 1;
+                    }
+                }
+                bytes = rest;
+            }
+            if frac_digits == 0 {
+                return Err(ParseDecError::Invalid);
+            }
+        }
+        if !bytes.is_empty() {
+            return Err(ParseDecError::Invalid);
+        }
+        if frac_digits > D {
+            return Err(ParseDecError::TooManyDigits);
+        }
+        // Pad the missing digits: mag <= 2^31 + 1 and the factor is at
+        // most 10^9, so the product stays below 2^62 without a cap.
+        let mut pad = D - frac_digits;
+        while pad > 0 {
+            mag *= 10;
+            pad -= 1;
+        }
+        let raw = if negative { -mag } else { mag };
+        if fits_i32(raw) {
+            Ok(Self(raw as i32))
+        } else {
+            Err(ParseDecError::OutOfRange)
+        }
+    }
+}
+
+/// Why [`Dec32::parse`] rejected a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ParseDecError {
+    /// Not of the form `-?digits(.digits)?`.
+    Invalid,
+    /// More fractional digits than the format holds; parsing never rounds.
+    TooManyDigits,
+    /// Well formed, but outside the range of the format.
+    OutOfRange,
+}
+
+impl fmt::Display for ParseDecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "invalid decimal syntax",
+            Self::TooManyDigits => "more fractional digits than the format holds",
+            Self::OutOfRange => "decimal out of range",
+        })
+    }
+}
+
+impl core::error::Error for ParseDecError {}
+
+impl<const D: u32> core::str::FromStr for Dec32<D> {
+    type Err = ParseDecError;
+
+    /// Same grammar as [`Dec32::parse`].
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text)
     }
 }
 
@@ -204,8 +406,8 @@ impl<const D: u32> Default for Dec32<D> {
 }
 
 /// Exact decimal text: sign, integer part, and exactly `D` fractional digits
-/// (`-12.34`, `0.05`, `7` for `D = 0`). Width, fill and precision flags of
-/// the formatter are ignored.
+/// (`-12.34`, `0.05`, `7` for `D = 0`). Every formatter flag is ignored:
+/// width, fill, precision and `+`.
 impl<const D: u32> fmt::Display for Dec32<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs() as u64;
@@ -226,7 +428,7 @@ mod tests {
     use std::format;
 
     use super::*;
-    use crate::Rounding::{Floor, NearestTiesAway, NearestTiesEven, Trunc};
+    use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
 
     type D2 = Dec32<2>;
     const fn d2(raw: i32) -> D2 {
@@ -356,7 +558,7 @@ mod tests {
         assert_eq!(d2(7).checked_div_int(-2, NearestTiesEven), Some(d2(-4)));
         assert_eq!(d2(1000).checked_div_int(3, NearestTiesEven), Some(d2(333)));
         assert_eq!(d2(2000).checked_div_int(3, NearestTiesEven), Some(d2(667)));
-        for mode in [Floor, Trunc, NearestTiesAway, NearestTiesEven] {
+        for mode in MODES {
             assert_eq!(d2(1).checked_div_int(0, mode), None);
             assert_eq!(d2(0).checked_div_int(0, mode), None);
             assert_eq!(D2::MIN.checked_div_int(-1, mode), None);
@@ -460,32 +662,51 @@ mod tests {
 
     #[test]
     fn to_fx_known_values() {
-        let one: Fx32<24> = D2::ONE.to_fx(NearestTiesEven);
+        let one: Fx32<24> = D2::ONE.saturating_to_fx(NearestTiesEven);
         assert_eq!(one.raw(), 1 << 24);
-        let quarter: Fx32<24> = d2(25).to_fx(Floor);
+        let quarter: Fx32<24> = d2(25).saturating_to_fx(Floor);
         assert_eq!(quarter.raw(), 1 << 22);
-        let minus_half: Fx32<16> = d2(-50).to_fx(Trunc);
+        let minus_half: Fx32<16> = d2(-50).saturating_to_fx(Trunc);
         assert_eq!(minus_half.raw(), -(1 << 15));
         // 0.01 * 2^24 = 167772.16
-        assert_eq!(d2(1).to_fx::<24>(Floor).raw(), 167_772);
-        assert_eq!(d2(1).to_fx::<24>(NearestTiesEven).raw(), 167_772);
-        assert_eq!(d2(-1).to_fx::<24>(Floor).raw(), -167_773);
-        assert_eq!(d2(-1).to_fx::<24>(Trunc).raw(), -167_772);
+        assert_eq!(d2(1).saturating_to_fx::<24>(Floor).raw(), 167_772);
+        assert_eq!(d2(1).saturating_to_fx::<24>(NearestTiesEven).raw(), 167_772);
+        assert_eq!(d2(-1).saturating_to_fx::<24>(Floor).raw(), -167_773);
+        assert_eq!(d2(-1).saturating_to_fx::<24>(Trunc).raw(), -167_772);
         // 0.1 * 2^8 = 25.6
-        assert_eq!(Dec32::<1>::from_raw(1).to_fx::<8>(Floor).raw(), 25);
         assert_eq!(
-            Dec32::<1>::from_raw(1).to_fx::<8>(NearestTiesAway).raw(),
+            Dec32::<1>::from_raw(1).saturating_to_fx::<8>(Floor).raw(),
+            25
+        );
+        assert_eq!(
+            Dec32::<1>::from_raw(1)
+                .saturating_to_fx::<8>(NearestTiesAway)
+                .raw(),
             26
         );
         // 0.5 at F = 0 is a tie.
-        assert_eq!(Dec32::<1>::from_raw(5).to_fx::<0>(NearestTiesEven).raw(), 0);
-        assert_eq!(Dec32::<1>::from_raw(5).to_fx::<0>(NearestTiesAway).raw(), 1);
         assert_eq!(
-            Dec32::<1>::from_raw(15).to_fx::<0>(NearestTiesEven).raw(),
+            Dec32::<1>::from_raw(5)
+                .saturating_to_fx::<0>(NearestTiesEven)
+                .raw(),
+            0
+        );
+        assert_eq!(
+            Dec32::<1>::from_raw(5)
+                .saturating_to_fx::<0>(NearestTiesAway)
+                .raw(),
+            1
+        );
+        assert_eq!(
+            Dec32::<1>::from_raw(15)
+                .saturating_to_fx::<0>(NearestTiesEven)
+                .raw(),
             2
         );
         assert_eq!(
-            Dec32::<1>::from_raw(-5).to_fx::<0>(NearestTiesAway).raw(),
+            Dec32::<1>::from_raw(-5)
+                .saturating_to_fx::<0>(NearestTiesAway)
+                .raw(),
             -1
         );
     }
@@ -493,17 +714,20 @@ mod tests {
     #[test]
     fn to_fx_saturates() {
         // Q8.24 holds [-128, 128).
-        assert_eq!(d2(12_799).to_fx::<24>(Floor).raw(), 2_147_315_875);
-        assert_eq!(d2(12_800).to_fx::<24>(Floor), Fx32::MAX);
-        assert_eq!(d2(-12_800).to_fx::<24>(Floor), Fx32::MIN);
-        assert_eq!(d2(-12_801).to_fx::<24>(Floor), Fx32::MIN);
-        assert_eq!(D2::MAX.to_fx::<24>(NearestTiesEven), Fx32::MAX);
-        assert_eq!(D2::MIN.to_fx::<24>(NearestTiesEven), Fx32::MIN);
-        assert_eq!(Dec32::<0>::MAX.to_fx::<30>(Trunc), Fx32::MAX);
-        assert_eq!(Dec32::<0>::MIN.to_fx::<30>(Trunc), Fx32::MIN);
+        assert_eq!(
+            d2(12_799).saturating_to_fx::<24>(Floor).raw(),
+            2_147_315_875
+        );
+        assert_eq!(d2(12_800).saturating_to_fx::<24>(Floor), Fx32::MAX);
+        assert_eq!(d2(-12_800).saturating_to_fx::<24>(Floor), Fx32::MIN);
+        assert_eq!(d2(-12_801).saturating_to_fx::<24>(Floor), Fx32::MIN);
+        assert_eq!(D2::MAX.saturating_to_fx::<24>(NearestTiesEven), Fx32::MAX);
+        assert_eq!(D2::MIN.saturating_to_fx::<24>(NearestTiesEven), Fx32::MIN);
+        assert_eq!(Dec32::<0>::MAX.saturating_to_fx::<30>(Trunc), Fx32::MAX);
+        assert_eq!(Dec32::<0>::MIN.saturating_to_fx::<30>(Trunc), Fx32::MIN);
         // F = 0, D = 0 never saturates.
-        assert_eq!(Dec32::<0>::MAX.to_fx::<0>(Floor), Fx32::MAX);
-        assert_eq!(Dec32::<0>::MIN.to_fx::<0>(Floor), Fx32::MIN);
+        assert_eq!(Dec32::<0>::MAX.saturating_to_fx::<0>(Floor), Fx32::MAX);
+        assert_eq!(Dec32::<0>::MIN.saturating_to_fx::<0>(Floor), Fx32::MIN);
     }
 
     #[test]
@@ -522,5 +746,320 @@ mod tests {
         assert_eq!(format!("{}", Dec32::<9>::MIN), "-2.147483648");
         assert_eq!(format!("{}", Dec32::<9>::MAX), "2.147483647");
         assert_eq!(format!("{}", Dec32::<3>::from_raw(-1_050)), "-1.050");
+    }
+
+    const MODES: [Rounding; 6] = [
+        Floor,
+        Ceil,
+        Trunc,
+        NearestTiesAway,
+        NearestTiesEven,
+        NearestTiesUp,
+    ];
+
+    /// The two modes added after the first four, on every rounding path.
+    #[test]
+    fn ceil_and_ties_up() {
+        // 0.05 / 2 = 0.025 and its opposite: ties.
+        assert_eq!(d2(5).checked_div_int(2, Ceil), Some(d2(3)));
+        assert_eq!(d2(5).checked_div_int(2, NearestTiesUp), Some(d2(3)));
+        assert_eq!(d2(-5).checked_div_int(2, Ceil), Some(d2(-2)));
+        assert_eq!(d2(-5).checked_div_int(2, NearestTiesUp), Some(d2(-2)));
+        assert_eq!(d2(-7).checked_div_int(-2, NearestTiesUp), Some(d2(4)));
+        assert_eq!(d2(7).checked_div_int(-2, NearestTiesUp), Some(d2(-3)));
+        assert_eq!(d2(7).checked_div_int(-2, Ceil), Some(d2(-3)));
+        // (raw at D = 2, Ceil, TiesUp)
+        for (raw, ceil, up) in [
+            (0, 0, 0),
+            (1, 1, 0),
+            (50, 1, 1),
+            (250, 3, 3),
+            (300, 3, 3),
+            (-1, 0, 0),
+            (-50, 0, 0),
+            (-51, 0, -1),
+            (-99, 0, -1),
+            (-150, -1, -1),
+            (-250, -2, -2),
+            (i32::MAX, 21_474_837, 21_474_836),
+            (i32::MIN, -21_474_836, -21_474_836),
+        ] {
+            assert_eq!(d2(raw).round_to_int(Ceil), ceil, "ceil {raw}");
+            assert_eq!(d2(raw).round_to_int(NearestTiesUp), up, "up {raw}");
+        }
+        for (raw, mode, want) in [
+            (1250, Ceil, 13),
+            (1250, NearestTiesUp, 13),
+            (1201, Ceil, 13),
+            (-1250, Ceil, -12),
+            (-1250, NearestTiesUp, -12),
+            (-1251, NearestTiesUp, -13),
+        ] {
+            let got: Option<Dec32<0>> = d2(raw).checked_rescale(mode);
+            assert_eq!(got, Some(Dec32::from_raw(want)), "{raw} {mode:?}");
+        }
+        // 0.01 * 2^24 = 167772.16
+        assert_eq!(d2(1).saturating_to_fx::<24>(Ceil).raw(), 167_773);
+        assert_eq!(d2(1).saturating_to_fx::<24>(NearestTiesUp).raw(), 167_772);
+        assert_eq!(d2(-1).saturating_to_fx::<24>(Ceil).raw(), -167_772);
+        // Halves at F = 0.
+        let tenth = |raw: i32, mode| Dec32::<1>::from_raw(raw).saturating_to_fx::<0>(mode).raw();
+        assert_eq!(tenth(5, NearestTiesUp), 1);
+        assert_eq!(tenth(-5, NearestTiesUp), 0);
+        assert_eq!(tenth(-15, NearestTiesUp), -1);
+        assert_eq!(tenth(-15, NearestTiesAway), -2);
+        assert_eq!(tenth(-15, Ceil), -1);
+        assert_eq!(tenth(15, Ceil), 2);
+    }
+
+    #[test]
+    fn checked_to_fx_range() {
+        // Q8.24 holds [-128, 128).
+        assert_eq!(
+            d2(12_799).checked_to_fx::<24>(Floor),
+            Some(Fx32::from_raw(2_147_315_875))
+        );
+        assert_eq!(d2(-12_800).checked_to_fx::<24>(Floor), Some(Fx32::MIN));
+        for mode in MODES {
+            assert_eq!(d2(12_800).checked_to_fx::<24>(mode), None);
+            assert_eq!(d2(-12_801).checked_to_fx::<24>(mode), None);
+            assert_eq!(D2::MAX.checked_to_fx::<24>(mode), None);
+            assert_eq!(D2::MIN.checked_to_fx::<24>(mode), None);
+            assert_eq!(D2::ONE.checked_to_fx::<24>(mode), Some(Fx32::ONE));
+            assert_eq!(Dec32::<0>::MAX.checked_to_fx::<0>(mode), Some(Fx32::MAX));
+            assert_eq!(Dec32::<0>::MIN.checked_to_fx::<0>(mode), Some(Fx32::MIN));
+            // Three digits into Q22.10: one unit is 1.024 lsb.
+            assert_eq!(
+                Dec32::<3>::from_raw(2_097_152_000).checked_to_fx::<10>(mode),
+                None
+            );
+            assert_eq!(
+                Dec32::<3>::from_raw(-2_097_152_000).checked_to_fx::<10>(mode),
+                Some(Fx32::MIN)
+            );
+            assert_eq!(
+                Dec32::<3>::from_raw(-2_097_152_001).checked_to_fx::<10>(mode),
+                None
+            );
+        }
+        // 2097151999 * 1.024 = 2147483646.976
+        let top = Dec32::<3>::from_raw(2_097_151_999);
+        assert_eq!(
+            top.checked_to_fx::<10>(Floor),
+            Some(Fx32::from_raw(i32::MAX - 1))
+        );
+        assert_eq!(top.checked_to_fx::<10>(Ceil), Some(Fx32::MAX));
+        assert_eq!(top.checked_to_fx::<10>(NearestTiesEven), Some(Fx32::MAX));
+    }
+
+    #[test]
+    fn mul_to_rounds_once() {
+        // 19.99 * 0.175 = 3.49825
+        let (price, rate) = (d2(1999), Dec32::<3>::from_raw(175));
+        let two =
+            |mode| -> Option<i32> { price.checked_mul_to::<3, 2>(rate, mode).map(Dec32::raw) };
+        assert_eq!(two(Floor), Some(349));
+        assert_eq!(two(Trunc), Some(349));
+        assert_eq!(two(Ceil), Some(350));
+        assert_eq!(two(NearestTiesAway), Some(350));
+        assert_eq!(two(NearestTiesEven), Some(350));
+        assert_eq!(two(NearestTiesUp), Some(350));
+        let zero =
+            |mode| -> Option<i32> { price.checked_mul_to::<3, 0>(rate, mode).map(Dec32::raw) };
+        assert_eq!(zero(Floor), Some(3));
+        assert_eq!(zero(Ceil), Some(4));
+        assert_eq!(zero(NearestTiesEven), Some(3));
+        for mode in MODES {
+            // Exactly D + D2 digits, and more: exact, the mode is unused.
+            assert_eq!(
+                price.checked_mul_to::<3, 5>(rate, mode),
+                Some(Dec32::from_raw(349_825))
+            );
+            assert_eq!(
+                price.checked_mul_to::<3, 6>(rate, mode),
+                Some(Dec32::from_raw(3_498_250))
+            );
+            assert_eq!(price.checked_mul_to::<3, 9>(rate, mode), None); // 3 498 250 000
+            assert_eq!(
+                D2::ONE.checked_mul_to::<2, 2>(d2(-1234), mode),
+                Some(d2(-1234))
+            );
+            assert_eq!(
+                D2::ZERO.checked_mul_to::<2, 2>(D2::MIN, mode),
+                Some(D2::ZERO)
+            );
+        }
+        // 0.05 * 0.5 = 0.025: a tie at two digits. Columns as MODES.
+        let half = Dec32::<1>::from_raw(5);
+        for (raw, want) in [(5, [2, 3, 2, 3, 2, 3]), (-5, [-3, -2, -2, -3, -2, -2])] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    d2(raw).checked_mul_to::<1, 2>(half, mode),
+                    Some(d2(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mul_to_range() {
+        for mode in MODES {
+            assert_eq!(D2::MAX.checked_mul_to::<2, 2>(D2::ONE, mode), Some(D2::MAX));
+            assert_eq!(D2::MIN.checked_mul_to::<2, 2>(D2::ONE, mode), Some(D2::MIN));
+            assert_eq!(D2::MAX.checked_mul_to::<2, 2>(d2(101), mode), None);
+            assert_eq!(D2::MIN.checked_mul_to::<2, 2>(d2(-100), mode), None);
+            assert_eq!(D2::MIN.checked_mul_to::<2, 2>(D2::MIN, mode), None);
+            // Integers into nine digits: only -2..=2 fit.
+            let int = |a: i32, b: i32| {
+                Dec32::<0>::from_raw(a).checked_mul_to::<0, 9>(Dec32::from_raw(b), mode)
+            };
+            assert_eq!(int(2, 1), Some(Dec32::from_raw(2_000_000_000)));
+            assert_eq!(int(-2, 1), Some(Dec32::from_raw(-2_000_000_000)));
+            assert_eq!(int(3, 1), None);
+            assert_eq!(int(-1, 3), None);
+            assert_eq!(int(i32::MIN, i32::MIN), None);
+            assert_eq!(int(i32::MIN, i32::MAX), None);
+            assert_eq!(int(65_536, 65_536), None);
+            // 1.2 * 1.5 = 1.8 fits nine digits; 1.5 * 1.5 = 2.25 does not.
+            let nine = |a: i32, b: i32| {
+                Dec32::<9>::from_raw(a).checked_mul_to::<9, 9>(Dec32::from_raw(b), mode)
+            };
+            assert_eq!(
+                nine(1_200_000_000, 1_500_000_000),
+                Some(Dec32::from_raw(1_800_000_000))
+            );
+            assert_eq!(nine(1_500_000_000, 1_500_000_000), None);
+            assert_eq!(nine(i32::MIN, i32::MIN), None);
+        }
+        // The largest product: 2.147483648^2 = 4.61168601842738790...
+        let sq = |mode| Dec32::<9>::MIN.checked_mul_to::<9, 0>(Dec32::MIN, mode);
+        assert_eq!(sq(Floor), Some(Dec32::from_raw(4)));
+        assert_eq!(sq(Ceil), Some(Dec32::from_raw(5)));
+        assert_eq!(sq(NearestTiesEven), Some(Dec32::from_raw(5)));
+    }
+
+    #[test]
+    fn parse_accepts() {
+        assert_eq!(D2::parse("12.34"), Ok(d2(1234)));
+        assert_eq!(D2::parse("12.3"), Ok(d2(1230)));
+        assert_eq!(D2::parse("12"), Ok(d2(1200)));
+        assert_eq!(D2::parse("-0.07"), Ok(d2(-7)));
+        assert_eq!(D2::parse("0"), Ok(d2(0)));
+        assert_eq!(D2::parse("-0"), Ok(d2(0)));
+        assert_eq!(D2::parse("-0.00"), Ok(d2(0)));
+        assert_eq!(D2::parse("007.50"), Ok(d2(750)));
+        assert_eq!(D2::parse("0000000000000000000000000000000.01"), Ok(d2(1)));
+        assert_eq!(D2::parse("21474836.47"), Ok(D2::MAX));
+        assert_eq!(D2::parse("-21474836.48"), Ok(D2::MIN));
+        assert_eq!(Dec32::<0>::parse("7"), Ok(Dec32::from_raw(7)));
+        assert_eq!(Dec32::<0>::parse("2147483647"), Ok(Dec32::MAX));
+        assert_eq!(Dec32::<0>::parse("-2147483648"), Ok(Dec32::MIN));
+        assert_eq!(Dec32::<9>::parse("2.147483647"), Ok(Dec32::MAX));
+        assert_eq!(Dec32::<9>::parse("-2.147483648"), Ok(Dec32::MIN));
+        assert_eq!(Dec32::<9>::parse("0.000000001"), Ok(Dec32::from_raw(1)));
+        assert_eq!(Dec32::<9>::parse("2"), Ok(Dec32::from_raw(2_000_000_000)));
+        assert_eq!(Dec32::<9>::parse("-0.5"), Ok(Dec32::from_raw(-500_000_000)));
+        // FromStr is the same function.
+        assert_eq!("12.34".parse(), Ok(d2(1234)));
+        assert_eq!("x".parse::<D2>(), Err(ParseDecError::Invalid));
+        // Usable in a constant.
+        const LIMIT: D2 = match D2::parse("130") {
+            Ok(v) => v,
+            Err(_) => D2::ZERO,
+        };
+        assert_eq!(LIMIT, d2(13_000));
+    }
+
+    #[test]
+    fn parse_rejects() {
+        use ParseDecError::{Invalid, OutOfRange, TooManyDigits};
+        for text in [
+            "",
+            "-",
+            ".",
+            "-.",
+            "1.",
+            ".5",
+            "-.5",
+            "+1",
+            " 1",
+            "1 ",
+            "1e3",
+            "1.2.3",
+            "--1",
+            "1,5",
+            "1.-2",
+            "1-",
+            "0x10",
+            "1_000",
+            "\u{663}",
+            "1.2x",
+            "1.234x",
+            "x1.234",
+            "99999999999999999999x",
+        ] {
+            assert_eq!(D2::parse(text), Err(Invalid), "{text:?}");
+        }
+        // Never rounds, not even trailing zeros.
+        for text in [
+            "1.234",
+            "0.000",
+            "-0.001",
+            "1.230",
+            "99999999999999999999.123",
+        ] {
+            assert_eq!(D2::parse(text), Err(TooManyDigits), "{text:?}");
+        }
+        assert_eq!(Dec32::<0>::parse("7.0"), Err(TooManyDigits));
+        assert_eq!(Dec32::<9>::parse("0.0000000001"), Err(TooManyDigits));
+        for text in [
+            "21474836.48",
+            "-21474836.49",
+            "21474837",
+            "-21474837",
+            "21474836.5",
+            "100000000",
+            "99999999999999999999999999999999999999999999",
+            "-99999999999999999999999999999999999999999999.99",
+        ] {
+            assert_eq!(D2::parse(text), Err(OutOfRange), "{text:?}");
+        }
+        assert_eq!(Dec32::<0>::parse("2147483648"), Err(OutOfRange));
+        assert_eq!(Dec32::<0>::parse("-2147483649"), Err(OutOfRange));
+        assert_eq!(Dec32::<9>::parse("2.147483648"), Err(OutOfRange));
+        assert_eq!(Dec32::<9>::parse("-2.147483649"), Err(OutOfRange));
+        assert_eq!(Dec32::<9>::parse("3"), Err(OutOfRange));
+        assert_eq!(Dec32::<9>::parse("2.2"), Err(OutOfRange));
+        assert_eq!(format!("{Invalid}"), "invalid decimal syntax");
+        assert_eq!(
+            format!("{TooManyDigits}"),
+            "more fractional digits than the format holds"
+        );
+        assert_eq!(format!("{OutOfRange}"), "decimal out of range");
+    }
+
+    #[test]
+    fn parse_reads_display_back() {
+        for raw in [
+            i32::MIN,
+            i32::MIN + 1,
+            -12_345,
+            -100,
+            -99,
+            -1,
+            0,
+            1,
+            5,
+            99,
+            100,
+            12_345,
+            i32::MAX,
+        ] {
+            assert_eq!(D2::parse(&format!("{}", d2(raw))), Ok(d2(raw)));
+            let (zero, nine) = (Dec32::<0>::from_raw(raw), Dec32::<9>::from_raw(raw));
+            assert_eq!(Dec32::parse(&format!("{zero}")), Ok(zero));
+            assert_eq!(Dec32::parse(&format!("{nine}")), Ok(nine));
+        }
     }
 }
