@@ -32,6 +32,9 @@ fail where the text says they fail.
 
 ## What the proofs cover, and what they do not
 
+The page [Proofs and their limits](proofs.md) lists every harness with its input
+domain, and states what a proof assumes. In summary:
+
 Kani proves a property for every input of one instantiation. It is run for the
 working formats (`Dec32<2>`, `Fx32<24>`, `Fx32<16>`), not for every format: the
 other formats rely on the tests.

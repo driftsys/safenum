@@ -25,7 +25,8 @@ Rules that hold for every change:
   parameter ranges (`tests/grid.rs`), a Kani harness (`proofs/mod.rs`), and its
   entry in `docs/reference/` (which names those tests).
 - Add Kani harnesses per parameter combination actually used, not per possible
-  combination.
+  combination. List every harness in `docs/guide/proofs.md`, with its input
+  domain.
 - `docs/` is an mdBook (`just book`). `docs/math/` states and proves the
   properties; keep it in step with the code. Maths uses MathJax with the
   delimiters `\\( \\)` and `\\[ \\]`; inside them avoid `\,`, `\{`, `\|` and
