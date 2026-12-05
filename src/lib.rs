@@ -2,10 +2,10 @@
 //!
 //! Two types, no implicit change of base:
 //!
-//! * [`Dec<D>`]: decimal, `value = raw * 10^-D`.
+//! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`.
 //! * [`Fx<F>`]: binary, `value = raw * 2^-F`.
 //!
-//! Every crossing is a named function ([`Dec::to_fx`], [`Fx::to_dec`]) with a
+//! Every crossing is a named function ([`Dec32::to_fx`], [`Fx::to_dec`]) with a
 //! documented error bound and an explicit [`Rounding`] mode.
 //!
 //! Convention: the sign bit counts in the integer part (as in the `fixed`
@@ -13,11 +13,11 @@
 //! notation the sign is extra, so ARM Q15.16 equals `Fx<16>`.
 //!
 //! ```
-//! use safenum::{Dec, Fx, Rounding};
+//! use safenum::{Dec32, Fx, Rounding};
 //!
 //! // 12.34 as an exact decimal with two digits.
-//! let speed = Dec::<2>::from_raw(1234);
-//! let limit = Dec::<2>::from_raw(13000);
+//! let speed = Dec32::<2>::from_raw(1234);
+//! let limit = Dec32::<2>::from_raw(13000);
 //! assert!(speed < limit);
 //! assert_eq!(speed.round_to_int(Rounding::NearestTiesEven), 12);
 //!
@@ -25,7 +25,7 @@
 //! let x: Fx<24> = speed.to_fx(Rounding::NearestTiesEven);
 //! let half = Fx::<24>::from_raw(1 << 23);
 //! let y = x.saturating_mul(half, Rounding::NearestTiesEven);
-//! let out: Dec<2> = y.to_dec(Rounding::NearestTiesEven);
+//! let out: Dec32<2> = y.to_dec(Rounding::NearestTiesEven);
 //! assert_eq!(out.raw(), 617); // 6.17
 //! ```
 //!
@@ -49,7 +49,7 @@ mod fx;
 mod rounding;
 
 pub use convert::{div_round, sat_i32};
-pub use dec::Dec;
+pub use dec::Dec32;
 pub use fx::Fx;
 pub use rounding::Rounding;
 

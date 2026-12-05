@@ -1,10 +1,10 @@
 //! Kani proof harnesses. Compiled only under `cargo kani` (`#[cfg(kani)]`).
 //!
 //! One harness per parameter combination actually used (technote 6.1), not
-//! per possible combination: the working pair is `Dec<2>` <-> `Fx<24>`.
+//! per possible combination: the working pair is `Dec32<2>` <-> `Fx<24>`.
 //! Each harness is referenced from the matching page in `docs/`.
 
-use crate::{Dec, Fx, Rounding, div_round, sat_i32};
+use crate::{Dec32, Fx, Rounding, div_round, sat_i32};
 
 fn any_mode() -> Rounding {
     match kani::any::<u8>() % 4 {
@@ -49,14 +49,14 @@ fn sat_i32_correct() {
     }
 }
 
-/// Dec<2> -> Fx<24>: no panic for any input and any mode; outside the
+/// Dec32<2> -> Fx<24>: no panic for any input and any mode; outside the
 /// Q8.24 range the result saturates; inside it, the nearest modes err by
 /// at most half an LSB: `|fx * 100 - raw * 2^24| * 2 <= 100`.
 #[kani::proof]
 fn dec2_to_fx24_bound() {
     let raw: i32 = kani::any();
     let mode = any_mode();
-    let fx: Fx<24> = Dec::<2>::from_raw(raw).to_fx(mode);
+    let fx: Fx<24> = Dec32::<2>::from_raw(raw).to_fx(mode);
     if raw >= 12_800 {
         assert!(fx.raw() == i32::MAX);
     } else if raw < -12_800 {
@@ -71,36 +71,36 @@ fn dec2_to_fx24_bound() {
     }
 }
 
-/// Dec<2> -> Fx<24> is monotonic (including across saturation).
+/// Dec32<2> -> Fx<24> is monotonic (including across saturation).
 #[kani::proof]
 fn dec2_to_fx24_monotonic() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     kani::assume(a <= b);
     let mode = any_mode();
-    let x: Fx<24> = Dec::<2>::from_raw(a).to_fx(mode);
-    let y: Fx<24> = Dec::<2>::from_raw(b).to_fx(mode);
+    let x: Fx<24> = Dec32::<2>::from_raw(a).to_fx(mode);
+    let y: Fx<24> = Dec32::<2>::from_raw(b).to_fx(mode);
     assert!(x <= y);
 }
 
-/// Fx<24> -> Dec<2>: never saturates, and the nearest modes err by at most
+/// Fx<24> -> Dec32<2>: never saturates, and the nearest modes err by at most
 /// half a decimal step: `|dec * 2^24 - raw * 100| * 2 <= 2^24`.
 #[kani::proof]
 fn fx24_to_dec2_bound() {
     let raw: i32 = kani::any();
     let mode = any_nearest();
-    let dec: Dec<2> = Fx::<24>::from_raw(raw).to_dec(mode);
+    let dec: Dec32<2> = Fx::<24>::from_raw(raw).to_dec(mode);
     let err = (dec.raw() as i64) * ONE_24 - (raw as i64) * 100;
     assert!(-ONE_24 / 2 <= err && err <= ONE_24 / 2);
 }
 
-/// Round trip Dec<2> -> Fx<24> -> Dec<2> is the identity wherever the
+/// Round trip Dec32<2> -> Fx<24> -> Dec32<2> is the identity wherever the
 /// first step does not saturate. This is what justifies F = 24.
 #[kani::proof]
 fn dec2_fx24_roundtrip() {
     let raw: i32 = kani::any();
     kani::assume(-12_800 <= raw && raw < 12_800);
-    let fx: Fx<24> = Dec::<2>::from_raw(raw).to_fx(any_nearest());
-    let back: Dec<2> = fx.to_dec(any_nearest());
+    let fx: Fx<24> = Dec32::<2>::from_raw(raw).to_fx(any_nearest());
+    let back: Dec32<2> = fx.to_dec(any_nearest());
     assert!(back.raw() == raw);
 }
 
@@ -128,11 +128,11 @@ fn fx24_div_total() {
     }
 }
 
-/// Dec<2> display rounding: no panic and `|result| <= |raw|`.
+/// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
 #[kani::proof]
 fn dec2_round_to_int_bounded() {
     let raw: i32 = kani::any();
-    let r = Dec::<2>::from_raw(raw).round_to_int(any_mode()) as i64;
+    let r = Dec32::<2>::from_raw(raw).round_to_int(any_mode()) as i64;
     let a = (raw as i64).abs();
     assert!(-a <= r && r <= a);
 }
@@ -140,7 +140,7 @@ fn dec2_round_to_int_bounded() {
 /// Checked/saturating add and sub never panic and agree with each other.
 #[kani::proof]
 fn dec_add_sub_total() {
-    let (a, b): (Dec<2>, Dec<2>) = (Dec::from_raw(kani::any()), Dec::from_raw(kani::any()));
+    let (a, b): (Dec32<2>, Dec32<2>) = (Dec32::from_raw(kani::any()), Dec32::from_raw(kani::any()));
     if let Some(s) = a.checked_add(b) {
         assert!(s == a.saturating_add(b));
     }
@@ -149,4 +149,62 @@ fn dec_add_sub_total() {
     }
     let _ = a.checked_neg();
     let _ = a.checked_abs();
+}
+
+/// Dec32<2> from an integer: `Some` exactly when `int * 100` fits, and then
+/// exact.
+#[kani::proof]
+fn dec2_from_int_exact() {
+    let int: i32 = kani::any();
+    let wide = (int as i64) * 100;
+    match Dec32::<2>::checked_from_int(int) {
+        Some(d) => assert!(d.raw() as i64 == wide),
+        None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
+    }
+}
+
+/// Dec32<2> times an integer: `Some` exactly when the product fits.
+#[kani::proof]
+fn dec2_mul_int_exact() {
+    let (raw, k): (i32, i32) = (kani::any(), kani::any());
+    let wide = (raw as i64) * (k as i64);
+    match Dec32::<2>::from_raw(raw).checked_mul_int(k) {
+        Some(d) => assert!(d.raw() as i64 == wide),
+        None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
+    }
+}
+
+/// Dec32<2> divided by an integer: no panic; `None` exactly for a zero
+/// divisor and for `MIN / -1`; otherwise within one step of the dividend's
+/// magnitude.
+#[kani::proof]
+fn dec2_div_int_total() {
+    let (raw, k): (i32, i32) = (kani::any(), kani::any());
+    let q = Dec32::<2>::from_raw(raw).checked_div_int(k, any_mode());
+    assert!(q.is_none() == (k == 0 || (raw == i32::MIN && k == -1)));
+    if let Some(q) = q {
+        let (a, b) = ((raw as i64).abs(), (q.raw() as i64).abs());
+        assert!(b <= a);
+    }
+}
+
+/// Dec32<2> -> Dec32<4> is exact when it fits; Dec32<4> -> Dec32<2> always
+/// fits and, for the nearest modes, errs by at most half a step.
+#[kani::proof]
+fn dec_rescale_2_4() {
+    let raw: i32 = kani::any();
+    let up: Option<Dec32<4>> = Dec32::<2>::from_raw(raw).checked_rescale(any_mode());
+    let wide = (raw as i64) * 100;
+    match up {
+        Some(d) => assert!(d.raw() as i64 == wide),
+        None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
+    }
+    let down: Option<Dec32<2>> = Dec32::<4>::from_raw(raw).checked_rescale(any_nearest());
+    match down {
+        Some(d) => {
+            let err = (d.raw() as i64) * 100 - raw as i64;
+            assert!(-50 <= err && err <= 50);
+        }
+        None => assert!(false),
+    }
 }

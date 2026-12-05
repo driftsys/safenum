@@ -1,5 +1,5 @@
 use crate::{
-    Dec, Rounding,
+    Dec32, Rounding,
     convert::{div_round, sat_i32},
 };
 
@@ -93,13 +93,13 @@ impl<const F: u32> Fx<F> {
     /// `D` must be at most 9 (compile-time check). Saturates at the `i32`
     /// range. When not saturated, `Floor`/`Trunc` err by less than `10^-D`
     /// and the nearest modes by at most `0.5 * 10^-D`.
-    pub const fn to_dec<const D: u32>(self, mode: Rounding) -> Dec<D> {
+    pub const fn to_dec<const D: u32>(self, mode: Rounding) -> Dec32<D> {
         let () = Self::SCALE_OK;
         // |raw| * 10^D <= 2^31 * 10^9 < 2^61.
-        let num = (self.0 as i64) * Dec::<D>::SCALE;
+        let num = (self.0 as i64) * Dec32::<D>::SCALE;
         match div_round(num, Self::ONE_RAW, mode) {
-            Some(v) => Dec(sat_i32(v)),
-            None => Dec(0), // unreachable: ONE_RAW > 0
+            Some(v) => Dec32(sat_i32(v)),
+            None => Dec32(0), // unreachable: ONE_RAW > 0
         }
     }
 }
