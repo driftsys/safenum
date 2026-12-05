@@ -603,7 +603,9 @@ fn dec2_parse_total() {
 }
 
 /// The square-root kernel on 16-bit radicands: the remainder identity and
-/// the definition of the floor root, with no panic and 32 iterations.
+/// the definition of the floor root, with no panic. (Radicands up to
+/// `u64::MAX` are covered by the unit tests `isqrt_rem_table` and
+/// `isqrt_rem_large`.)
 #[kani::proof]
 #[kani::unwind(34)]
 fn isqrt_rem_definition() {

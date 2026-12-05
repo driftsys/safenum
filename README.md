@@ -108,7 +108,7 @@ just mutants # mutation testing (needs cargo-mutants)
 This release is the minimal version: `Dec32`, `Fx32`, the conversions between
 them, `div_round` and the rounding modes. Units, a signal-quality enum, factor
 and offset decoding, 64-bit storage, and fixed-point versions of costly
-functions (sin, cos, atan2, sqrt, exp, log) are not implemented.
+functions (sin, cos, atan2, exp, log) are not implemented.
 
 ## License
 

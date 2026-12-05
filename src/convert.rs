@@ -210,7 +210,7 @@ pub(crate) const fn sqrt_round(n: u64, mode: Rounding) -> u64 {
     let up = match mode {
         Rounding::Floor | Rounding::Trunc => false,
         Rounding::Ceil => rem != 0,
-        _ => rem > q,
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => rem > q,
     };
     q + up as u64
 }
@@ -267,6 +267,27 @@ mod tests {
             let (q, rem) = isqrt_rem(n);
             assert!(q * q <= n && n < (q + 1) * (q + 1), "{n}");
             assert_eq!(rem, n - q * q, "{n}");
+        }
+    }
+
+    /// Windows around the powers of two the radicand can reach, up to
+    /// `u64::MAX`, checked in 128 bits.
+    #[test]
+    fn isqrt_rem_large() {
+        let centres = [
+            1u64 << 61,
+            1 << 62,
+            (1 << 62) + (1 << 60),
+            1 << 63,
+            u64::MAX - 5_000,
+        ];
+        for c in centres {
+            for n in c - 5_000..=c.saturating_add(5_000) {
+                let (q, rem) = isqrt_rem(n);
+                let (q, rem, n) = (q as u128, rem as u128, n as u128);
+                assert!(q * q <= n && n < (q + 1) * (q + 1), "{n}");
+                assert_eq!(rem, n - q * q, "{n}");
+            }
         }
     }
 

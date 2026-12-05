@@ -53,7 +53,8 @@ The raw integer satisfies \\( a < 2^{31} \\), and \\( S \le 2^{30} \\) in
 binary, \\( S \le 10^9 \\) in decimal. In both cases \\( N < 2^{61} \\), which
 fits a 64-bit integer, and
 
-\\[ \sqrt{N} < 2^{30.5} < 2^{31} - 1. \\]
+\\[ \sqrt{N} < 2^{30.5}, \qquad \lceil 2^{30.5} \rceil = 1518500250 \le
+2^{31} - 1. \\]
 
 The root, even rounded up, is a valid raw integer. This is why the only failure
 is a negative input.
@@ -62,7 +63,9 @@ is a negative input.
 
 The kernel `isqrt_rem` finds \\( q \\) and \\( \rho \\) one binary digit at a
 time, from bit 31 down to bit 0. Write \\( Q \\) for the digits decided so far
-(the lower ones being zero) and keep two variables:
+(the lower ones being zero), so that \\( Q^2 \le N < (Q + 2^{k+1})^2 \\) before
+bit \\( k \\) is decided, and keep two variables (in the code, \\( \mathit{res}
+\\) is named `q`):
 
 \\[ \mathit{rem} = N - Q^2, \qquad \mathit{res} = Q \cdot 2^{k+1} \\]
 
@@ -75,18 +78,21 @@ and the left side is \\( \mathit{res} + 2^{2k} \\). If the test holds, that
 amount is subtracted from \\( \mathit{rem} \\) and the bit joins \\( Q \\). In
 both cases \\( \mathit{res} \\) is halved (and gains \\( 2^{2k} \\) when the bit
 is set) to restore the invariant for bit \\( k - 1 \\). After bit 0, \\(
-\mathit{res} = Q = q \\) and \\( \mathit{rem} = \rho \\).
+\mathit{res} = Q = q \\) and \\( \mathit{rem} = \rho \\). Since \\( Q < 2^{32}
+\\) is a multiple of \\( 2^{k+1} \\), \\( \mathit{res} \le 2^{62} \\) and the
+sum \\( \mathit{res} + 2^{2k} \\) fits 64 bits for every 64-bit \\( N \\).
 
 ## Error
 
-| Mode                     | Error of the result                                     |
-| ------------------------ | ------------------------------------------------------- |
-| nearest (all three)      | strictly less than half a step                          |
-| `Floor`, `Trunc`, `Ceil` | strictly less than one step, on the side the mode names |
+| Mode                     | Error of the result                                                          |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| nearest (all three)      | strictly less than half a step                                               |
+| `Floor`, `Trunc`, `Ceil` | strictly less than one step: below for `Floor` and `Trunc`, above for `Ceil` |
 
-In the terms of the contract, \\( \eta = 0 \\). Three consequences:
+There is no approximation margin: the only error is the final rounding. Three
+consequences:
 
-- **Squares come back exactly.** If \\( x = v^2 \\) with \\( v \\)
+- **Squares come back exactly.** If \\( x = v^2 \\) with \\( v \ge 0 \\)
   representable, the result is \\( v \\) in every mode.
 - **The function is monotonic** in every mode: a larger input never gives a
   smaller result.
@@ -98,15 +104,16 @@ the definition itself, by squaring the result in wider integers.
 
 ## Cost
 
-Thirty-two iterations whatever the input, each made of one addition, one
-comparison, two shifts and at most one subtraction. No division. The binary type
-forms \\( N \\) with a shift, the decimal type with one multiplication by a
+Thirty-two iterations whatever the input, each made of at most two additions,
+one comparison, two shifts and at most one subtraction. No division. The binary
+type forms \\( N \\) with a shift, the decimal type with one multiplication by a
 constant.
 
 ## Checked by
 
-- Unit tests `isqrt_rem_table`, `isqrt_rem_small`, `sqrt_round_table`
-  (`src/convert.rs`) and `sqrt_known_values` (`src/fx.rs`, `src/dec.rs`).
+- Unit tests `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`,
+  `sqrt_round_table` (`src/convert.rs`) and `sqrt_known_values` (`src/fx.rs`,
+  `src/dec.rs`).
 - Oracle tests `sqrt_*`: random raw values and modes in five formats of each
   type, against the definition.
 - Grid test `grid_sqrt`: every `F` and every `D`, against a root found by

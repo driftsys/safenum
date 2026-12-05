@@ -81,3 +81,6 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 - `compile_fail` doctests: `Fx32::<31>` cannot be built by `from_raw`,
   `checked_from_int`, `checked_rescale`, `saturating_mul_to`, `checked_mul_to`
   or `checked_div_to`.
+- `checked_sqrt`: harnesses `fx8_sqrt_correctly_rounded` and `sqrt_total`, unit
+  test `sqrt_known_values`, oracle tests `sqrt_*`, grid test `grid_sqrt`,
+  exhaustive tests `sqrt_small_raws` and `sqrt_top_of_range`.

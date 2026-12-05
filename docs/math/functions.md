@@ -104,7 +104,9 @@ the same as a fine one.
 
 ## How the error is documented
 
-Each function has a page with four parts:
+Each function has a page with four parts. Parts 2 and 3 apply to the faithful
+functions; a correctly rounded function has no approximation error to derive or
+measure, and its page proves the rounding rule instead.
 
 1. **The stated bound**, in the form of the table above, with its value of \\(
    \eta \\).

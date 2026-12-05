@@ -291,8 +291,8 @@ impl<const F: u32> Fx32<F> {
     }
 
     /// The square root, correctly rounded per `mode`. `None` for a negative
-    /// value; never fails otherwise, since the root of a representable value
-    /// is representable.
+    /// value; never fails otherwise, since the rounded root of a non-negative
+    /// value always fits the format.
     ///
     /// The result is the true root rounded once: `Floor` and `Trunc` give the
     /// largest value not above it, `Ceil` the smallest not below it, and the

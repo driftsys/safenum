@@ -144,8 +144,8 @@ impl<const D: u32> Dec32<D> {
     }
 
     /// The square root, correctly rounded per `mode`. `None` for a negative
-    /// value; never fails otherwise, since the root of a representable value
-    /// is representable.
+    /// value; never fails otherwise, since the rounded root of a non-negative
+    /// value always fits the format.
     ///
     /// The result is the true root rounded once: `Floor` and `Trunc` give the
     /// largest value not above it, `Ceil` the smallest not below it, and the
@@ -488,7 +488,7 @@ mod tests {
             // sqrt(0.08) = 0.2828: nearer 0.28. sqrt(0.07) = 0.2646: nearer 0.26.
             (8, [28, 29, 28, 28, 28, 28]),
             (7, [26, 27, 26, 26, 26, 26]),
-            // sqrt(0.03) = 0.1732, sqrt(0.24) = 0.4899: above the midpoint.
+            // sqrt(0.03) = 0.1732: below the midpoint. sqrt(0.24) = 0.4899: above.
             (3, [17, 18, 17, 17, 17, 17]),
             (24, [48, 49, 48, 49, 49, 49]),
             // sqrt(21474836.47) = 4634.0950.

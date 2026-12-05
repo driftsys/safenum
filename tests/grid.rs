@@ -31,7 +31,7 @@ fn sqrt_ref(n: u128, m: Rounding) -> u128 {
         _ => lo + u128::from(n > lo * lo + lo),
     }
 }
-fn is_rounded_sqrt(n: u128, m: Rounding, r: u128) -> bool {
+fn matches_sqrt_ref(n: u128, m: Rounding, r: u128) -> bool {
     r == sqrt_ref(n, m)
 }
 const NEAREST: [Rounding; 3] = [NearestTiesAway, NearestTiesEven, NearestTiesUp];
@@ -779,7 +779,7 @@ fn fx_sqrt_chk<const F: u32>() {
             }
             let r = got.expect("non-negative").raw();
             assert!(
-                r >= 0 && is_rounded_sqrt((a as u128) << F, m, r as u128),
+                r >= 0 && matches_sqrt_ref((a as u128) << F, m, r as u128),
                 "F={F} a={a} {m:?} -> {r}"
             );
             assert!(r >= prev, "F={F} a={a} {m:?}: not monotonic");
@@ -815,7 +815,7 @@ fn dec_sqrt_chk<const D: u32>() {
             }
             let r = got.expect("non-negative").raw();
             assert!(
-                r >= 0 && is_rounded_sqrt(a as u128 * p10(D) as u128, m, r as u128),
+                r >= 0 && matches_sqrt_ref(a as u128 * p10(D) as u128, m, r as u128),
                 "D={D} a={a} {m:?} -> {r}"
             );
             assert!(r >= prev, "D={D} a={a} {m:?}: not monotonic");

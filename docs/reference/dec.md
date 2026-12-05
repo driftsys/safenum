@@ -78,3 +78,6 @@ between two decimals; convert to `Fx32`.
   character alphabet).
 - `compile_fail` doctests: `Dec32::<10>` cannot be built by `from_raw`,
   `checked_from_int`, `checked_rescale`, `checked_mul_to` or `parse`.
+- `checked_sqrt`: harnesses `dec2_sqrt_correctly_rounded` and `sqrt_total`, unit
+  test `sqrt_known_values`, oracle tests `sqrt_*`, grid test `grid_sqrt`,
+  exhaustive tests `sqrt_small_raws` and `sqrt_top_of_range`.
