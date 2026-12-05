@@ -53,6 +53,14 @@ kani:
 mutants:
     cargo mutants --no-shuffle --jobs 4
 
+# Build the book into target/book (needs mdbook).
+book:
+    mdbook build
+
+# Serve the book locally and rebuild on change.
+book-serve:
+    mdbook serve
+
 # Lint the shell scripts.
 shellcheck:
     shellcheck -x bootstrap .githooks/pre-push-gate.sh

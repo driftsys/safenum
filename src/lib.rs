@@ -62,7 +62,17 @@ pub use rounding::Rounding;
 #[path = "../proofs/mod.rs"]
 mod proofs;
 
-/// The README example, compiled and run as a doctest.
+/// The examples of the README and of the book, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
-struct ReadmeDoctests;
+#[doc = include_str!("../docs/README.md")]
+#[doc = include_str!("../docs/math/representation.md")]
+#[doc = include_str!("../docs/math/rounding.md")]
+#[doc = include_str!("../docs/math/division.md")]
+#[doc = include_str!("../docs/math/decimal.md")]
+#[doc = include_str!("../docs/math/binary.md")]
+#[doc = include_str!("../docs/math/conversions.md")]
+#[doc = include_str!("../docs/math/round-trip.md")]
+#[doc = include_str!("../docs/math/errors.md")]
+#[doc = include_str!("../docs/guide/choosing.md")]
+struct BookDoctests;

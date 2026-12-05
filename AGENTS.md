@@ -23,9 +23,13 @@ Rules that hold for every change:
 - A new or changed operation needs, in the same change: hand-computed unit tests
   in its module, an oracle test (`tests/oracle.rs`), a grid test over the
   parameter ranges (`tests/grid.rs`), a Kani harness (`proofs/mod.rs`), and its
-  entry in `docs/` (which names those tests).
+  entry in `docs/reference/` (which names those tests).
 - Add Kani harnesses per parameter combination actually used, not per possible
   combination.
+- `docs/` is an mdBook (`just book`). `docs/math/` states and proves the
+  properties; keep it in step with the code. Maths uses MathJax with the
+  delimiters `\\( \\)` and `\\[ \\]`; inside them avoid `\,`, `\{`, `\|` and
+  `*`, which Markdown consumes. Rust blocks in the book are doctests.
 
 ## Build commands
 
@@ -35,6 +39,7 @@ just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
+just book       # build the book into target/book (needs mdbook)
 just verify     # commit-message lint + full gate — run before opening a PR
 just release    # git-std bump (changelog + tag) on a clean, CI-green main
 ```

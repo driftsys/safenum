@@ -1,0 +1,79 @@
+# How the claims are checked
+
+The statements of this book are of two kinds. Some are theorems about integers,
+proved in the text. The others are claims that the code computes what the text
+defines. Those are checked by six independent means, and each reference page
+names the specific tests and proofs behind each operation.
+
+| Layer      | Where                 | What it establishes                                                                                                                  |
+| ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Unit       | `src/*.rs`            | Values worked out by hand: every mode, every sign, every tie, every edge of the range                                                |
+| Oracle     | `tests/oracle.rs`     | Random inputs against an exact 128-bit statement of each rounding mode                                                               |
+| Grid       | `tests/grid.rs`       | A second, independently written 128-bit reference, over every `D`, every `F` and the extreme combinations of three-format operations |
+| Exhaustive | `tests/exhaustive.rs` | Every input on small ranges: all 16-bit by 8-bit divisions, all short texts for the parser, a whole format for the round trip        |
+| Proof      | `proofs/mod.rs`       | Kani model checking: for chosen formats, a property holds for every 32-bit input                                                     |
+| Mutation   | `just mutants`        | Every single-token change to the source is detected by the tests                                                                     |
+
+## Two references, not one
+
+A test that compares the code with a copy of the code proves nothing. The oracle
+states what a correct answer is without computing it: a candidate quotient \\( q
+\\) is accepted for `Floor` when \\( q d \le n \lt (q + 1) d \\), and so on for
+each mode. The grid reference computes the answer with floor division on 128-bit
+integers. They were written separately and are compared with the library
+separately.
+
+## The theorems are tested too
+
+The round trip theorem and its mirror are checked on all 310 pairs \\( (D, F)
+\\), for every admissible pair of modes, on values around every power of two and
+of ten and on random values. The cases outside the conditions are checked to
+fail where the text says they fail.
+
+## What the proofs cover, and what they do not
+
+Kani proves a property for every input of one instantiation. It is run for the
+working formats (`Dec32<2>`, `Fx32<24>`, `Fx32<16>`), not for every format: the
+other formats rely on the tests.
+
+Proved for all inputs:
+
+- `div_round` never panics and is `None` exactly in the two stated cases (all
+  pairs of 64-bit integers).
+- The shift kernel equals the division kernel for every 64-bit dividend, every
+  shift and every mode.
+- Error bounds, saturation and monotonicity of both conversions; the round trip
+  for all thirty-six pairs of modes.
+- Exactness of the integer operations; error bound of the decimal product.
+- Absence of panic in every operation, including the parser on short texts.
+
+Not proved, tested only:
+
+- The **value** of a quotient with a run-time divisor (`checked_div`,
+  `checked_div_to`). A symbolic 64-bit division is beyond the solver. Kani
+  proves these functions cannot panic; their results are established by the
+  three test layers.
+- The definition of each mode at 64 bits. It is proved for 8-bit operands and
+  tested for 64-bit ones.
+
+## What is outside the claims
+
+- The range check on `D` and `F` happens when code is generated. `cargo build`
+  and `cargo test` report a bad parameter; `cargo check` alone does not.
+- The library has no opinion on units, on what a raw value means, or on which
+  mode a regulation requires. Those are the caller's.
+- Timing is not constant: `div_round` returns early on an exact quotient.
+
+## Running the checks
+
+```bash
+just build
+```
+
+```bash
+just kani
+```
+
+```bash
+just mutants
+```

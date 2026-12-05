@@ -1,0 +1,13 @@
+[book]
+title = "SafeNum"
+authors = ["driftsys"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+
+[output.html]
+mathjax-support = true
+git-repository-url = "https://github.com/driftsys/safenum"
+edit-url-template = "https://github.com/driftsys/safenum/edit/main/docs/{path}"

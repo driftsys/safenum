@@ -1,36 +1,87 @@
-# Operation specifications
+# SafeNum
 
-One page per group of operations: input domain, result, error bound, rounding,
-and the tests and Kani harnesses that check it. Harness names refer to
-[`proofs/mod.rs`](../proofs/mod.rs); tests to [`tests/`](../tests/).
+**Exact fixed-point arithmetic for safety-critical systems.**
 
-| Page                      | Operations                                                                                  |
-| ------------------------- | ------------------------------------------------------------------------------------------- |
-| [div_round](div_round.md) | `Rounding`, `div_round`, the internal kernels                                               |
-| [to_fx](to_fx.md)         | `Dec32<D>::checked_to_fx::<F>`, `saturating_to_fx::<F>`                                     |
-| [to_dec](to_dec.md)       | `Fx32<F>::checked_to_dec::<D>`, `saturating_to_dec::<D>`                                    |
-| [dec](dec.md)             | `Dec32<D>` arithmetic, compare, decimal multiply, `round_to_int`, rescale, display, parsing |
-| [fx](fx.md)               | `Fx32<F>` arithmetic, compare, multiply, divide, `round_to_int`, rescale                    |
+SafeNum is a small Rust library for quantities that are known to a fixed
+resolution: a speed in hundredths of km/h, a level in tenths of a percent, a
+gain in Q2.30. It stores them as integers, computes on them with integer
+arithmetic only, and makes every loss of precision an explicit, bounded, named
+step.
 
-Notation: `round(x, mode)` is the exact rational `x` rounded to an integer by
-`mode`; `sat(x)` clamps to `[i32::MIN, i32::MAX]`; `fit(x)` is `Some(x)` when
-`x` is in that range and `None` otherwise. A `saturating_` operation returns
-`sat(...)`, a `checked_` operation returns `fit(...)`.
+This book states what the library computes, as mathematics, and proves the
+properties it promises. The reference pages then give the exact contract of each
+operation and the tests and proofs that check it.
 
-Evidence comes in five layers. Each page names the specific items.
+## Why not floating point
 
-- **Unit tests** in `src/*.rs`: values worked out by hand, every tie and sign,
-  one column per rounding mode.
-- **`tests/oracle.rs`**: proptest against an exact `i128` definition of each
-  rounding mode, on a few parameter combinations.
-- **`tests/grid.rs`**: a second, independent `i128` reference over every `D`,
-  every `F` and the extreme combinations of the two- and three-parameter
-  operations, with error bounds, saturation direction and monotonicity asserted
-  on every sample.
-- **`tests/exhaustive.rs`**: full enumeration on small ranges.
-- **`proofs/mod.rs`**: Kani harnesses for the working pair `Dec32<2>` and
-  `Fx32<24>`. Kani proves each stated property for every input of that
-  instantiation; other instantiations rely on the tests.
+- **Decimal values are not representable.** 0.1 and 0.01 have no finite binary
+  expansion. A threshold of 130.00 km/h compared with a floating-point speed is
+  a comparison between two approximations.
+- **Rounding is implicit.** Every floating-point operation rounds, in a mode set
+  elsewhere, with an error that depends on the magnitude of the operands.
+  Nothing in the code shows where precision was lost or how much.
+- **Evidence is hard to produce.** The set of values is irregular, which makes
+  exhaustive testing and model checking impractical, and results can depend on
+  the compiler and the target.
+- **Small targets have no FPU.**
 
-An out-of-range `D` or `F` is rejected when code is generated: `cargo build` and
-`cargo test` report it, `cargo check` alone does not.
+A scaled integer has none of these problems: its values are evenly spaced, its
+exact operations are exact, and each of its rounding steps can be stated as a
+one-line formula with a one-line bound.
+
+## The design in five rules
+
+1. **Two types, two bases.** `Dec32<D>` is \\( r \cdot 10^{-D} \\) and `Fx32<F>`
+   is \\( r \cdot 2^{-F} \\), with \\( r \\) an `i32`. The scale is part of the
+   type; values of different formats cannot be mixed by accident.
+2. **No implicit change of base.** Crossing between decimal and binary is a
+   function call with a rounding mode and a documented error bound.
+3. **Every rounding is chosen by the caller.** Any operation that can round
+   takes a `Rounding` mode. There is no default.
+4. **Overflow is never silent.** An operation is `checked_` (returns `None`) or
+   `saturating_` (clamps). There are no arithmetic operators, so no call site
+   can overflow without saying how it handles it.
+5. **Nothing else.** No floating point, no `unsafe`, no allocation, no panic, no
+   dependency, `no_std`. All intermediates fit in 64 bits.
+
+## A first example
+
+```rust
+use safenum::{Dec32, Fx32, Rounding};
+
+// 12.34 as an exact decimal with two digits.
+let speed = Dec32::<2>::from_raw(1234);
+let limit: Dec32<2> = "130".parse().unwrap();
+assert!(speed < limit);
+
+// Cross to binary Q8.24 for a computation, then come back.
+let x: Fx32<24> = speed.saturating_to_fx(Rounding::NearestTiesEven);
+let half = Fx32::<24>::from_raw(1 << 23);
+let y = x.saturating_mul(half, Rounding::NearestTiesEven);
+let out: Dec32<2> = y.saturating_to_dec(Rounding::NearestTiesEven);
+assert_eq!(out.to_string(), "6.17");
+```
+
+## How to read this book
+
+**The mathematics** builds up from the definition of a format to the properties
+of a whole computation. Each chapter states its results as numbered properties
+with proofs, and can be read without the code.
+
+**Using the library** turns those results into a method for choosing formats and
+modes, and explains how the claims are verified.
+
+**Reference** has one page per group of operations: domain, result, error bound,
+failure cases, and the names of the tests and proofs behind them.
+
+## Notation
+
+| Symbol                                             | Meaning                                                               |
+| -------------------------------------------------- | --------------------------------------------------------------------- |
+| \\( r \\), \\( a \\), \\( b \\)                    | raw integers, as stored                                               |
+| \\( D \\), \\( F \\)                               | digits after the decimal point; bits after the binary point           |
+| \\( \lfloor x \rfloor \\), \\( \lceil x \rceil \\) | largest integer not above, smallest integer not below \\( x \\)       |
+| \\( \rho(x) \\)                                    | the exact number \\( x \\) rounded to an integer by the mode in force |
+| \\( \operatorname{fit}(x) \\)                      | `Some(x)` if \\( -2^{31} \le x \le 2^{31} - 1 \\), else `None`        |
+| \\( \operatorname{sat}(x) \\)                      | \\( x \\) clamped to that range                                       |
+| \\( m \mid n \\)                                   | \\( m \\) divides \\( n \\)                                           |

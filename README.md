@@ -82,8 +82,14 @@ a run-time value (`checked_div`, `checked_div_to`, `checked_div_int`) divide.
 | Proof      | `proofs/mod.rs`       | Kani, for the working pair `Dec32<2>` and `Fx32<24>`: no panic, saturation, monotonicity, error bounds, round trip                                                                                           |
 | Mutation   | `just mutants`        | every mutant of `src/` is caught by the tests                                                                                                                                                                |
 
-The specification pages live in [`docs/`](docs/), one per group of operations,
-each naming the tests and Kani harnesses behind its claims.
+## Documentation
+
+The [book](docs/README.md) states the mathematics: what a format is, the six
+rounding modes and their properties, the rounded division behind every
+operation, the error bound of each conversion, the round-trip theorem, and how
+errors add up through a computation. Its [reference part](docs/reference/) gives
+the contract of each operation and names the tests and Kani harnesses behind it.
+Build it with `just book`; every example in it is run by `cargo test`.
 
 ```bash
 just build   # the full local gate
