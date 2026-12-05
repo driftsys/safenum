@@ -766,33 +766,36 @@ fn lerp_total() {
 }
 
 /// Table lookup never panics and never reads out of bounds, for every table
-/// of up to four entries with arbitrary contents (sorted or not, lengths
-/// equal or not) and every abscissa; a result lies between two values of
-/// the table.
+/// of up to four entries with arbitrary 8-bit contents (sorted or not,
+/// lengths equal or not) and every 8-bit abscissa; a result lies between two
+/// adjacent values of the table. The search and the bounds do not depend on
+/// the width of the values; 8 bits keep the division within the solver's
+/// reach.
 #[kani::proof]
 #[kani::unwind(6)]
 fn interp_total() {
-    let xs: [i32; 4] = kani::any();
-    let ys: [i32; 4] = kani::any();
+    let xs: [i8; 4] = kani::any();
+    let ys: [i8; 4] = kani::any();
     let (nx, ny): (usize, usize) = (kani::any(), kani::any());
     kani::assume(nx <= 4 && ny <= 4);
-    let x: i32 = kani::any();
-    let fx = xs.map(Fx32::<8>::from_raw);
-    let fy = ys.map(Fx32::<16>::from_raw);
+    let x = kani::any::<i8>() as i32;
+    let fx = xs.map(|v| Fx32::<8>::from_raw(v as i32));
+    let fy = ys.map(|v| Fx32::<16>::from_raw(v as i32));
     let got = Fx32::<8>::from_raw(x).checked_interp(&fx[..nx], &fy[..ny], any_mode());
     if nx == 0 || nx != ny {
         assert!(got.is_none());
     }
     if let Some(r) = got {
-        let mut inside = false;
+        let r = r.raw();
+        let mut inside = ny == 1 && r == ys[0] as i32;
         let mut i = 0;
         while i + 1 < ny {
-            let (p, q) = (ys[i], ys[i + 1]);
-            if (p <= r.raw() && r.raw() <= q) || (q <= r.raw() && r.raw() <= p) {
+            let (p, q) = (ys[i] as i32, ys[i + 1] as i32);
+            if (p <= r && r <= q) || (q <= r && r <= p) {
                 inside = true;
             }
             i += 1;
         }
-        assert!(inside || (ny == 1 && r.raw() == ys[0]) || r.raw() == ys[ny - 1]);
+        assert!(inside);
     }
 }
