@@ -2,7 +2,7 @@
 //! every sign combination and every tie, before trusting it on 64 bits.
 
 mod common;
-use common::{MODES, exact_round, fit, is_rounded_quotient, parse_ref, sat};
+use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
@@ -261,5 +261,67 @@ fn parse_short_texts() {
             parse_ref(t, 9),
             "{t:?}"
         );
+    }
+}
+
+/// Every raw value below 2^18 in four formats, every mode: the definition,
+/// and the result never decreases as the input grows.
+#[test]
+fn sqrt_small_raws() {
+    for mode in MODES {
+        let mut prev = [0i32; 4];
+        for raw in 0i32..1 << 18 {
+            let got = [
+                (
+                    Fx32::<0>::from_raw(raw).checked_sqrt(mode).map(|x| x.raw()),
+                    (raw as u128),
+                ),
+                (
+                    Fx32::<7>::from_raw(raw).checked_sqrt(mode).map(|x| x.raw()),
+                    (raw as u128) << 7,
+                ),
+                (
+                    Fx32::<30>::from_raw(raw)
+                        .checked_sqrt(mode)
+                        .map(|x| x.raw()),
+                    (raw as u128) << 30,
+                ),
+                (
+                    Dec32::<3>::from_raw(raw)
+                        .checked_sqrt(mode)
+                        .map(|x| x.raw()),
+                    raw as u128 * 1000,
+                ),
+            ];
+            for (i, (r, n)) in got.into_iter().enumerate() {
+                let r = r.expect("non-negative");
+                assert!(
+                    r >= 0 && is_rounded_sqrt(n, mode, r as u128),
+                    "#{i} {raw} {mode:?} -> {r}"
+                );
+                assert!(r >= prev[i], "#{i} {raw} {mode:?}: not monotonic");
+                prev[i] = r;
+            }
+        }
+    }
+}
+
+/// The top of the range: the largest inputs of the widest radicands, where
+/// the rounded-up root is closest to the i32 limit.
+#[test]
+fn sqrt_top_of_range() {
+    for mode in MODES {
+        for raw in i32::MAX - 100_000..=i32::MAX {
+            let r = Fx32::<30>::from_raw(raw)
+                .checked_sqrt(mode)
+                .expect("non-negative")
+                .raw();
+            assert!(r > 0 && is_rounded_sqrt((raw as u128) << 30, mode, r as u128));
+            let r = Dec32::<9>::from_raw(raw)
+                .checked_sqrt(mode)
+                .expect("non-negative")
+                .raw();
+            assert!(r > 0 && is_rounded_sqrt(raw as u128 * 1_000_000_000, mode, r as u128));
+        }
     }
 }

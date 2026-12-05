@@ -177,6 +177,44 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
     if up { q + 1 } else { q }
 }
 
+/// Integer square root with remainder: the largest `q` with `q * q <= n`,
+/// and `n - q * q` (which is at most `2 * q`).
+///
+/// Digit-by-digit method: 32 iterations whatever `n`, no division and no
+/// multiplication.
+pub(crate) const fn isqrt_rem(n: u64) -> (u64, u64) {
+    let mut rem = n;
+    let mut q = 0u64;
+    let mut bit = 1u64 << 62;
+    while bit != 0 {
+        let t = q + bit;
+        q >>= 1;
+        if rem >= t {
+            rem -= t;
+            q += bit;
+        }
+        bit >>= 2;
+    }
+    (q, rem)
+}
+
+/// The square root of `n`, rounded per `mode`.
+///
+/// With `q = floor(sqrt(n))` and `rem = n - q^2`: the root is exact when
+/// `rem == 0`, and above the midpoint `q + 1/2` exactly when `rem > q`
+/// (`(q + 1/2)^2 = q^2 + q + 1/4` and `n` is an integer). The root of an
+/// integer is never exactly on a midpoint, so the three nearest modes agree.
+/// The result is at most `2^32`.
+pub(crate) const fn sqrt_round(n: u64, mode: Rounding) -> u64 {
+    let (q, rem) = isqrt_rem(n);
+    let up = match mode {
+        Rounding::Floor | Rounding::Trunc => false,
+        Rounding::Ceil => rem != 0,
+        _ => rem > q,
+    };
+    q + up as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +236,71 @@ mod tests {
         for &(n, d, want) in table {
             for (mode, want) in MODES.into_iter().zip(want) {
                 assert_eq!(div_round(n, d, mode), Some(want), "{n} / {d} {mode:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn isqrt_rem_table() {
+        for (n, q, rem) in [
+            (0u64, 0u64, 0u64),
+            (1, 1, 0),
+            (2, 1, 1),
+            (3, 1, 2),
+            (4, 2, 0),
+            (8, 2, 4),
+            (9, 3, 0),
+            (99, 9, 18),
+            (100, 10, 0),
+            (1 << 62, 1 << 31, 0),
+            ((1 << 62) - 1, (1 << 31) - 1, (1 << 32) - 2),
+            (u64::MAX, u32::MAX as u64, 2 * u32::MAX as u64),
+        ] {
+            assert_eq!(isqrt_rem(n), (q, rem), "{n}");
+        }
+    }
+
+    /// Every n below 2^16 against the definition.
+    #[test]
+    fn isqrt_rem_small() {
+        for n in 0u64..1 << 16 {
+            let (q, rem) = isqrt_rem(n);
+            assert!(q * q <= n && n < (q + 1) * (q + 1), "{n}");
+            assert_eq!(rem, n - q * q, "{n}");
+        }
+    }
+
+    #[test]
+    fn sqrt_round_table() {
+        // Columns follow MODES: Floor, Ceil, Trunc, then the nearest modes.
+        for (n, want) in [
+            (0u64, [0u64, 0, 0, 0, 0, 0]),
+            (1, [1, 1, 1, 1, 1, 1]),
+            // sqrt(2) = 1.41: below the midpoint.
+            (2, [1, 2, 1, 1, 1, 1]),
+            // sqrt(3) = 1.73: above the midpoint.
+            (3, [1, 2, 1, 2, 2, 2]),
+            (4, [2, 2, 2, 2, 2, 2]),
+            // 2.5^2 = 6.25: 6 is just below the midpoint, 7 just above.
+            (6, [2, 3, 2, 2, 2, 2]),
+            (7, [2, 3, 2, 3, 3, 3]),
+            // 99.5^2 = 9900.25.
+            (9900, [99, 100, 99, 99, 99, 99]),
+            (9901, [99, 100, 99, 100, 100, 100]),
+            (
+                u64::MAX,
+                [
+                    u32::MAX as u64,
+                    1 << 32,
+                    u32::MAX as u64,
+                    1 << 32,
+                    1 << 32,
+                    1 << 32,
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(sqrt_round(n, mode), want, "{n} {mode:?}");
             }
         }
     }

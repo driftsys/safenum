@@ -2,7 +2,7 @@ use core::fmt;
 
 use crate::{
     Fx32, Rounding,
-    convert::{div_round, div_round_pos, fits_i32, sat_i32},
+    convert::{div_round, div_round_pos, fits_i32, sat_i32, sqrt_round},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -141,6 +141,35 @@ impl<const D: u32> Dec32<D> {
             Some(v) if v >= i32::MIN as i64 && v <= i32::MAX as i64 => Some(Self(v as i32)),
             _ => None,
         }
+    }
+
+    /// The square root, correctly rounded per `mode`. `None` for a negative
+    /// value; never fails otherwise, since the root of a representable value
+    /// is representable.
+    ///
+    /// The result is the true root rounded once: `Floor` and `Trunc` give the
+    /// largest value not above it, `Ceil` the smallest not below it, and the
+    /// three nearest modes agree, because a root is never exactly half-way
+    /// between two values.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let two: Dec32<4> = "2".parse().unwrap();
+    /// assert_eq!(two.checked_sqrt(Rounding::Floor).unwrap().to_string(), "1.4142");
+    /// assert_eq!(two.checked_sqrt(Rounding::Ceil).unwrap().to_string(), "1.4143");
+    /// let x: Dec32<2> = "-0.01".parse().unwrap();
+    /// assert_eq!(x.checked_sqrt(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_sqrt(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if self.0 < 0 {
+            return None;
+        }
+        // raw < 2^31 and SCALE <= 10^9: the radicand is below 2^61, its root
+        // below 2^31 even when rounded up.
+        Some(Self(
+            sqrt_round(self.0 as u64 * Self::SCALE as u64, mode) as i32
+        ))
     }
 
     /// Round to an integer number of units (for display), per `mode`.
@@ -433,6 +462,58 @@ mod tests {
     type D2 = Dec32<2>;
     const fn d2(raw: i32) -> D2 {
         D2::from_raw(raw)
+    }
+
+    #[test]
+    fn sqrt_known_values() {
+        // Columns: Floor, Ceil, Trunc, NearestTiesAway, NearestTiesEven,
+        // NearestTiesUp. Two digits: sqrt(2) = 1.4142, sqrt(3) = 1.7320,
+        // sqrt(0.25) = 0.5, sqrt(0.01) = 0.1.
+        let modes = [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ];
+        for (raw, want) in [
+            (0, [0; 6]),
+            (100, [100; 6]),
+            (400, [200; 6]),
+            (25, [50; 6]),
+            (1, [10; 6]),
+            (200, [141, 142, 141, 141, 141, 141]),
+            (300, [173, 174, 173, 173, 173, 173]),
+            // sqrt(0.08) = 0.2828: nearer 0.28. sqrt(0.07) = 0.2646: nearer 0.26.
+            (8, [28, 29, 28, 28, 28, 28]),
+            (7, [26, 27, 26, 26, 26, 26]),
+            // sqrt(0.03) = 0.1732, sqrt(0.24) = 0.4899: above the midpoint.
+            (3, [17, 18, 17, 17, 17, 17]),
+            (24, [48, 49, 48, 49, 49, 49]),
+            // sqrt(21474836.47) = 4634.0950.
+            (
+                i32::MAX,
+                [463_409, 463_410, 463_409, 463_410, 463_410, 463_410],
+            ),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(d2(raw).checked_sqrt(mode), Some(d2(want)), "{raw} {mode:?}");
+            }
+        }
+        for mode in modes {
+            assert_eq!(d2(-1).checked_sqrt(mode), None);
+            assert_eq!(d2(i32::MIN).checked_sqrt(mode), None);
+            assert_eq!(
+                Dec32::<0>::from_raw(144).checked_sqrt(mode).map(Dec32::raw),
+                Some(12)
+            );
+            assert_eq!(Dec32::<9>::ONE.checked_sqrt(mode), Some(Dec32::<9>::ONE));
+        }
+        // The largest result: sqrt(2.147483647) with nine digits = 1.4654295093.
+        let top = Dec32::<9>::from_raw(i32::MAX);
+        assert_eq!(top.checked_sqrt(Floor).map(Dec32::raw), Some(1_465_429_509));
+        assert_eq!(top.checked_sqrt(Ceil).map(Dec32::raw), Some(1_465_429_510));
     }
 
     #[test]

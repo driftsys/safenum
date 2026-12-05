@@ -17,6 +17,23 @@ const MODES: [Rounding; 6] = [
     NearestTiesEven,
     NearestTiesUp,
 ];
+/// Reference square root: the floor by bisection, then the mode.
+fn sqrt_ref(n: u128, m: Rounding) -> u128 {
+    let (mut lo, mut hi) = (0u128, 1u128 << 33);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if mid * mid <= n { lo = mid } else { hi = mid }
+    }
+    match m {
+        Floor | Trunc => lo,
+        Ceil => lo + u128::from(lo * lo != n),
+        // Above the midpoint lo + 1/2 when n > lo^2 + lo.
+        _ => lo + u128::from(n > lo * lo + lo),
+    }
+}
+fn is_rounded_sqrt(n: u128, m: Rounding, r: u128) -> bool {
+    r == sqrt_ref(n, m)
+}
 const NEAREST: [Rounding; 3] = [NearestTiesAway, NearestTiesEven, NearestTiesUp];
 
 fn rnd(n: i128, d: i128, m: Rounding) -> i128 {
@@ -746,6 +763,89 @@ fn grid_roundtrip_from_binary() {
         ],
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     );
+}
+/// Square root over the grid: `None` exactly for negatives, the definition
+/// otherwise, the root of a square exact in every mode, and order kept.
+fn fx_sqrt_chk<const F: u32>() {
+    let mut g = grid();
+    g.sort_unstable();
+    for m in MODES {
+        let mut prev = 0;
+        for &a in &g {
+            let got = Fx32::<F>::from_raw(a).checked_sqrt(m);
+            if a < 0 {
+                assert_eq!(got, None, "F={F} a={a} {m:?}");
+                continue;
+            }
+            let r = got.expect("non-negative").raw();
+            assert!(
+                r >= 0 && is_rounded_sqrt((a as u128) << F, m, r as u128),
+                "F={F} a={a} {m:?} -> {r}"
+            );
+            assert!(r >= prev, "F={F} a={a} {m:?}: not monotonic");
+            prev = r;
+        }
+    }
+    // A representable root comes back exactly, in every mode.
+    for r in [0i64, 1, 2, 3, 255, 1 << F, (1 << F) + 1, 46_340] {
+        let sq = (r * r) >> F;
+        if (sq << F) == r * r && sq <= i32::MAX as i64 {
+            for m in MODES {
+                assert_eq!(
+                    Fx32::<F>::from_raw(sq as i32)
+                        .checked_sqrt(m)
+                        .map(|x| x.raw() as i64),
+                    Some(r),
+                    "F={F} r={r} {m:?}"
+                );
+            }
+        }
+    }
+}
+fn dec_sqrt_chk<const D: u32>() {
+    let mut g = grid();
+    g.sort_unstable();
+    for m in MODES {
+        let mut prev = 0;
+        for &a in &g {
+            let got = Dec32::<D>::from_raw(a).checked_sqrt(m);
+            if a < 0 {
+                assert_eq!(got, None, "D={D} a={a} {m:?}");
+                continue;
+            }
+            let r = got.expect("non-negative").raw();
+            assert!(
+                r >= 0 && is_rounded_sqrt(a as u128 * p10(D) as u128, m, r as u128),
+                "D={D} a={a} {m:?} -> {r}"
+            );
+            assert!(r >= prev, "D={D} a={a} {m:?}: not monotonic");
+            prev = r;
+        }
+    }
+    for r in [0i128, 1, 2, 3, 255, p10(D), p10(D) + 1, 46_340] {
+        if (r * r) % p10(D) == 0 && r * r / p10(D) <= i32::MAX as i128 {
+            for m in MODES {
+                assert_eq!(
+                    Dec32::<D>::from_raw((r * r / p10(D)) as i32)
+                        .checked_sqrt(m)
+                        .map(|x| x.raw() as i128),
+                    Some(r),
+                    "D={D} r={r} {m:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn grid_sqrt() {
+    each!(
+        fx_sqrt_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_sqrt_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
 #[test]
 fn grid_fx_ops() {

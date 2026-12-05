@@ -6,8 +6,8 @@ standard at a reasonable cost. This chapter states what they are held to
 instead. It is written before the functions: every function added to the library
 is built and checked against it, and gets a page that derives its own error.
 
-> **Status.** No function of this chapter is in release 0.1. The contract below
-> is the specification they are being written to.
+> **Status.** No function of this chapter is in release 0.1. The first one
+> written under the contract is the [square root](sqrt.md).
 
 ## Notation
 

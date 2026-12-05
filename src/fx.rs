@@ -1,6 +1,6 @@
 use crate::{
     Dec32, Rounding,
-    convert::{div_round, fits_i32, sat_i32, shr_round},
+    convert::{div_round, fits_i32, sat_i32, shr_round, sqrt_round},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -290,6 +290,33 @@ impl<const F: u32> Fx32<F> {
         }
     }
 
+    /// The square root, correctly rounded per `mode`. `None` for a negative
+    /// value; never fails otherwise, since the root of a representable value
+    /// is representable.
+    ///
+    /// The result is the true root rounded once: `Floor` and `Trunc` give the
+    /// largest value not above it, `Ceil` the smallest not below it, and the
+    /// three nearest modes agree, because a root is never exactly half-way
+    /// between two values.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let two = Fx32::<16>::checked_from_int(2).unwrap();
+    /// // sqrt(2) = 1.41421356... = 92681.9 / 2^16
+    /// assert_eq!(two.checked_sqrt(Rounding::Floor).unwrap().raw(), 92_681);
+    /// assert_eq!(two.checked_sqrt(Rounding::NearestTiesEven).unwrap().raw(), 92_682);
+    /// assert_eq!(Fx32::<16>::from_raw(-1).checked_sqrt(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_sqrt(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if self.0 < 0 {
+            return None;
+        }
+        // raw < 2^31 and F <= 30: the radicand is below 2^61, its root below
+        // 2^31 even when rounded up.
+        Some(Self(sqrt_round((self.0 as u64) << F, mode) as i32))
+    }
+
     /// Round to an integer per `mode`. Never fails: the magnitude of the
     /// result cannot exceed that of `raw`.
     #[inline]
@@ -403,6 +430,71 @@ mod tests {
     }
     const ONE: i32 = 1 << 24;
     const HALF: i32 = 1 << 23;
+
+    #[test]
+    fn sqrt_known_values() {
+        // Columns follow MODES: Floor, Ceil, Trunc, then the nearest modes.
+        // Q16.16: sqrt(2) = 92681.90, sqrt(3) = 113511.68, sqrt(0.25) = 0.5.
+        for (raw, want) in [
+            (0, [0; 6]),
+            (1 << 16, [1 << 16; 6]),
+            (4 << 16, [2 << 16; 6]),
+            (1 << 14, [1 << 15; 6]),
+            (2 << 16, [92_681, 92_682, 92_681, 92_682, 92_682, 92_682]),
+            (
+                3 << 16,
+                [113_511, 113_512, 113_511, 113_512, 113_512, 113_512],
+            ),
+            // One raw step: sqrt(2^-16) = 2^-8 exactly.
+            (1, [256; 6]),
+            // sqrt(32767.99998) = 181.0193358: 11863283.19 raw steps.
+            (
+                i32::MAX,
+                [
+                    11_863_283, 11_863_284, 11_863_283, 11_863_283, 11_863_283, 11_863_283,
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    q16(raw).checked_sqrt(mode),
+                    Some(q16(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        for mode in MODES {
+            assert_eq!(q16(-1).checked_sqrt(mode), None);
+            assert_eq!(q16(i32::MIN).checked_sqrt(mode), None);
+            // Fx32<0> is the integer square root; Fx32<30> the widest radicand.
+            assert_eq!(
+                Fx32::<0>::from_raw(144).checked_sqrt(mode).map(Fx32::raw),
+                Some(12)
+            );
+            assert_eq!(Fx32::<30>::ONE.checked_sqrt(mode), Some(Fx32::<30>::ONE));
+        }
+        // sqrt(2^31 - 1) = 46340.95.
+        assert_eq!(
+            Fx32::<0>::from_raw(i32::MAX)
+                .checked_sqrt(Floor)
+                .map(Fx32::raw),
+            Some(46_340)
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(i32::MAX)
+                .checked_sqrt(Ceil)
+                .map(Fx32::raw),
+            Some(46_341)
+        );
+        // The largest result: sqrt(2 - 2^-30) in Q2.30 = 1518500249.6 steps.
+        let top = Fx32::<30>::from_raw(i32::MAX);
+        assert_eq!(top.checked_sqrt(Floor).map(Fx32::raw), Some(1_518_500_249));
+        assert_eq!(top.checked_sqrt(Ceil).map(Fx32::raw), Some(1_518_500_250));
+        assert_eq!(
+            top.checked_sqrt(NearestTiesEven).map(Fx32::raw),
+            Some(1_518_500_250)
+        );
+    }
 
     #[test]
     fn constants() {

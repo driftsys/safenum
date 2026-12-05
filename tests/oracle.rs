@@ -2,7 +2,7 @@
 //! mathematically rounded value (saturated where the operation saturates).
 
 mod common;
-use common::{MODES, exact_round, fit, is_rounded_quotient, parse_ref, sat};
+use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding, div_round};
 
@@ -183,6 +183,44 @@ macro_rules! conversions {
 
 // The working pair (Dec32<2>, Fx32<24>), the general default, and the extremes
 // of the allowed parameter ranges.
+macro_rules! sqrt {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn fx(r in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_sqrt(m);
+                    if r < 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let got = got.expect("non-negative").raw();
+                        prop_assert!(got >= 0);
+                        prop_assert!(is_rounded_sqrt((r as u128) << $f, m, got as u128));
+                    }
+                }
+
+                #[test]
+                fn dec(r in raw(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_sqrt(m);
+                    if r < 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let got = got.expect("non-negative").raw();
+                        prop_assert!(got >= 0);
+                        prop_assert!(is_rounded_sqrt(r as u128 * 10u128.pow($d), m, got as u128));
+                    }
+                }
+            }
+        }
+    };
+}
+sqrt!(sqrt_dec2_fx24, 2, 24);
+sqrt!(sqrt_dec0_fx0, 0, 0);
+sqrt!(sqrt_dec9_fx30, 9, 30);
+sqrt!(sqrt_dec4_fx16, 4, 16);
+sqrt!(sqrt_dec1_fx1, 1, 1);
+
 conversions!(dec2_fx24, 2, 24);
 conversions!(dec2_fx16, 2, 16);
 conversions!(dec3_fx8, 3, 8);

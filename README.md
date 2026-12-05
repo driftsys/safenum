@@ -45,21 +45,21 @@ assert_eq!(out.raw(), 617); // 6.17
 
 ## What each type exposes
 
-| Item            | Operations                                                                                                                   |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `Dec32<D>`      | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                             |
-|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                 |
-|                 | `checked_mul_int`, `checked_div_int`, `checked_mul_to` (decimal by decimal, rounded once), `round_to_int`, `checked_rescale` |
-|                 | `Display`, `parse` (a `const fn`) and `FromStr`, exact in both directions                                                    |
-|                 | `checked_to_fx`, `saturating_to_fx`                                                                                          |
-| `Fx32<F>`       | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                             |
-|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                 |
-|                 | `checked_mul_int`, `checked_div_int`, `checked_mul`, `saturating_mul`, `checked_div`, `round_to_int`, `checked_rescale`      |
-|                 | `checked_mul_to`, `saturating_mul_to`, `checked_div_to`: two formats in, a third out                                         |
-|                 | `checked_to_dec`, `saturating_to_dec`                                                                                        |
-| `Rounding`      | `Floor`, `Ceil`, `Trunc`, `NearestTiesAway`, `NearestTiesEven`, `NearestTiesUp`                                              |
-| `div_round`     | `i64` division rounded per mode, for every sign combination                                                                  |
-| `ParseDecError` | why `Dec32::parse` rejected a text: `Invalid`, `TooManyDigits`, `OutOfRange`                                                 |
+| Item            | Operations                                                                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dec32<D>`      | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                             |
+|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                 |
+|                 | `checked_mul_int`, `checked_div_int`, `checked_mul_to` (decimal by decimal, rounded once), `checked_sqrt`, `round_to_int`, `checked_rescale` |
+|                 | `Display`, `parse` (a `const fn`) and `FromStr`, exact in both directions                                                                    |
+|                 | `checked_to_fx`, `saturating_to_fx`                                                                                                          |
+| `Fx32<F>`       | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                             |
+|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                 |
+|                 | `checked_mul_int`, `checked_div_int`, `checked_mul`, `saturating_mul`, `checked_div`, `checked_sqrt`, `round_to_int`, `checked_rescale`      |
+|                 | `checked_mul_to`, `saturating_mul_to`, `checked_div_to`: two formats in, a third out                                                         |
+|                 | `checked_to_dec`, `saturating_to_dec`                                                                                                        |
+| `Rounding`      | `Floor`, `Ceil`, `Trunc`, `NearestTiesAway`, `NearestTiesEven`, `NearestTiesUp`                                                              |
+| `div_round`     | `i64` division rounded per mode, for every sign combination                                                                                  |
+| `ParseDecError` | why `Dec32::parse` rejected a text: `Invalid`, `TooManyDigits`, `OutOfRange`                                                                 |
 
 Naming rule: a `checked_` operation returns `None` when the result does not fit
 (or the divisor is zero); a `saturating_` operation clamps to the range of the

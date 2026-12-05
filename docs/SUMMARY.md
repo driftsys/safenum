@@ -13,6 +13,7 @@
 - [The round trip](math/round-trip.md)
 - [Error propagation](math/errors.md)
 - [Mathematical functions: the precision contract](math/functions.md)
+  - [The square root](math/sqrt.md)
 
 # Using the library
 
