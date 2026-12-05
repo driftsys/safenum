@@ -42,15 +42,20 @@ pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
 /// multiplication.
 #[inline]
 pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
-    // d > 0, so `/` cannot overflow, and |t * d| <= |n|.
+    // d > 0, so neither `/` nor `%` can overflow. The pair compiles to one
+    // division (and stays cheap for the model checker, unlike n - t * d).
     let t = n / d; // truncated quotient
-    let rem = n - t * d; // same sign as n, |rem| < d
+    let rem = n % d; // same sign as n, |rem| < d
     if rem == 0 {
         return t;
     }
     // Floor quotient q and remainder r in (0, d). rem != 0 implies d >= 2,
     // so |t| <= 2^62 and neither t - 1 nor q + 1 can overflow.
-    let (q, r) = if rem < 0 { (t - 1, rem + d) } else { (t, rem) };
+    let (q, r) = if rem.is_negative() {
+        (t - 1, rem + d)
+    } else {
+        (t, rem)
+    };
     match mode {
         Rounding::Floor => q,
         Rounding::Trunc => t,
@@ -84,7 +89,7 @@ pub(crate) const fn shr_round(n: i64, k: u32, mode: Rounding) -> i64 {
     match mode {
         Rounding::Floor => q,
         Rounding::Trunc => {
-            if n < 0 {
+            if n.is_negative() {
                 q + 1
             } else {
                 q

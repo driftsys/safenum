@@ -160,11 +160,13 @@ impl<const F: u32> Fx32<F> {
         let bits = F + G;
         if OUT <= bits {
             Fx32(sat_i32(shr_round(prod, bits - OUT, mode)))
-        } else if prod > i32::MAX as i64 {
+        } else if !fits_i32(prod) {
             // Shifting left by at least one bit only moves further out.
-            Fx32(i32::MAX)
-        } else if prod < i32::MIN as i64 {
-            Fx32(i32::MIN)
+            Fx32(if prod.is_negative() {
+                i32::MIN
+            } else {
+                i32::MAX
+            })
         } else {
             // |prod| <= 2^31 and the shift is at most 30: within 2^61.
             Fx32(sat_i32(prod << (OUT - bits)))
