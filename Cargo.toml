@@ -2,10 +2,19 @@
 name = "safenum"
 version = "0.0.1"
 edition = "2024"
-description = "Exact fixed-point arithmetic for safety-critical systems (placeholder release; no API yet)"
+description = "Exact fixed-point arithmetic for safety-critical systems: decimal and binary scales, explicit bounded conversions"
 license = "MIT"
 repository = "https://github.com/driftsys/safenum"
 homepage = "https://github.com/driftsys/safenum"
 keywords = ["fixed-point", "no-std", "safety", "embedded"]
 categories = ["no-std", "mathematics", "embedded"]
 readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
