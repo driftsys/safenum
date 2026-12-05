@@ -1,0 +1,28 @@
+# Summary
+
+[Introduction](README.md)
+
+# The mathematics
+
+- [Numbers as scaled integers](math/representation.md)
+- [Rounding](math/rounding.md)
+- [Rounded division](math/division.md)
+- [Decimal arithmetic](math/decimal.md)
+- [Binary arithmetic](math/binary.md)
+- [Conversions between decimal and binary](math/conversions.md)
+- [The round trip](math/round-trip.md)
+- [Error propagation](math/errors.md)
+
+# Using the library
+
+- [Choosing a format](guide/choosing.md)
+- [How the claims are checked](guide/verification.md)
+
+# Reference
+
+- [Operation specifications](reference/README.md)
+  - [Rounding and div_round](reference/div_round.md)
+  - [Dec32](reference/dec.md)
+  - [Fx32](reference/fx.md)
+  - [Decimal to binary](reference/to_fx.md)
+  - [Binary to decimal](reference/to_dec.md)
