@@ -12,6 +12,7 @@
 - [Conversions between decimal and binary](math/conversions.md)
 - [The round trip](math/round-trip.md)
 - [Error propagation](math/errors.md)
+- [Mathematical functions: the precision contract](math/functions.md)
 
 # Using the library
 
