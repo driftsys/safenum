@@ -201,8 +201,9 @@ fn fx_display_bound() {
     // 30 fractional bits into nine digits: err in units of 10^-9 * 2^-30.
     let shown = Fx32::<30>::from_raw(raw).display::<9>(mode).scaled();
     let exact = (raw as i64) * 1_000_000_000;
-    let err = (shown as i128) * (1 << 30) - exact as i128;
-    let step = 1i128 << 30;
+    // |shown| <= 2 * 10^9 + 1, so the shift stays within 2^62.
+    let err = (shown << 30) - exact;
+    let step = 1i64 << 30;
     match mode {
         Rounding::Floor => assert!(-step < err && err <= 0),
         Rounding::Ceil => assert!(0 <= err && err < step),
