@@ -96,8 +96,8 @@ The argument is counted in quarter turns:
    2^{-62} \\) of a step: a lower end, a best value and an upper end of the
    magnitude. `Floor` rounds the lower end down, `Ceil` rounds the upper end up
    and a nearest mode rounds the best value, after the mode is mirrored for a
-   negative result. The correction is positive: its lower end is kept at one
-   unit at least, so the upper end is strictly below an exact leading term.
+   negative result. The correction is positive, so the upper end is at most the
+   leading term.
 
 ## The derivation
 
@@ -115,19 +115,22 @@ argument were within \\( 2^{-97} \\) quarter turn of a multiple of \\( \pi / 2
 \\). The closest approach of a raw value to a non-zero multiple of \\( \pi / 2
 \\), over the 41 formats, is \\( \lvert g \rvert = 2^{-36.2} \\) (`Fx32<24>` to
 `Fx32<26>`; the raw value 395 303 839 in `Fx32<24>` is \\( 15 \pi / 2 \\) within
-\\( 2^{-36.5} \\)). The closest raw value of each format is found with the
-continued fraction of \\( 2 / (\pi S) \\) and listed in the unit tests. So the
-sign of \\( g \\), and with it the sign of the result, is always the true one.
+\\( 2^{-35.5} \\) radian). The closest raw value of each format is found with
+the continued fraction of \\( 2 / (\pi S) \\) and listed in the unit tests. So
+the sign of \\( g \\), and with it the sign of the result, is always the true
+one.
 
 **The polynomials.** The first term left out is \\( (\pi / 2)^{22} z^{10} / 22!
 < 2^{-75} \\) for the cosine and \\( (\pi / 2)^{20} z^{9} / 21! < 2^{-70} \\)
 for the sine: below \\( 2^{-8} \\) of a unit of the polynomial, \\( 2^{-62} \\).
 The coefficients are rounded to that unit and each Horner step truncates one
 product; the steps are scaled by \\( z \le 1/4 \\), so the sum of these errors
-is below \\( (1 + 1/2)(1 + 1/4 + 1/16 + \dots) = 2 \\) units. No step
-underflows: each coefficient is more than a quarter of the next partial sum (a
-proof harness checks this for every \\( z \\)). \\( B \ge 1.17 \\) and \\( A \ge
-0.39 \\): the relative error is below \\( 2^{-61.2} \\) and \\( 2^{-59.6} \\).
+is below \\( (1 + 1/2)(1 + 1/4 + 1/16 + \dots) = 2 \\) units; the truncation of
+\\( z \\) to \\( 2^{-64} \\) and the term left out bring it to 2.1. No step
+underflows: the coefficients decrease, so a partial sum is at most its first
+coefficient and the product subtracted from the previous one is smaller (a proof
+harness checks this for every \\( z \\)). \\( B \ge 1.17 \\) and \\( A \ge 0.39
+\\): the relative error is below \\( 2^{-61.1} \\) and \\( 2^{-59.6} \\).
 
 **The correction.** \\( g \\) is truncated to 64 significant bits (relative
 error \\( 2^{-63} \\)) and \\( z \\) to the high half of its square (\\( 2^{-61}
@@ -135,7 +138,7 @@ error \\( 2^{-63} \\)) and \\( z \\) to the high half of its square (\\( 2^{-61}
 least \\( 2^{60.2} \\) for the cosine and \\( 2^{58.6} \\) for the sine. In all,
 the correction has a relative error below
 
-\\[ 2^{-61} + 2^{-61.2} + 2^{-60.2} < 2^{-59} \quad \text{(cosine)}, \qquad
+\\[ 2^{-61} + 2^{-61.1} + 2^{-60.2} < 2^{-59} \quad \text{(cosine)}, \qquad
 2^{-61} + 2^{-59.6} + 2^{-58.6} + 2^{-60.9} < 2^{-57.4} \quad \text{(sine)}, \\]
 
 the last term of the sine being the error of its leading term \\( b \\). The
@@ -144,7 +147,7 @@ takes \\( 2^{-56} \\) of the correction plus two units.
 
 **The leading term of the sine**, when it is not exact: the product of \\( g \\)
 (\\( 2^{-63} \\)) by \\( \pi / 2 \\) rounded to 64 bits (\\( 2^{-63.6} \\))
-keeps its high half, at least \\( 2^{61.6} \\): a relative error below \\(
+keeps its high half, at least \\( 2^{61.65} \\): a relative error below \\(
 2^{-60.9} \\). The shift truncates less than one unit and the reduction adds
 0.06. The code takes \\( 2^{-58} \\) of the term plus two units.
 
@@ -162,16 +165,16 @@ true one relative to one; the bound used is 32 units, \\( 2^{-57} S \\) steps:
 **The interval.** Its ends are the best value moved by the allowances above: \\(
 2^{-56} \\) of the correction, \\( 2^{-58} \\) of an inexact leading term, and
 four units. The largest case is the cosine, \\( 0.293 \cdot 2^{-56} S \\) steps
-on each side, so the width is below \\( 2^{-56.7} S \le 2^{-26.7} \\) steps,
-within \\( 2 \eta \\). Since the true magnitude is inside the interval, a
-directed mode never returns a value on the wrong side.
+on each side, so the width is below \\( 2^{-56.7} S \\) steps plus eight units,
+at most \\( 2^{-26.7} \\) step, within \\( 2 \eta \\). Since the true magnitude
+is inside the interval, a directed mode never returns a value on the wrong side.
 
-**The range.** The upper end is at most the leading term, less one unit when
-that term is exact. For the cosine the term is \\( S \\), so `Ceil` returns at
-most \\( S \\). For the sine with \\( q = 0 \\) the term is \\( \lvert a \rvert
-\\). With \\( q \ge 1 \\) the argument is above \\( \pi / 4 \\) and its sine is
-below it by more than \\( 0.07 S \\) steps, far more than the width of the
-interval.
+**The range.** The upper end is at most the leading term, plus the allowance of
+that term when it is inexact. For the cosine the term is \\( S \\), so `Ceil`
+returns at most \\( S \\). For the sine with \\( q = 0 \\) the term is \\(
+\lvert a \rvert \\). With \\( q \ge 1 \\) the argument is above \\( \pi / 4 \\)
+and its sine is below it by more than \\( 0.07 S \\) steps, far more than the
+width of the interval.
 
 ## Directed modes near a representable value
 
@@ -179,8 +182,8 @@ The contract allows a directed mode to return the next value outward when the
 true result lies within \\( 2\eta \\) of a representable value. The nearest
 modes are not concerned.
 
-**By chance, in the finest formats.** The interval is at most \\( 2^{-56.7} S
-\\) steps wide: \\( 2^{-26.7} \\) in `Fx32<30>`, \\( 2^{-40.7} \\) in
+**By chance, in the finest formats.** The interval is about \\( 2^{-56.7} S \\)
+steps wide at most: \\( 2^{-26.7} \\) in `Fx32<30>`, \\( 2^{-40.7} \\) in
 `Fx32<16>`. In `Fx32<30>` the cosine of the raw argument 791 898 973 is 794 722
 457.000 000 002 5 steps: `Floor` returns 794 722 456, a correct lower bound one
 step below the best one. In the other direction, the sine of the raw argument
@@ -203,19 +206,20 @@ derived bound):
 
 | Quantity                   | Derived bound | Measured worst case | Sample                                                                                                      |
 | -------------------------- | ------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Result, reduction included | 32 units      | 1.74 units          | every format: the raw values closest to a multiple of \\( \pi / 2 \\), fixed fractions of a turn, 80 random |
+| Result, reduction included | 32 units      | 1.00 unit           | every format: the raw values closest to a multiple of \\( \pi / 2 \\), fixed fractions of a turn, 80 random |
 | Width of the interval      | 64 units      | within              | the same sample                                                                                             |
 
-A unit is \\( 2^{-62} \\) relative to one. An error of 1.74 units is \\(
-2^{-31.2} \\) of a step in the finest format.
+A unit is \\( 2^{-62} \\) relative to one. An error of one unit is \\( 2^{-32}
+\\) of a step in the finest format.
 
 ## Cost
 
 Two 64-bit by 64-bit products for the reduction, one square, 9 or 10 products in
-the polynomial, and three to five more for the leading term and the correction;
-each is four 32-bit by 32-bit multiplications. There is no division and no loop
-that depends on the argument. The constants are eleven 128-bit inverses of \\(
-\pi \\), 19 coefficients and \\( \pi / 2 \\): 336 bytes.
+the polynomial, and for the leading term and the correction two more for the
+cosine, five or seven for the sine: 15 to 19 in all. Each is four 32-bit by
+32-bit multiplications. There is no division and no loop that depends on the
+argument. The constants are eleven 128-bit inverses of \\( \pi \\), 19
+coefficients and \\( \pi / 2 \\): 336 bytes.
 
 Monotonicity is not claimed for these functions.
 
@@ -240,5 +244,6 @@ Monotonicity is not claimed for these functions.
   one argument checked against each other.
 - Exhaustive test `trig_small_arguments`: every raw value of a range around
   zero, in small formats.
-- Kani harnesses `trig_poly_total`, `trig_reduce_total`, `trig_magnitude_total`
-  and `trig_zero`: see [Proofs and their limits](../guide/proofs.md).
+- Kani harnesses `trig_poly_total`, `trig_reduce_total`, `trig_magnitude_total`,
+  `trig_zero` and `trig_small_total`: see
+  [Proofs and their limits](../guide/proofs.md).

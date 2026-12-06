@@ -655,7 +655,7 @@ impl<const F: u32> Fx32<F> {
     /// ```
     /// use safenum::{Fx32, Rounding};
     /// let x = Fx32::<16>::checked_from_int(1).unwrap();
-    /// // sin(1) = 0.84147098..., that is 55146.5 steps.
+    /// // sin(1) = 0.84147098..., that is 55146.6 steps.
     /// assert_eq!(x.sin(Rounding::Floor).raw(), 55_146);
     /// assert_eq!(x.sin(Rounding::Ceil).raw(), 55_147);
     /// assert_eq!(Fx32::<16>::ZERO.sin(Rounding::Floor), Fx32::ZERO);

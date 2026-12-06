@@ -194,6 +194,6 @@ more digits are exact: there is no rounding inside them.
   tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
   test `grid_pow`; exhaustive test `pow_small_arguments`.
 - `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
-  `trig_magnitude_total`, `trig_zero`; unit tests `trig_known_values` and those
-  of `src/trig.rs`; oracle tests `trig_*`; grid test `grid_trig`; exhaustive
-  test `trig_small_arguments`.
+  `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
+  `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
+  test `grid_trig`; exhaustive test `trig_small_arguments`.

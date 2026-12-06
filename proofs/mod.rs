@@ -1451,6 +1451,23 @@ fn trig_zero() {
     assert!(fx_sin_cos(0, f, false, mode) == 0);
     assert!(fx_sin_cos(0, f, true, mode) == 1 << f);
     assert!(dec_sin_cos(0, d, false, mode) == 0);
+    assert!(dec_sin_cos(0, d, true, mode) == 10i32.pow(d as u32));
     assert!(Dec32::<2>::ZERO.cos(mode).raw() == 100);
     assert!(Fx32::<24>::ZERO.cos(mode).raw() == 1 << 24);
+}
+
+/// The sine and the cosine never panic and stay within one, for every
+/// 8-bit raw argument at the scale one, in binary and in decimal.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_small_total() {
+    let raw = kani::any::<i8>() as i32;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    let r = if kani::any() {
+        fx_sin_cos(raw, 0, cosine, mode)
+    } else {
+        dec_sin_cos(raw, 0, cosine, mode)
+    };
+    assert!(r >= -1 && r <= 1);
 }

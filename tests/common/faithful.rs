@@ -411,14 +411,15 @@ pub fn check_powi(
     powi_spec(raw, n, den).check(got, mode)
 }
 
-/// The bound of the sine and cosine, in steps: `2^-27` (`2^-57` of one, at
-/// the largest scale).
-pub const TRIG_ETA_LOG2: u32 = 27;
+/// The bound of the sine and cosine is `2^-57` of the scale, in steps:
+/// `2^-27` at the largest scale.
+pub const TRIG_ETA_LOG2: u32 = 57;
 
 /// Does `got` honour the contract of `sin` (or `cos`) for `raw / den`?
 ///
 /// * `sin(0) = 0` and `cos(0) = 1`, exactly;
-/// * elsewhere the result is faithful, with `eta = 2^-27`;
+/// * elsewhere the result is faithful, with `eta = 2^-57` of the scale,
+///   and never of the sign opposite to the true one;
 /// * the magnitude never exceeds one, nor, for the sine, that of the
 ///   argument.
 pub fn check_trig(
@@ -443,5 +444,10 @@ pub fn check_trig(
         return Err(format!("{got} is above the argument"));
     }
     let (negative, y) = sin_cos_ref(raw as i64, den, den, cosine);
-    check_faithful_signed(Some(got), negative, &y, mode, &pow2(TRIG_ETA_LOG2))
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    // The derived bound: 2^-57 of the scale.
+    let eta = Big::real(den).shr(TRIG_ETA_LOG2);
+    check_faithful_signed(Some(got), negative, &y, mode, &eta)
 }

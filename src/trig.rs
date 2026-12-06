@@ -95,11 +95,6 @@ const fn sat_sub(a: U128, b: U128) -> U128 {
     if a.lt(b) { ZERO } else { a.sub(b) }
 }
 
-/// `d`, or one unit when `d` is zero.
-const fn least(d: U128) -> U128 {
-    if d.lt(U128::ONE) { U128::ONE } else { d }
-}
-
 /// `c[0] - z (c[1] - z (c[2] - ...))` in units of 2^-62, for `z` in units
 /// of 2^-64, at most 2^62 (one quarter).
 pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
@@ -110,7 +105,8 @@ pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
         let Some(q) = at(c, n) else {
             return 0;
         };
-        // Each coefficient is more than a quarter of the next sum.
+        // The coefficients decrease, so h is at most the next one and the
+        // product, below h, cannot exceed q.
         h = q - U128::mul(h, z).hi;
     }
     h
@@ -149,11 +145,10 @@ pub(crate) const fn magnitude(
 ) -> (U128, U128, U128) {
     // g = gm * 2^-(64 + gs) and z = g^2 = zm * 2^-(64 + 2 gs), both to a
     // relative precision; z also in units of 2^-64 for the polynomial.
-    let gs = if g.hi != 0 {
-        g.hi.leading_zeros()
-    } else {
-        64 + g.lo.leading_zeros()
-    };
+    // The rest of a non-zero argument is above 2^-37 (the closest approach
+    // to a multiple of pi / 2), so its high word is never zero; if it were,
+    // the shifts below would still be total.
+    let gs = g.hi.leading_zeros();
     let gm = g.shl(gs).hi;
     let zm = U128::mul(gm, gm).hi;
     let z = match zm.checked_shr(2 * gs) {
@@ -193,8 +188,7 @@ pub(crate) const fn magnitude(
             base.mul_shr(U128 { hi: 0, lo: p }, 62).shr(2 * gs),
         )
     };
-    // delta is known to a relative 2^-56 and two units; it is positive, so
-    // its lower end is at least one unit.
+    // delta is known to a relative 2^-56 and two units.
     let err = U128 {
         hi: 0,
         lo: delta.shr(56).lo + 2,
@@ -205,8 +199,8 @@ pub(crate) const fn magnitude(
     };
     (
         sat_sub(base, delta.add(err).add(base_err)),
-        sat_sub(base, least(delta)),
-        sat_sub(base, least(sat_sub(delta, err))).add(base_err),
+        sat_sub(base, delta),
+        sat_sub(base, sat_sub(delta, err)).add(base_err),
     )
 }
 
@@ -247,7 +241,9 @@ const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: 
     let wide = match mode {
         Rounding::Floor | Rounding::Trunc => low,
         Rounding::Ceil => high,
-        _ => mid,
+        // The tie rule is applied to the magnitude, so that the sine stays
+        // odd in these modes. No true result is a tie.
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => mid,
     };
     // At most the scale.
     let r = wide.shr_round(62, mode).lo as i32;
@@ -400,11 +396,7 @@ mod tests {
         assert_eq!(negative, want_negative, "{what}");
         let at = |v: U128| big(v).shl(FRAC - 62);
         assert!(at(low).cmp(&y) != Ordering::Greater, "low {what}");
-        // The upper end is kept one unit below an exact leading term even
-        // when the correction is smaller than that: for the rounding only
-        // the strict inequality matters.
-        let unit = Big::from_u64(1).shl(FRAC - 62);
-        assert!(at(high).add(&unit).cmp(&y) != Ordering::Less, "high {what}");
+        assert!(at(high).cmp(&y) != Ordering::Less, "high {what}");
         // The interval is the stated allowance: 2^-56 of the scale, in
         // these units 64 times the scale, and a few units.
         let width = high.sub(low);
@@ -519,8 +511,8 @@ mod tests {
         // In 65536ths of a unit.
         let worst = worst.low_u128();
         assert!(worst < 32 << 16, "{worst}");
-        // Recorded in the book: 1.74 units.
-        assert!(worst > 111_000 && worst < 118_000, "{worst}");
+        // Recorded in the book: one unit.
+        assert!(worst > 62_000 && worst < 69_000, "{worst}");
     }
 
     #[test]

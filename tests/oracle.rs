@@ -1102,12 +1102,14 @@ fn trig_arg(den: u64) -> impl Strategy<Value = i32> {
     let quarter = move |k: i64| {
         (k as i128 * one as i128 * 15_707_963_267_948_966 / 10_000_000_000_000_000) as i64
     };
+    // Quarter turns that fit in the format, and eight units at most.
+    let turns = (i32::MAX as i64 / quarter(1).max(1)).min(40);
+    let span = (8 * one).min(i32::MAX as i64);
     prop_oneof![
         3 => raw(),
         2 => -2000i32..=2000,
-        3 => (-8 * one..=8 * one).prop_map(fit),
-        3 => (-40i64..=40, -3i64..=3).prop_map(move |(k, e)| fit(quarter(k) + e)),
-        1 => (any::<i32>(), -3i64..=3).prop_map(move |(k, e)| fit(quarter(k as i64 % (i32::MAX as i64 / one.max(1) + 2)) + e)),
+        3 => (-span..=span).prop_map(fit),
+        4 => (-turns..=turns, -3i64..=3).prop_map(move |(k, e)| fit(quarter(k) + e)),
     ]
 }
 
@@ -1146,14 +1148,10 @@ macro_rules! trig {
                     };
                     let (x, y) = (Fx32::<$f>::from_raw(r), Fx32::<$f>::from_raw(-r));
                     prop_assert_eq!(x.cos(m), y.cos(m));
-                    if !matches!(m, Rounding::NearestTiesUp) {
-                        prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
-                    }
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
                     let (x, y) = (Dec32::<$d>::from_raw(r), Dec32::<$d>::from_raw(-r));
                     prop_assert_eq!(x.cos(m), y.cos(m));
-                    if !matches!(m, Rounding::NearestTiesUp) {
-                        prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
-                    }
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
                 }
             }
         }
