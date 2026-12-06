@@ -230,6 +230,49 @@ impl<const F: u32> Fx32<F> {
         }
     }
 
+    /// The quotient `Fx32<F> / Fx32<G>` rounded per `mode` to `OUT`
+    /// fractional bits, before the range check. `None` on a zero divisor
+    /// only. A quotient too large for the 64-bit working is returned as
+    /// `i64::MAX` or `i64::MIN`, by its sign: it is far outside `i32`
+    /// either way. Such a value is a marker to range-check or clamp, not a
+    /// number to compute with.
+    const fn div_to_wide<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx32<G>,
+        mode: Rounding,
+    ) -> Option<i64> {
+        let () = Self::SCALE_OK;
+        let () = Fx32::<G>::SCALE_OK;
+        let () = Fx32::<OUT>::SCALE_OK;
+        if rhs.0 == 0 {
+            return None;
+        }
+        // raw_out = a * 2^(OUT + G - F) / b, with the exponent in -30..=60.
+        let up = OUT + G;
+        let quotient = if up >= F {
+            // If a * 2^e leaves i64 its magnitude is at least 2^63, and
+            // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
+            // (No exact quotient lies strictly between i32::MAX and
+            // i32::MAX + 1, nor just below i32::MIN, so here rounding never
+            // decides the range check.)
+            match (self.0 as i64).checked_mul(1i64 << (up - F)) {
+                Some(num) => div_round(num, rhs.0 as i64, mode),
+                None => None,
+            }
+        } else {
+            // |b| <= 2^31 and the shift is at most 30: within 2^61.
+            div_round(self.0 as i64, (rhs.0 as i64) << (F - up), mode)
+        };
+        match quotient {
+            Some(v) => Some(v),
+            // The divisor is not zero, so the quotient left i64 (the product
+            // above, or -2^63 / -1), which only the scaled numerator can do:
+            // a is not zero either. Its sign is that of a * b.
+            None if (self.0 ^ rhs.0) >= 0 => Some(i64::MAX),
+            None => Some(i64::MIN),
+        }
+    }
+
     /// Quotient of two formats into a third: `Fx32<F> / Fx32<G> -> Fx32<OUT>`,
     /// rounded per `mode`. `None` on a zero divisor or when the rounded
     /// quotient does not fit.
@@ -256,41 +299,67 @@ impl<const F: u32> Fx32<F> {
         rhs: Fx32<G>,
         mode: Rounding,
     ) -> Option<Fx32<OUT>> {
-        let () = Self::SCALE_OK;
-        let () = Fx32::<G>::SCALE_OK;
-        let () = Fx32::<OUT>::SCALE_OK;
-        // raw_out = a * 2^(OUT + G - F) / b, with the exponent in -30..=60.
-        let up = OUT + G;
-        let quotient = if up >= F {
-            // If a * 2^e leaves i64 its magnitude is at least 2^63, and
-            // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
-            // (No exact quotient lies strictly between i32::MAX and
-            // i32::MAX + 1, nor just below i32::MIN, so here rounding never
-            // decides the range check.)
-            match (self.0 as i64).checked_mul(1i64 << (up - F)) {
-                Some(num) => div_round(num, rhs.0 as i64, mode),
-                None => None,
-            }
-        } else {
-            // |b| <= 2^31 and the shift is at most 30: within 2^61.
-            div_round(self.0 as i64, (rhs.0 as i64) << (F - up), mode)
-        };
-        match quotient {
+        match self.div_to_wide::<G, OUT>(rhs, mode) {
             Some(v) if fits_i32(v) => Some(Fx32(v as i32)),
             _ => None,
+        }
+    }
+
+    /// Quotient of two formats into a third, rounded per `mode` and clamped
+    /// to the range of the result. `None` on a zero divisor only: a
+    /// quotient by zero has no value to clamp to.
+    ///
+    /// The exact quotient is rounded once, then clamped; a result equal to
+    /// `MIN` or `MAX` may stand for any quotient beyond it. See
+    /// [`Self::checked_div_to`] to be told instead.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let torque = Fx32::<8>::from_raw(300 << 8); // 300
+    /// let tiny = Fx32::<16>::from_raw(1); // 2^-16
+    /// let q: Option<Fx32<12>> = torque.saturating_div_to(tiny, Rounding::Floor);
+    /// assert_eq!(q, Some(Fx32::MAX)); // 300 * 2^16 does not fit Q20.12
+    /// let q: Option<Fx32<12>> = torque.saturating_div_to(Fx32::<16>::ZERO, Rounding::Floor);
+    /// assert_eq!(q, None);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 31 is out of range.
+    /// use safenum::{Fx32, Rounding};
+    /// let a = Fx32::<16>::ONE;
+    /// let _: Option<Fx32<31>> = a.saturating_div_to(Fx32::<16>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn saturating_div_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx32<G>,
+        mode: Rounding,
+    ) -> Option<Fx32<OUT>> {
+        match self.div_to_wide::<G, OUT>(rhs, mode) {
+            Some(v) => Some(Fx32(sat_i32(v))),
+            None => None,
         }
     }
 
     /// Quotient rounded per `mode`. `None` on a zero divisor or when the
     /// rounded quotient does not fit.
     pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
-        let () = Self::SCALE_OK;
-        // |a << F| <= 2^61: fits in i64.
-        let num = (self.0 as i64) << F;
-        match div_round(num, rhs.0 as i64, mode) {
-            Some(v) if fits_i32(v) => Some(Self(v as i32)),
-            _ => None,
-        }
+        self.checked_div_to::<F, F>(rhs, mode)
+    }
+
+    /// Quotient rounded per `mode` and clamped to `[MIN, MAX]`. `None` on a
+    /// zero divisor only.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// type Q16 = Fx32<16>;
+    /// let half = Q16::from_raw(1 << 15);
+    /// assert_eq!(Q16::ONE.saturating_div(half, Rounding::Floor), Some(Q16::from_raw(2 << 16)));
+    /// assert_eq!(Q16::MAX.saturating_div(half, Rounding::Floor), Some(Q16::MAX));
+    /// assert_eq!(Q16::MAX.saturating_div(half.checked_neg().unwrap(), Rounding::Floor), Some(Q16::MIN));
+    /// assert_eq!(Q16::ONE.saturating_div(Q16::ZERO, Rounding::Floor), None);
+    /// ```
+    pub const fn saturating_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        self.saturating_div_to::<F, F>(rhs, mode)
     }
 
     /// The square root, correctly rounded per `mode`. `None` for a negative
@@ -1830,6 +1899,91 @@ mod tests {
             let c: Option<Q16> = Q16::MIN.checked_div_to(q24(ONE), mode);
             assert_eq!(c, Some(Q16::MIN));
         }
+    }
+
+    #[test]
+    fn saturating_div_clamps() {
+        let tiny = Fx32::<30>::from_raw(1); // 2^-30
+        let neg_tiny = Fx32::<30>::from_raw(-1);
+        for mode in MODES {
+            // A zero divisor has no value to clamp to, whatever the dividend.
+            assert_eq!(q24(5).saturating_div(Q24::ZERO, mode), None);
+            assert_eq!(Q24::ZERO.saturating_div(Q24::ZERO, mode), None);
+            assert_eq!(Q24::MIN.saturating_div(Q24::ZERO, mode), None);
+            let c: Option<Q16> = q24(ONE).saturating_div_to(Q16::ZERO, mode);
+            assert_eq!(c, None);
+            // In range it is checked_div; out of range it is the end on the
+            // side of the sign of the quotient.
+            for (a, b, clamp) in [
+                (ONE, 3 * ONE, 0),
+                (-ONE, 3 * ONE, 0),
+                (0, -5, 0),
+                (i32::MIN, i32::MIN, 0),
+                (i32::MIN, ONE, 0),
+                (i32::MAX, ONE, 0),
+                (ONE, 1, i32::MAX),
+                (ONE, -1, i32::MIN),
+                (-ONE, 1, i32::MIN),
+                (-ONE, -1, i32::MAX),
+                (i32::MIN, -ONE, i32::MAX),
+                (i32::MAX, ONE - 1, i32::MAX),
+                (i32::MIN, ONE - 1, i32::MIN),
+            ] {
+                let got = q24(a).saturating_div(q24(b), mode);
+                let checked = q24(a).checked_div(q24(b), mode);
+                if clamp == 0 {
+                    assert!(checked.is_some(), "{a} / {b}");
+                    assert_eq!(got, checked, "{a} / {b} {mode:?}");
+                } else {
+                    assert_eq!(checked, None, "{a} / {b}");
+                    assert_eq!(got, Some(q24(clamp)), "{a} / {b} {mode:?}");
+                }
+                let to: Option<Q24> = q24(a).saturating_div_to(q24(b), mode);
+                assert_eq!(to, got);
+            }
+            // The numerator needs up to 2^91: clamped by the sign of the
+            // quotient, in the four sign combinations.
+            let sat = |a: i32, b: Fx32<30>| -> Option<Fx32<30>> {
+                Fx32::<0>::from_raw(a).saturating_div_to(b, mode)
+            };
+            assert_eq!(sat(i32::MAX, tiny), Some(Fx32::MAX));
+            assert_eq!(sat(i32::MIN, tiny), Some(Fx32::MIN));
+            assert_eq!(sat(i32::MAX, neg_tiny), Some(Fx32::MIN));
+            assert_eq!(sat(i32::MIN, neg_tiny), Some(Fx32::MAX));
+            // -8 * 2^60 is exactly i64::MIN, and i64::MIN / -1 does not exist.
+            assert_eq!(sat(-8, tiny), Some(Fx32::MIN));
+            assert_eq!(sat(-8, neg_tiny), Some(Fx32::MAX));
+            // Within i64 and beyond i32.
+            assert_eq!(sat(7, tiny), Some(Fx32::MAX));
+            assert_eq!(sat(-7, tiny), Some(Fx32::MIN));
+            assert_eq!(sat(7, neg_tiny), Some(Fx32::MIN));
+            assert_eq!(sat(-7, neg_tiny), Some(Fx32::MAX));
+            assert_eq!(sat(0, neg_tiny), Some(Fx32::ZERO));
+            // 1 / 2^-30 into one fractional bit is 2^31: one past MAX, and
+            // exactly MIN with the other sign.
+            let c: Option<Fx32<1>> = Fx32::<0>::ONE.saturating_div_to(tiny, mode);
+            assert_eq!(c, Some(Fx32::MAX));
+            let c: Option<Fx32<1>> = Fx32::<0>::from_raw(-1).saturating_div_to(tiny, mode);
+            assert_eq!(c, Some(Fx32::MIN));
+            // The divisor scaled up: Q2.30 by integers into integers.
+            let c: Option<Fx32<0>> = Fx32::<30>::MIN.saturating_div_to(Fx32::<0>::ONE, mode);
+            assert_eq!(c, Some(Fx32::from_raw(-2)));
+        }
+        // Integers: halves are ties. Columns as MODES.
+        for (a, b, want) in [
+            (1, 2, [0, 1, 0, 1, 0, 1]),
+            (-1, 2, [-1, 0, 0, -1, 0, 0]),
+            (3, -2, [-2, -1, -1, -2, -2, -1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let c = Fx32::<0>::from_raw(a).saturating_div(Fx32::from_raw(b), mode);
+                assert_eq!(c, Some(Fx32::from_raw(want)), "{a} / {b} {mode:?}");
+            }
+        }
+        // The rounding is that of checked_div_to: 1 / 3 into Q16.16.
+        let third = |mode| -> Option<Q16> { Q24::ONE.saturating_div_to(q24(3 * ONE), mode) };
+        assert_eq!(third(Floor), Some(q16(21_845)));
+        assert_eq!(third(Ceil), Some(q16(21_846)));
     }
 
     #[test]

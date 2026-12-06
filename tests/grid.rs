@@ -407,9 +407,19 @@ fn div_to_chk<const F: u32, const G: u32, const OUT: u32>() {
                 fits(e).then_some(e as i32)
             };
             assert_eq!(got, exp, "div_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}");
+            let clamped = Fx32::<F>::from_raw(a)
+                .saturating_div_to::<G, OUT>(Fx32::<G>::from_raw(b), m)
+                .map(|x| x.raw());
+            let exp = (b != 0).then(|| sat(rnd(a as i128 * p2(G + OUT), b as i128 * p2(F), m)));
+            assert_eq!(
+                clamped, exp,
+                "saturating_div_to F={F} G={G} OUT={OUT} a={a} b={b} {m:?}"
+            );
             if F == G && G == OUT {
                 let same = Fx32::<F>::from_raw(a).checked_div(Fx32::<F>::from_raw(b), m);
                 assert_eq!(got, same.map(|x| x.raw()));
+                let same = Fx32::<F>::from_raw(a).saturating_div(Fx32::<F>::from_raw(b), m);
+                assert_eq!(clamped, same.map(|x| x.raw()));
             }
         }
     }
@@ -432,6 +442,31 @@ fn dec_mul_to_chk<const D: u32, const D2: u32, const OUT: u32>() {
                 fits(exact).then_some(exact as i32),
                 "dec mul_to D={D} D2={D2} OUT={OUT} a={a} b={b} {m:?}"
             );
+        }
+    }
+}
+fn dec_div_to_chk<const D: u32, const D2: u32, const OUT: u32>() {
+    let ps = pairs(D as u64 * 4001 + D2 as u64 * 47 + OUT as u64);
+    for m in MODES {
+        for &(a, b) in &ps {
+            let got = Dec32::<D>::from_raw(a)
+                .checked_div_to::<D2, OUT>(Dec32::<D2>::from_raw(b), m)
+                .map(|x| x.raw());
+            let exp = if b == 0 {
+                None
+            } else {
+                // (a 10^-D) / (b 10^-D2) 10^OUT, as one rational
+                let e = rnd(a as i128 * p10(D2 + OUT), b as i128 * p10(D), m);
+                fits(e).then_some(e as i32)
+            };
+            assert_eq!(
+                got, exp,
+                "dec div_to D={D} D2={D2} OUT={OUT} a={a} b={b} {m:?}"
+            );
+            if D == D2 && D2 == OUT {
+                let same = Dec32::<D>::from_raw(a).checked_div(Dec32::<D>::from_raw(b), m);
+                assert_eq!(got, same.map(|x| x.raw()));
+            }
         }
     }
 }
@@ -696,6 +731,15 @@ fn grid_div_to() {
 fn grid_dec_mul_to() {
     cross3!(
         dec_mul_to_chk,
+        [0, 1, 2, 4, 8, 9],
+        [0, 1, 3, 5, 9],
+        [0, 1, 2, 3, 6, 9]
+    );
+}
+#[test]
+fn grid_dec_div_to() {
+    cross3!(
+        dec_div_to_chk,
         [0, 1, 2, 4, 8, 9],
         [0, 1, 3, 5, 9],
         [0, 1, 2, 3, 6, 9]

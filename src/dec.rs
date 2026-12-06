@@ -16,8 +16,8 @@ use crate::{
 ///
 /// Addition, subtraction and comparison are exact. The product of two
 /// decimals is exact in the integers and rounded once into the result
-/// format ([`Self::checked_mul_to`]). There is no division between two
-/// decimals: go through [`Fx32`].
+/// format ([`Self::checked_mul_to`]), and so is their quotient
+/// ([`Self::checked_div_to`]).
 ///
 /// Convention: `raw` is a two's-complement `i32` that carries the sign, and
 /// `D` counts only the digits after the decimal point, so the range is
@@ -625,6 +625,71 @@ impl<const D: u32> Dec32<D> {
         } else {
             None
         }
+    }
+
+    /// Quotient of two decimals into a third format:
+    /// `Dec32<D> / Dec32<D2> -> Dec32<OUT>`, rounded per `mode`. `None` on a
+    /// zero divisor or when the rounded quotient does not fit.
+    ///
+    /// The exact quotient is rounded once to `OUT` digits; there is no
+    /// intermediate rounding whatever the three formats are. A quotient of
+    /// decimals is rarely a decimal (`1 / 3`), so `mode` matters here in a
+    /// way it does not for a product.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let distance = Dec32::<1>::from_raw(1234); // 123.4 km
+    /// let fuel = Dec32::<2>::from_raw(875); // 8.75 l
+    /// let per_litre: Option<Dec32<3>> = distance.checked_div_to(fuel, Rounding::NearestTiesEven);
+    /// assert_eq!(per_litre, Some(Dec32::from_raw(14_103))); // 14.102857... -> 14.103
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 10 is out of range.
+    /// use safenum::{Dec32, Rounding};
+    /// let a = Dec32::<2>::ONE;
+    /// let _: Option<Dec32<10>> = a.checked_div_to(Dec32::<2>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_div_to<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> Option<Dec32<OUT>> {
+        let () = Self::SCALE_OK;
+        let () = Dec32::<D2>::SCALE_OK;
+        let () = Dec32::<OUT>::SCALE_OK;
+        // raw_out = a * 10^(OUT + D2 - D) / b, with the exponent in -9..=18.
+        let quotient = if OUT + D2 >= D {
+            // If a * 10^e leaves i64 its magnitude is at least 2^63, and
+            // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
+            let up = const { 10i64.pow((OUT + D2).saturating_sub(D)) };
+            match (self.0 as i64).checked_mul(up) {
+                Some(num) => div_round(num, rhs.0 as i64, mode),
+                None => None,
+            }
+        } else {
+            // |b| <= 2^31 and the factor is at most 10^9 < 2^30: within 2^61.
+            let down = const { 10i64.pow(D.saturating_sub(OUT + D2)) };
+            div_round(self.0 as i64, (rhs.0 as i64) * down, mode)
+        };
+        match quotient {
+            Some(v) if fits_i32(v) => Some(Dec32(v as i32)),
+            _ => None,
+        }
+    }
+
+    /// Quotient rounded per `mode` to the same `D` digits. `None` on a zero
+    /// divisor or when the rounded quotient does not fit.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// type Money = Dec32<2>;
+    /// let third = Money::from_raw(100).checked_div(Money::from_raw(300), Rounding::Floor);
+    /// assert_eq!(third, Some(Money::from_raw(33))); // 0.33
+    /// assert_eq!(Money::ONE.checked_div(Money::ZERO, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        self.checked_div_to::<D, D>(rhs, mode)
     }
 
     /// The value as an `F`-bit binary fraction, before the range check:
@@ -1713,6 +1778,147 @@ mod tests {
         assert_eq!(sq(Floor), Some(Dec32::from_raw(4)));
         assert_eq!(sq(Ceil), Some(Dec32::from_raw(5)));
         assert_eq!(sq(NearestTiesEven), Some(Dec32::from_raw(5)));
+    }
+
+    #[test]
+    fn div_to_rounds_once() {
+        // 123.4 / 8.75 = 14.102857...
+        let (distance, fuel) = (Dec32::<1>::from_raw(1234), d2(875));
+        let three =
+            |mode| -> Option<i32> { distance.checked_div_to::<2, 3>(fuel, mode).map(Dec32::raw) };
+        assert_eq!(three(Floor), Some(14_102));
+        assert_eq!(three(Trunc), Some(14_102));
+        assert_eq!(three(Ceil), Some(14_103));
+        assert_eq!(three(NearestTiesAway), Some(14_103));
+        assert_eq!(three(NearestTiesEven), Some(14_103));
+        assert_eq!(three(NearestTiesUp), Some(14_103));
+        // Integers into two digits: eighths are ties. Columns as MODES.
+        for (a, b, want) in [
+            (1, 8, [12, 13, 12, 13, 12, 13]),
+            (-1, 8, [-13, -12, -12, -13, -12, -12]),
+            (1, -8, [-13, -12, -12, -13, -12, -12]),
+            (-1, -8, [12, 13, 12, 13, 12, 13]),
+            (3, 8, [37, 38, 37, 38, 38, 38]),
+            (-3, 8, [-38, -37, -37, -38, -38, -37]),
+            (1, 3, [33, 34, 33, 33, 33, 33]),
+            (-2, 3, [-67, -66, -66, -67, -67, -67]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let q: Option<D2> =
+                    Dec32::<0>::from_raw(a).checked_div_to(Dec32::<0>::from_raw(b), mode);
+                assert_eq!(q, Some(d2(want)), "{a} / {b} {mode:?}");
+            }
+        }
+        // The divisor scaled up: nine digits by integers into integers.
+        // 1.5 / 1 is a tie; -2.147483648 / -2147483648 is 10^-9.
+        let nine = |a: i32, b: i32, mode| -> Option<i32> {
+            Dec32::<9>::from_raw(a)
+                .checked_div_to::<0, 0>(Dec32::from_raw(b), mode)
+                .map(Dec32::raw)
+        };
+        for (mode, want) in MODES.into_iter().zip([1, 2, 1, 2, 2, 2]) {
+            assert_eq!(nine(1_500_000_000, 1, mode), Some(want), "{mode:?}");
+        }
+        for (mode, want) in MODES.into_iter().zip([-2, -1, -1, -2, -2, -1]) {
+            assert_eq!(nine(-1_500_000_000, 1, mode), Some(want), "{mode:?}");
+            assert_eq!(nine(1_500_000_000, -1, mode), Some(want), "{mode:?}");
+        }
+        for (mode, want) in MODES.into_iter().zip([0, 1, 0, 0, 0, 0]) {
+            assert_eq!(nine(i32::MIN, i32::MIN, mode), Some(want), "{mode:?}");
+        }
+        for mode in MODES {
+            // An exact quotient is exact in every mode.
+            let q: Option<D2> =
+                Dec32::<0>::from_raw(1).checked_div_to(Dec32::<0>::from_raw(4), mode);
+            assert_eq!(q, Some(d2(25)));
+            let q: Option<Dec32<0>> = d2(-750).checked_div_to(d2(250), mode);
+            assert_eq!(q, Some(Dec32::from_raw(-3)));
+            assert_eq!(
+                D2::ZERO.checked_div_to::<2, 2>(D2::MIN, mode),
+                Some(D2::ZERO)
+            );
+            // The same format in and out is checked_div.
+            for (a, b) in [(100, 300), (-100, 300), (1, 100), (i32::MIN, -100), (5, 0)] {
+                assert_eq!(
+                    d2(a).checked_div(d2(b), mode),
+                    d2(a).checked_div_to::<2, 2>(d2(b), mode),
+                    "{a} / {b}"
+                );
+            }
+        }
+        assert_eq!(d2(100).checked_div(d2(300), Floor), Some(d2(33)));
+        assert_eq!(d2(100).checked_div(d2(300), Ceil), Some(d2(34)));
+        assert_eq!(d2(-100).checked_div(d2(300), Floor), Some(d2(-34)));
+    }
+
+    #[test]
+    fn div_to_range() {
+        let tiny = Dec32::<9>::from_raw(1); // 10^-9
+        let int = Dec32::<0>::from_raw;
+        for mode in MODES {
+            // No quotient by zero, whatever the dividend.
+            assert_eq!(d2(5).checked_div(D2::ZERO, mode), None);
+            assert_eq!(D2::ZERO.checked_div(D2::ZERO, mode), None);
+            assert_eq!(D2::MIN.checked_div_to::<9, 0>(Dec32::ZERO, mode), None);
+            assert_eq!(
+                Dec32::<9>::MIN.checked_div_to::<0, 0>(Dec32::ZERO, mode),
+                None
+            );
+            // The numerator needs up to 2^31 * 10^18: None, not a wrong answer.
+            assert_eq!(int(i32::MAX).checked_div_to::<9, 9>(tiny, mode), None);
+            assert_eq!(int(i32::MIN).checked_div_to::<9, 9>(tiny, mode), None);
+            assert_eq!(
+                int(i32::MIN).checked_div_to::<9, 9>(Dec32::from_raw(-1), mode),
+                None
+            );
+            // 9 * 10^18 is within i64 and 10 * 10^18 is not: both out of range.
+            assert_eq!(int(9).checked_div_to::<9, 9>(tiny, mode), None);
+            assert_eq!(int(-9).checked_div_to::<9, 9>(tiny, mode), None);
+            assert_eq!(int(10).checked_div_to::<9, 9>(tiny, mode), None);
+            assert_eq!(int(-10).checked_div_to::<9, 9>(tiny, mode), None);
+            // 19 * 10^18 wraps to a small value: it must be refused, not used.
+            assert_eq!(int(19).checked_div_to::<9, 9>(Dec32::MAX, mode), None);
+            // 1 / 10^-9 = 10^9 fits integers, and 3 / 10^-9 does not.
+            assert_eq!(
+                int(1).checked_div_to::<9, 0>(tiny, mode),
+                Some(int(1_000_000_000))
+            );
+            assert_eq!(
+                int(2).checked_div_to::<9, 0>(tiny, mode),
+                Some(int(2_000_000_000))
+            );
+            assert_eq!(
+                int(-2).checked_div_to::<9, 0>(tiny, mode),
+                Some(int(-2_000_000_000))
+            );
+            assert_eq!(int(3).checked_div_to::<9, 0>(tiny, mode), None);
+            assert_eq!(int(-3).checked_div_to::<9, 0>(tiny, mode), None);
+            // Integers into nine digits: only -2..=2 fit.
+            assert_eq!(
+                int(2).checked_div_to::<0, 9>(int(1), mode),
+                Some(Dec32::from_raw(2_000_000_000))
+            );
+            assert_eq!(int(3).checked_div_to::<0, 9>(int(1), mode), None);
+            assert_eq!(int(3).checked_div_to::<0, 9>(int(-1), mode), None);
+            // MIN / -1 in any format.
+            assert_eq!(D2::MIN.checked_div(d2(-100), mode), None);
+            assert_eq!(D2::MIN.checked_div(D2::ONE, mode), Some(D2::MIN));
+            assert_eq!(D2::MAX.checked_div(d2(-100), mode), Some(d2(-i32::MAX)));
+            assert_eq!(D2::MIN.checked_div_to::<0, 2>(int(-1), mode), None);
+        }
+        // The rounding decides the range. 8589934590 / 4 = 2147483647.5, and
+        // -15032385540 / 7 = -2147483648.57. Columns as MODES.
+        let one = |a: i32, b: i32, mode| -> Option<i32> {
+            int(a).checked_div_to::<0, 1>(int(b), mode).map(Dec32::raw)
+        };
+        let (max, min) = (Some(i32::MAX), Some(i32::MIN));
+        for (mode, want) in MODES.into_iter().zip([max, None, max, None, None, None]) {
+            assert_eq!(one(858_993_459, 4, mode), want, "{mode:?}");
+        }
+        for (mode, want) in MODES.into_iter().zip([None, min, min, None, None, None]) {
+            assert_eq!(one(-1_503_238_554, 7, mode), want, "{mode:?}");
+            assert_eq!(one(1_503_238_554, -7, mode), want, "{mode:?}");
+        }
     }
 
     #[test]

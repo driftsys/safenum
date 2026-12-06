@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries sixty-four proof harnesses, run by the Kani model checker on
-every change. This page says what such a proof is, what it rests on, and where
-each one stops. The previous page places the proofs among the other means of
-checking.
+The library carries sixty-seven proof harnesses, run by the Kani model checker
+on every change. This page says what such a proof is, what it rests on, and
+where each one stops. The previous page places the proofs among the other means
+of checking.
 
 ## What a Kani proof is
 
@@ -79,18 +79,19 @@ that takes a mode.
 
 ### Decimal type
 
-| Harness                       | Format              | Inputs                  | Property                                                          |
-| ----------------------------- | ------------------- | ----------------------- | ----------------------------------------------------------------- |
-| `dec_add_sub_total`           | `Dec32<2>`          | all `i32` pairs         | no panic; checked and saturating forms agree                      |
-| `dec2_from_int_exact`         | `Dec32<2>`          | all `i32`               | `Some` exactly when it fits, then exact                           |
-| `dec2_mul_int_exact`          | `Dec32<2>`          | all `i32` pairs         | `Some` exactly when the product fits                              |
-| `dec2_div_int_total`          | `Dec32<2>`          | all `i32` pairs         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound    |
-| `dec2_round_to_int_bounded`   | `Dec32<2>`          | all `i32`               | no panic; magnitude at most that of the raw value                 |
-| `dec_rescale_2_4`             | `Dec32<2>`, `<4>`   | all `i32`               | exact when widening; error bound of the mode when narrowing       |
-| `dec2_mul_to_bound`           | `Dec32<2>`          | all `i32` pairs         | within one step on the side of the mode; `None` only out of range |
-| `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>` | `i32` by `i16`          | `Some` exactly when it fits, then exact                           |
-| `dec2_parse_total`            | `Dec32<2>`          | all texts up to 4 bytes | no panic, no out-of-bounds read                                   |
-| `dec2_sqrt_correctly_rounded` | `Dec32<2>`          | all `i16` raw values    | `None` for negatives; correctly rounded root otherwise            |
+| Harness                       | Format                          | Inputs                  | Property                                                                        |
+| ----------------------------- | ------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
+| `dec_add_sub_total`           | `Dec32<2>`                      | all `i32` pairs         | no panic; checked and saturating forms agree                                    |
+| `dec2_from_int_exact`         | `Dec32<2>`                      | all `i32`               | `Some` exactly when it fits, then exact                                         |
+| `dec2_mul_int_exact`          | `Dec32<2>`                      | all `i32` pairs         | `Some` exactly when the product fits                                            |
+| `dec2_div_int_total`          | `Dec32<2>`                      | all `i32` pairs         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound                  |
+| `dec2_round_to_int_bounded`   | `Dec32<2>`                      | all `i32`               | no panic; magnitude at most that of the raw value                               |
+| `dec_rescale_2_4`             | `Dec32<2>`, `<4>`               | all `i32`               | exact when widening; error bound of the mode when narrowing                     |
+| `dec2_mul_to_bound`           | `Dec32<2>`                      | all `i32` pairs         | within one step on the side of the mode; `None` only out of range               |
+| `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>`             | `i32` by `i16`          | `Some` exactly when it fits, then exact                                         |
+| `dec_div_to_total`            | `<0>`/`<9>`, `<9>`/`<0>`, `<2>` | all `i32` pairs         | no panic on either scaling path; `None` on a zero divisor. **Value not proved** |
+| `dec2_parse_total`            | `Dec32<2>`                      | all texts up to 4 bytes | no panic, no out-of-bounds read                                                 |
+| `dec2_sqrt_correctly_rounded` | `Dec32<2>`                      | all `i16` raw values    | `None` for negatives; correctly rounded root otherwise                          |
 
 ### Binary type
 
@@ -104,6 +105,8 @@ that takes a mode.
 | `fx24_checked_mul_consistent` | `Fx32<24>`                                                          | all `i32` pairs                                                                    | checked equals saturating where `Some`; `None` only where it clamps                                             |
 | `fx24_div_total`              | `Fx32<24>`                                                          | all `i32` pairs                                                                    | no panic; `None` on a zero divisor. **Value not proved**                                                        |
 | `fx_div_to_total`             | `<0>`/`<30>`, `<24>`/`<16>`                                         | all `i32` pairs                                                                    | no panic on either scaling path. **Value not proved**                                                           |
+| `fx_saturating_div_total`     | `<0>`/`<30>`, `<30>`/`<0>`, `<24>`                                  | all `i32` pairs                                                                    | no panic on either scaling path; `None` exactly on a zero divisor. **Value not proved**                         |
+| `fx_saturating_div_clamps`    | `<0>`/`<30>`                                                        | all 8-bit pairs                                                                    | equal to the checked quotient where there is one, else the end on the side of the sign                          |
 | `fx24_round_to_int_bound`     | `Fx32<24>`                                                          | all `i32`                                                                          | error bound per mode                                                                                            |
 | `fx_rescale_16_24`            | `Fx32<16>`, `<24>`                                                  | all `i32`                                                                          | exact when widening; error bound of the mode when narrowing                                                     |
 | `fx_mul_to_16_24_16_total`    | `<16>` by `<24>` to `<16>`                                          | all `i32` pairs                                                                    | no panic; between the floor of the product and the next value, clamped                                          |
