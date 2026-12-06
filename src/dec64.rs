@@ -746,6 +746,17 @@ mod tests {
         assert_eq!(p("92233720368547758.1"), Err(OutOfRange));
         assert_eq!(Dec64::<0>::parse("9223372036854775808"), Err(OutOfRange));
         assert_eq!(Dec64::<0>::parse("-9223372036854775808"), Ok(Dec64::MIN));
+        // One beyond each end, where the accumulator is capped: in the
+        // integer digits and in the fractional ones.
+        assert_eq!(Dec64::<0>::parse("9223372036854775807"), Ok(Dec64::MAX));
+        assert_eq!(Dec64::<0>::parse("9223372036854775809"), Err(OutOfRange));
+        assert_eq!(Dec64::<0>::parse("-9223372036854775809"), Err(OutOfRange));
+        assert_eq!(Dec64::<0>::parse("-99999999999999999999"), Err(OutOfRange));
+        assert_eq!(Dec64::<18>::parse("9.223372036854775807"), Ok(Dec64::MAX));
+        assert_eq!(Dec64::<18>::parse("9.223372036854775808"), Err(OutOfRange));
+        assert_eq!(Dec64::<18>::parse("9.223372036854775809"), Err(OutOfRange));
+        assert_eq!(Dec64::<18>::parse("-9.223372036854775809"), Err(OutOfRange));
+        assert_eq!(Dec64::<18>::parse("-9.999999999999999999"), Err(OutOfRange));
         assert_eq!(Dec64::<18>::parse("9.3"), Err(OutOfRange));
         assert_eq!(Dec64::<18>::parse("-9.223372036854775808"), Ok(Dec64::MIN));
         // Far beyond: the accumulator does not overflow, and the syntax is

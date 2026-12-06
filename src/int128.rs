@@ -21,8 +21,10 @@ const fn round_quotient(q: i128, r: i128, d: i128, negative: bool, mode: Roundin
         Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
             // Compare r with d - r instead of 2r with d: no overflow.
             let rest = d - r;
-            if r != rest {
-                r > rest
+            if r > rest {
+                true
+            } else if r < rest {
+                false
             } else {
                 match mode {
                     Rounding::NearestTiesAway => !negative,
