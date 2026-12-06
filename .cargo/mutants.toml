@@ -8,4 +8,10 @@ exclude_globs = ["**/proofs/**"]
 exclude_re = [
   "replace > with >= in sat_i32",
   "replace < with <= in sat_i32",
+  # Compiled only under `cargo kani`: accessors of the filters' state for
+  # the proofs, which the test suite cannot see.
+  "LowPass<F>::with_state",
+  "LowPass<F>::state",
+  "Integrator<F>::sums",
+  "Integrator<F>::with_sum",
 ]
