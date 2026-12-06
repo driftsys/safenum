@@ -8,7 +8,7 @@ use common::faithful::{
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
-use safenum::{Dec32, Fx32, Rounding, div_round};
+use safenum::{Dec32, Fx32, Integrator, LowPass, MovingAverage, Rounding, div_round};
 
 fn mode() -> impl Strategy<Value = Rounding> {
     prop::sample::select(MODES.to_vec())
@@ -1092,3 +1092,157 @@ pow!(pow_dec9_fx30, 9, 30);
 pow!(pow_dec4_fx16, 4, 16);
 pow!(pow_dec1_fx1, 1, 1);
 pow!(pow_dec7_fx27, 7, 27);
+
+/// Samples of a filter: any raw value, or values of a narrow band.
+fn samples(max: usize) -> impl Strategy<Value = Vec<i32>> {
+    prop_oneof![
+        proptest::collection::vec(raw(), 0..max),
+        (raw(), 0i32..50).prop_flat_map(move |(base, width)| {
+            proptest::collection::vec(
+                (0..=width).prop_map(move |d| base.saturating_add(d)),
+                0..max,
+            )
+        }),
+    ]
+}
+
+proptest! {
+    /// The recursion of the book, on exact integers: the output is the
+    /// rounded state, and the state moves by the sample minus the output.
+    #[test]
+    fn low_pass(shift in 0u32..=30, y0 in raw(), xs in samples(60), m in mode()) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut state = (y0 as i128) << shift;
+        let (mut lo, mut hi) = (y0, y0);
+        prop_assert_eq!(filter.value().raw(), y0);
+        for x in xs {
+            state += x as i128 - exact_round(state, 1 << shift, m);
+            let want = exact_round(state, 1 << shift, m);
+            let got = filter.update(Fx32::from_raw(x)).raw();
+            prop_assert_eq!(got as i128, want);
+            prop_assert_eq!(filter.value().raw(), got);
+            // Between the smallest and the largest value seen so far.
+            (lo, hi) = (lo.min(x), hi.max(x));
+            prop_assert!(lo <= got && got <= hi);
+        }
+    }
+
+    /// Against the filter computed without rounding, y + (x - y) / 2^shift
+    /// as an exact fraction: less than two steps away, one for a nearest
+    /// mode.
+    #[test]
+    fn low_pass_follows_the_exact_filter(
+        shift in 0u32..=4, y0 in raw(), xs in samples(20), m in mode(),
+    ) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        // The exact output is num / 2^bits.
+        let (mut num, mut bits) = (y0 as i128, 0u32);
+        for x in xs {
+            // Y + (x - Y) / 2^k = (Y (2^k - 1) + x) / 2^k
+            num = num * ((1 << shift) - 1) + ((x as i128) << bits);
+            bits += shift;
+            let got = filter.update(Fx32::from_raw(x)).raw() as i128;
+            let twice_err = 2 * ((got << bits) - num).abs();
+            let nearest = !matches!(m, Rounding::Floor | Rounding::Ceil | Rounding::Trunc);
+            if nearest {
+                prop_assert!(twice_err <= 2 << bits, "{got} {num} {bits}");
+            } else {
+                prop_assert!(twice_err < 4 << bits, "{got} {num} {bits}");
+            }
+        }
+    }
+
+    /// A constant input is reached exactly, without overshoot, and kept.
+    #[test]
+    fn low_pass_reaches_its_input(shift in 0u32..=8, y0 in raw(), x in raw(), m in mode()) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let (mut last, mut steps) = (y0, 0u32);
+        while last != x {
+            let y = filter.update(Fx32::from_raw(x)).raw();
+            let towards = if y0 < x { last <= y && y <= x } else { x <= y && y <= last };
+            prop_assert!(towards);
+            last = y;
+            steps += 1;
+            // The bound of the book: 47 times 2^shift samples.
+            prop_assert!(steps <= 47 << shift, "{steps}");
+        }
+        for _ in 0..5 {
+            prop_assert_eq!(filter.update(Fx32::from_raw(x)).raw(), x);
+        }
+    }
+}
+
+macro_rules! moving_average {
+    ($name:ident, $n:literal) => {
+        proptest! {
+            /// The rounded mean of the last samples, at most the window.
+            #[test]
+            fn $name(xs in samples(40), m in mode()) {
+                let mut mean = MovingAverage::<12, $n>::new();
+                prop_assert_eq!(mean.value(m), None);
+                for (k, &x) in xs.iter().enumerate() {
+                    mean.update(Fx32::from_raw(x));
+                    let window = &xs[(k + 1).saturating_sub($n)..=k];
+                    let sum: i128 = window.iter().map(|&v| v as i128).sum();
+                    prop_assert_eq!(mean.len(), window.len());
+                    let got = mean.value(m).unwrap().raw();
+                    prop_assert_eq!(got as i128, exact_round(sum, window.len() as i128, m));
+                    let (lo, hi) = (window.iter().min().unwrap(), window.iter().max().unwrap());
+                    prop_assert!(*lo <= got && got <= *hi);
+                }
+                mean.reset();
+                prop_assert_eq!(mean, MovingAverage::new());
+            }
+        }
+    };
+}
+
+moving_average!(moving_average_1, 1usize);
+moving_average!(moving_average_2, 2usize);
+moving_average!(moving_average_5, 5usize);
+moving_average!(moving_average_16, 16usize);
+
+macro_rules! integrator {
+    ($name:ident, $g:literal) => {
+        proptest! {
+            /// The exact sum times the step, held between the largest sums
+            /// that stay inside the limits, and rounded when read.
+            #[test]
+            fn $name(
+                dt in prop_oneof![1i32..5000, 1i32..=i32::MAX],
+                min in prop_oneof![-100_000i32..=0, i32::MIN..=0],
+                max in prop_oneof![0i32..100_000, 0i32..=i32::MAX],
+                xs in samples(40), m in mode(),
+            ) {
+                let (lo_raw, hi_raw) = (Fx32::<12>::from_raw(min), Fx32::<12>::from_raw(max));
+                let mut integral = Integrator::new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw).unwrap();
+                let one: i128 = 1 << $g;
+                let lo = exact_round(min as i128 * one, dt as i128, Rounding::Ceil);
+                let hi = exact_round(max as i128 * one, dt as i128, Rounding::Floor);
+                let (mut sum, mut free, mut clamped) = (0i128, 0i128, false);
+                prop_assert_eq!(integral.value(m).raw(), 0);
+                for x in xs {
+                    integral.update(Fx32::from_raw(x));
+                    free += x as i128;
+                    clamped |= sum + x as i128 != (sum + x as i128).clamp(lo, hi);
+                    sum = (sum + x as i128).clamp(lo, hi);
+                    let got = integral.value(m).raw();
+                    prop_assert_eq!(got as i128, exact_round(sum * dt as i128, one, m));
+                    prop_assert!(min <= got && got <= max);
+                    prop_assert_eq!(integral.is_saturated(), sum == lo || sum == hi);
+                    // Until a limit acts, the value is the integral rounded once.
+                    if !clamped {
+                        prop_assert_eq!(got as i128, exact_round(free * dt as i128, one, m));
+                    }
+                }
+                integral.reset();
+                prop_assert_eq!(integral.value(m).raw(), 0);
+            }
+        }
+    };
+}
+
+integrator!(integrator_0, 0u32);
+integrator!(integrator_10, 10u32);
+integrator!(integrator_16, 16u32);
+integrator!(integrator_30, 30u32);

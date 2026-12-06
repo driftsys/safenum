@@ -10,7 +10,7 @@ use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
 use crate::pow::{exponent, log2_wide, pow_u64, root};
 use crate::wide::U128;
-use crate::{Dec32, Fx32, Rounding, div_round};
+use crate::{Dec32, Fx32, Integrator, LowPass, MovingAverage, Rounding, div_round};
 
 fn any_mode() -> Rounding {
     match kani::any::<u8>() % 6 {
@@ -1378,4 +1378,162 @@ fn pow_of_zero_dec() {
     } else {
         assert!(zero.unwrap().raw() == 100);
     }
+}
+
+/// The low-pass filter, from any state it can be in: with every sample and
+/// the state between two bounds, the output and the next state stay between
+/// them. By induction the output never leaves the range of the initial
+/// value and of the samples, and the state never leaves 62 bits.
+#[kani::proof]
+fn low_pass_stays_between_its_inputs() {
+    let shift: u32 = kani::any();
+    kani::assume(shift <= 30);
+    let (lo, hi, x): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(lo <= x && x <= hi);
+    let state: i64 = kani::any();
+    kani::assume((lo as i64) << shift <= state && state <= (hi as i64) << shift);
+    let mut filter = LowPass::<16>::with_state(state, shift, any_mode());
+    let before = filter.value().raw();
+    assert!(lo <= before && before <= hi);
+    let y = filter.update(Fx32::from_raw(x)).raw();
+    assert!(lo <= y && y <= hi);
+    assert!((lo as i64) << shift <= filter.state() && filter.state() <= (hi as i64) << shift);
+}
+
+/// The low-pass filter under a constant input: the distance of the state to
+/// the input never grows nor changes side, it shrinks whenever the output is
+/// not yet the input, and an output equal to the input stays.
+#[kani::proof]
+fn low_pass_approaches_a_constant_input() {
+    let shift: u32 = kani::any();
+    kani::assume(shift <= 30);
+    let (y0, x): (i32, i32) = (kani::any(), kani::any());
+    let (lo, hi) = (if y0 < x { y0 } else { x }, if y0 < x { x } else { y0 });
+    let state: i64 = kani::any();
+    kani::assume((lo as i64) << shift <= state && state <= (hi as i64) << shift);
+    let target = (x as i64) << shift;
+    let mut filter = LowPass::<16>::with_state(state, shift, any_mode());
+    let before = filter.value().raw();
+    let after = filter.update(Fx32::from_raw(x)).raw();
+    let (e0, e1) = (state - target, filter.state() - target);
+    if before == x {
+        assert!(e1 == e0 && after == x);
+    } else if e0 > 0 {
+        assert!(0 <= e1 && e1 < e0 && x <= after && after <= before);
+    } else {
+        assert!(e0 < e1 && e1 <= 0 && before <= after && after <= x);
+    }
+}
+
+/// The moving average over three samples, for five samples of any value:
+/// before the window is full it is the mean of what was received, then the
+/// mean of the last three; the mean is rounded as the mode says.
+#[kani::proof]
+fn moving_average_window_3() {
+    let xs: [i32; 5] = kani::any();
+    let mode = any_mode();
+    let mut mean = MovingAverage::<16, 3>::new();
+    assert!(mean.value(mode).is_none());
+    let mut k = 0;
+    while k < 5 {
+        mean.update(Fx32::from_raw(xs[k]));
+        k += 1;
+        let (count, sum) = match k {
+            1 => (1i64, xs[0] as i64),
+            2 => (2, xs[0] as i64 + xs[1] as i64),
+            _ => (3, xs[k - 3] as i64 + xs[k - 2] as i64 + xs[k - 1] as i64),
+        };
+        assert!(mean.len() as i64 == count);
+        let Some(q) = mean.value(mode) else {
+            unreachable!()
+        };
+        let err = q.raw() as i64 * count - sum;
+        match mode {
+            Rounding::Floor => assert!(-count < err && err <= 0),
+            Rounding::Ceil => assert!(0 <= err && err < count),
+            Rounding::Trunc => {
+                assert!(-count < err && err < count && (err == 0 || (err > 0) == (sum < 0)))
+            }
+            _ => assert!(-count <= 2 * err && 2 * err <= count),
+        }
+    }
+}
+
+/// The integrator with limits of any value, for three steps (1/1024, 0.75
+/// and 1): from any sum it can hold and for any sample, the sum stays
+/// within its limits and the value read stays within the limits given,
+/// within one unit of the exact integral (half a unit for a nearest mode).
+#[kani::proof]
+fn integrator_within_limits() {
+    let (min, max, x): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(min <= 0 && 0 <= max);
+    let (min, max) = (Fx32::<16>::from_raw(min), Fx32::<16>::from_raw(max));
+    let (built, step, bits) = match kani::any::<u8>() % 3 {
+        0 => (
+            Integrator::new(Fx32::<10>::from_raw(1), min, max),
+            1i64,
+            10u32,
+        ),
+        1 => (Integrator::new(Fx32::<2>::from_raw(3), min, max), 3, 2),
+        _ => (Integrator::new(Fx32::<0>::from_raw(1), min, max), 1, 0),
+    };
+    let Some(integral) = built else {
+        unreachable!()
+    };
+    let (zero, lo, hi) = integral.sums();
+    assert!(zero == 0 && lo <= 0 && 0 <= hi);
+    // The limits are the extreme sums inside the limits given.
+    assert!(
+        lo * step >= (min.raw() as i64) << bits && (lo - 1) * step < (min.raw() as i64) << bits
+    );
+    assert!(
+        hi * step <= (max.raw() as i64) << bits && (hi + 1) * step > (max.raw() as i64) << bits
+    );
+    let sum: i64 = kani::any();
+    kani::assume(lo <= sum && sum <= hi);
+    let mut integral = integral.with_sum(sum);
+    integral.update(Fx32::from_raw(x));
+    let (sum, _, _) = integral.sums();
+    assert!(lo <= sum && sum <= hi);
+    assert!(integral.is_saturated() == (sum == lo || sum == hi));
+    let mode = any_mode();
+    let y = integral.value(mode).raw();
+    assert!(min.raw() <= y && y <= max.raw());
+    let err = ((y as i64) << bits) - sum * step;
+    match mode {
+        Rounding::Floor => assert!(-(1i64 << bits) < err && err <= 0),
+        Rounding::Ceil => assert!(0 <= err && err < 1i64 << bits),
+        Rounding::Trunc => assert!(-(1i64 << bits) < err && err < 1i64 << bits),
+        _ => assert!(-(1i64 << bits) <= 2 * err && 2 * err <= 1i64 << bits),
+    }
+}
+
+/// The integrator for every step, limits and sample of any value: building
+/// it, one update from the centre and from each limit, and reading it do
+/// not panic; it is refused exactly for a step that is not positive or
+/// limits that do not hold zero.
+#[kani::proof]
+fn integrator_total() {
+    let (dt, min, max, x): (i32, i32, i32, i32) =
+        (kani::any(), kani::any(), kani::any(), kani::any());
+    let built = Integrator::new(
+        Fx32::<30>::from_raw(dt),
+        Fx32::<16>::from_raw(min),
+        Fx32::<16>::from_raw(max),
+    );
+    let Some(integral) = built else {
+        assert!(dt <= 0 || min > 0 || max < 0);
+        return;
+    };
+    assert!(dt > 0 && min <= 0 && 0 <= max);
+    let (_, lo, hi) = integral.sums();
+    assert!(lo <= 0 && 0 <= hi);
+    let start = match kani::any::<u8>() % 3 {
+        0 => 0,
+        1 => lo,
+        _ => hi,
+    };
+    let mut integral = integral.with_sum(start);
+    integral.update(Fx32::from_raw(x));
+    let _ = integral.value(any_mode());
 }

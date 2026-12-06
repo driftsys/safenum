@@ -71,6 +71,18 @@ impl<const F: u32> LowPass<F> {
     pub const fn reset(&mut self, value: Fx32<F>) {
         self.state = (value.raw() as i64) << self.shift;
     }
+
+    /// A filter in an arbitrary internal state, for the proofs.
+    #[cfg(kani)]
+    pub(crate) const fn with_state(state: i64, shift: u32, mode: Rounding) -> Self {
+        Self { state, shift, mode }
+    }
+
+    /// The internal state, for the proofs.
+    #[cfg(kani)]
+    pub(crate) const fn state(&self) -> i64 {
+        self.state
+    }
 }
 
 /// The mean of the last `N` samples.
@@ -248,6 +260,19 @@ impl<const F: u32> Integrator<F> {
     /// Back to zero.
     pub const fn reset(&mut self) {
         self.sum = 0;
+    }
+
+    /// The sum and its two limits, for the proofs.
+    #[cfg(kani)]
+    pub(crate) const fn sums(&self) -> (i64, i64, i64) {
+        (self.sum, self.lo, self.hi)
+    }
+
+    /// Replaces the sum, for the proofs.
+    #[cfg(kani)]
+    pub(crate) const fn with_sum(mut self, sum: i64) -> Self {
+        self.sum = sum;
+        self
     }
 }
 
