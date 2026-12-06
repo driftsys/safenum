@@ -175,8 +175,11 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
 /// the result does not fit.
 const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
-    let swap = ay > ax;
-    let (lo, hi) = if swap { (ax, ay) } else { (ay, ax) };
+    // The larger magnitude divides the smaller: `over` is what |y| has above
+    // |x|, zero on the diagonal, which is computed without the swap.
+    let over = ay.saturating_sub(ax);
+    let swap = over != 0;
+    let (lo, hi) = (ay - over, ax + over);
     if hi == 0 {
         return None;
     }
