@@ -715,12 +715,10 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
     };
     let (k, frac) = if below_one == (n > 0) {
-        // A negative exponent: -(int + frac) = -(int + 1) + (1 - frac).
-        if frac == 0 {
-            (-int, 0)
-        } else {
-            (-int - 1, frac.wrapping_neg())
-        }
+        // A negative exponent: -(int + frac) = -(int + 1) + (1 - frac),
+        // with 1 - frac taken one unit of 2^-64 short (the bits dropped
+        // above make up for part of it).
+        (-int - 1, !frac)
     } else {
         (int, frac)
     };
@@ -795,4 +793,311 @@ pub(crate) const fn dec_powi(raw: i32, n: i32, d: usize, mode: Rounding) -> Opti
         log,
     };
     powi(raw, n, scale, mode)
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::big::{Base, Big, FRAC, inv_ln, ln_int, ln10, round_at};
+    use std::cmp::Ordering;
+
+    const MODES: [Rounding; 6] = [
+        Rounding::Floor,
+        Rounding::Ceil,
+        Rounding::Trunc,
+        Rounding::NearestTiesAway,
+        Rounding::NearestTiesEven,
+        Rounding::NearestTiesUp,
+    ];
+
+    fn wide(v: u128) -> U128 {
+        U128 {
+            hi: (v >> 64) as u64,
+            lo: v as u64,
+        }
+    }
+
+    /// `log2(a)` as a fixed-point real.
+    fn log2_real(a: u64) -> Big {
+        ln_int(a).mul_real(&inv_ln(Base::Two))
+    }
+
+    #[test]
+    fn tables_are_the_documented_values() {
+        for i in 0..32usize {
+            // -log2(inv / 2^32) = 32 - log2(inv), at 2^124.
+            let t = Big::real(32).sub(&log2_real(LOG2_INV[i] as u64));
+            assert_eq!(WIDE_TABLE1[i], wide(round_at(&t, 124)), "TABLE1 {i}");
+        }
+        for j in -32i64..=32 {
+            let k = (j + 32) as usize;
+            // round(2^32 / (1 + j / 2048)) = round(2^43 / (2048 + j)).
+            let den = (2048 + j) as u64;
+            let inv = ((1u64 << 44) / den).div_ceil(2);
+            assert_eq!(WIDE_INV2[k], inv, "INV2 {j}");
+            // 32 - log2(inv): positive for j > 0, negative for j < 0, zero
+            // at j = 0, stored in two's complement.
+            let (log, thirty_two) = (log2_real(inv), Big::real(32));
+            let want = if log.cmp(&thirty_two) == Ordering::Greater {
+                round_at(&log.sub(&thirty_two), 124).wrapping_neg()
+            } else {
+                round_at(&thirty_two.sub(&log), 124)
+            };
+            assert_eq!(WIDE_TABLE2[k], wide(want), "TABLE2 {j}");
+        }
+        assert_eq!(WIDE_TABLE2[32], wide(0));
+        for n in 1..=8u64 {
+            let q = round_at(&inv_ln(Base::Two).div_u64(n), 124);
+            assert_eq!(WIDE_POLY[n as usize - 1], wide(q), "POLY {n}");
+        }
+        let log2_10 = ln10().mul_real(&inv_ln(Base::Two));
+        for d in 0..10u64 {
+            let want = round_at(&log2_10.mul_u64(d), 120);
+            assert_eq!(WIDE_LOG2_POW10[d as usize], wide(want), "LOG2_POW10 {d}");
+            assert_eq!(POW10[d as usize] as u64, 10u64.pow(d as u32));
+        }
+    }
+
+    /// The error of `log2_wide`, in units of 2^-120, as a fixed-point real.
+    fn kernel_error(a: u32) -> Big {
+        let l = log2_wide(a);
+        let got = Big(std::vec![l.lo, l.hi]).shl(FRAC - 120);
+        got.abs_diff(&log2_real(a as u64)).shl(120)
+    }
+
+    #[test]
+    fn kernel_is_within_its_derived_bound() {
+        // Derived in docs/math/pow.md: below 2^-108, that is 2^12 units of
+        // 2^-120. (The claim used by the power is 2^-100.)
+        let bound = Big::real(1 << 12);
+        let mut worst = Big::zero();
+        let mut check = |a: u32| {
+            let err = kernel_error(a);
+            assert!(err.cmp(&bound) == Ordering::Less, "log2_wide({a})");
+            if err.cmp(&worst) == Ordering::Greater {
+                worst = err;
+            }
+        };
+        for a in 1..=4096 {
+            check(a);
+        }
+        // Both ends of each interval of the first table, at several
+        // exponents.
+        for e in [6, 7, 12, 20, 29, 30] {
+            for i in 0..32u32 {
+                let lo = (32 + i) << (e - 5);
+                check(lo);
+                check(lo + 1);
+                check(lo + (1 << (e - 5)) - 1);
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..20_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = (x >> 33) as u32;
+            check(a.max(1) >> (x % 31) as u32 | 1);
+        }
+        check(i32::MAX as u32);
+        // The measured worst case recorded in the book: 737 units, 2^-110.5.
+        assert!(worst.cmp(&Big::real(730)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(745)) == Ordering::Less);
+    }
+
+    #[test]
+    fn kernel_is_exact_on_powers_of_two() {
+        for e in 0..=31u32 {
+            assert_eq!(log2_wide(1 << e), wide((e as u128) << 120));
+        }
+    }
+
+    #[test]
+    fn exact_powers_fit_or_not() {
+        assert_eq!(pow_u64(0, 5), Some(0));
+        assert_eq!(pow_u64(1, u32::MAX), Some(1));
+        assert_eq!(pow_u64(2, 1), Some(2));
+        assert_eq!(pow_u64(2, 63), Some(1 << 63));
+        assert_eq!(pow_u64(2, 64), None);
+        assert_eq!(pow_u64(3, 40), Some(12_157_665_459_056_928_801));
+        assert_eq!(pow_u64(3, 41), None);
+        assert_eq!(pow_u64(10, 19), Some(10_000_000_000_000_000_000));
+        assert_eq!(pow_u64(10, 20), None);
+        assert_eq!(pow_u64(7, 13), Some(96_889_010_407));
+        assert_eq!(
+            pow_u64(u32::MAX as u64, 2),
+            Some(18_446_744_065_119_617_025)
+        );
+        assert_eq!(pow_u64(1 << 32, 2), None);
+        assert_eq!(pow_u64(u64::MAX, 1), Some(u64::MAX));
+        assert_eq!(pow_u64(2, 1 << 31), None);
+        for e in 1..=20u32 {
+            assert_eq!(pow_u64(5, e), Some(5u64.pow(e)), "5^{e}");
+            assert_eq!(pow_u64(6, e), Some(6u64.pow(e)), "6^{e}");
+        }
+    }
+
+    fn dec_scale(d: usize) -> Scale {
+        Scale {
+            value: POW10[d],
+            twos: d as u32,
+            fives: d as u32,
+            log: WIDE_LOG2_POW10[d],
+        }
+    }
+
+    fn fx_scale(f: u32) -> Scale {
+        Scale {
+            value: 1 << f,
+            twos: f,
+            fives: 0,
+            log: wide((f as u128) << 120),
+        }
+    }
+
+    #[test]
+    fn common_divisor_with_the_scale() {
+        fn gcd(a: u64, b: u64) -> u64 {
+            if b == 0 { a } else { gcd(b, a % b) }
+        }
+        let values = [
+            1u64,
+            2,
+            3,
+            5,
+            10,
+            25,
+            50,
+            64,
+            125,
+            1000,
+            1024,
+            3125,
+            5u64.pow(12),
+            1 << 40,
+            10u64.pow(15),
+            3 * 10u64.pow(9),
+            7 * 5u64.pow(9) * 4,
+            u64::MAX,
+            1 << 63,
+        ];
+        for v in values {
+            for d in 0..10usize {
+                assert_eq!(
+                    common(v, dec_scale(d)),
+                    gcd(v, 10u64.pow(d as u32)),
+                    "{v} D={d}"
+                );
+            }
+            for f in 0..=30u32 {
+                assert_eq!(common(v, fx_scale(f)), gcd(v, 1 << f), "{v} F={f}");
+            }
+        }
+    }
+
+    /// The exact path: one column per mode, both signs.
+    #[test]
+    fn exact_path_rounds_once() {
+        let s = dec_scale(2);
+        // 100 * (1/3)^1 = 33.33..., 100 * (2/3)^1 = 66.66..., 100 * (1/8) =
+        // 12.5, 100 * (3/8) = 37.5: Floor, Ceil, Trunc, Away, Even, Up.
+        let cases: [(u64, u64, u32, [i32; 6], [i32; 6]); 5] = [
+            (
+                1,
+                3,
+                1,
+                [33, 34, 33, 33, 33, 33],
+                [-34, -33, -33, -33, -33, -33],
+            ),
+            (
+                2,
+                3,
+                1,
+                [66, 67, 66, 67, 67, 67],
+                [-67, -66, -66, -67, -67, -67],
+            ),
+            (
+                1,
+                2,
+                3,
+                [12, 13, 12, 13, 12, 13],
+                [-13, -12, -12, -13, -12, -12],
+            ),
+            (
+                3,
+                8,
+                1,
+                [37, 38, 37, 38, 38, 38],
+                [-38, -37, -37, -38, -38, -37],
+            ),
+            (3, 1, 2, [900; 6], [-900; 6]),
+        ];
+        for (u, v, e, pos, neg) in cases {
+            for (i, mode) in MODES.into_iter().enumerate() {
+                assert_eq!(
+                    powi_exact(u, v, e, false, s, mode),
+                    Some(Some(pos[i])),
+                    "{u}/{v}^{e} {mode:?}"
+                );
+                assert_eq!(
+                    powi_exact(u, v, e, true, s, mode),
+                    Some(Some(neg[i])),
+                    "-{u}/{v}^{e} {mode:?}"
+                );
+            }
+        }
+        let m = Rounding::Floor;
+        // Too large for the format: decided, as None.
+        assert_eq!(powi_exact(10, 1, 9, false, s, m), Some(None));
+        assert_eq!(powi_exact(2, 1, 24, false, s, m), Some(Some(1_677_721_600)));
+        assert_eq!(powi_exact(2, 1, 25, false, s, m), Some(None));
+        // -2^31 is a value, 2^31 is not.
+        let one = fx_scale(0);
+        assert_eq!(powi_exact(2, 1, 31, true, one, m), Some(Some(i32::MIN)));
+        assert_eq!(powi_exact(2, 1, 31, false, one, m), Some(None));
+        // Not a fraction of two 63-bit integers: undecided.
+        assert_eq!(powi_exact(3, 1, 41, false, s, m), None);
+        assert_eq!(powi_exact(1, 3, 41, false, s, m), None);
+        // 100 * 3^36 is above 2^63, 100 * 3^35 below.
+        assert_eq!(powi_exact(3, 1, 36, false, s, m), None);
+        assert_eq!(powi_exact(3, 1, 35, false, s, m), Some(None));
+        assert_eq!(powi_exact(1, 2, 63, false, one, m), None); // den = 2^63
+        assert_eq!(powi_exact(1, 2, 62, false, one, m), Some(Some(0)));
+        // The scale is reduced against the denominator.
+        assert_eq!(powi_exact(3, 2, 2, false, s, m), Some(Some(225)));
+        assert_eq!(powi_exact(1, 5, 2, false, s, m), Some(Some(4)));
+        assert_eq!(powi_exact(1, 10, 2, false, s, m), Some(Some(1)));
+    }
+
+    #[test]
+    fn trivial_cases() {
+        for mode in MODES {
+            for s in [
+                fx_scale(0),
+                fx_scale(16),
+                fx_scale(30),
+                dec_scale(0),
+                dec_scale(9),
+            ] {
+                let one = s.value as i32;
+                for raw in [0, 1, -1, 7, -7, one, -one, i32::MAX, i32::MIN] {
+                    assert_eq!(powi(raw, 0, s, mode), Some(one), "x^0");
+                    assert_eq!(powi(raw, 1, s, mode), Some(raw), "x^1");
+                }
+                for n in [1, 2, 3, 1000, i32::MAX] {
+                    assert_eq!(powi(0, n, s, mode), Some(0), "0^n");
+                    assert_eq!(powi(0, -n, s, mode), None, "0^-n");
+                    assert_eq!(powi(one, n, s, mode), Some(one), "1^n");
+                    assert_eq!(powi(one, -n, s, mode), Some(one), "1^-n");
+                    let sign = if n % 2 == 1 { -one } else { one };
+                    assert_eq!(powi(-one, n, s, mode), Some(sign), "(-1)^n");
+                    assert_eq!(powi(-one, -n, s, mode), Some(sign), "(-1)^-n");
+                }
+                assert_eq!(powi(0, i32::MIN, s, mode), None);
+                assert_eq!(powi(one, i32::MIN, s, mode), Some(one));
+                assert_eq!(powi(-one, i32::MIN, s, mode), Some(one));
+            }
+        }
+    }
 }

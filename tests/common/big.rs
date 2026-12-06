@@ -213,14 +213,21 @@ pub enum Base {
 /// positive. Exponents far outside the range of interest are clamped: the
 /// result is then zero, or above 2^64.
 pub fn exp_ref(base: Base, raw: i64, den: u64, scale: u64) -> Big {
-    let l2 = ln2();
     // |y| = |raw| * ln(base) / den.
     let ln_base = match base {
-        Base::Two => l2.clone(),
+        Base::Two => ln2(),
         Base::E => Big::real(1),
         Base::Ten => ln10(),
     };
     let y = ln_base.mul_u64(raw.unsigned_abs()).div_u64(den);
+    exp_signed(raw < 0, &y, scale)
+}
+
+/// `e^y * scale` (or `e^-y * scale` with `neg`) as a fixed-point real, for
+/// `y >= 0`, with the clamping of [`exp_ref`].
+pub fn exp_signed(neg: bool, y: &Big, scale: u64) -> Big {
+    let l2 = ln2();
+    let y = y.clone();
     // y = n * ln 2 + r with r in [0, ln 2): e^y = 2^n * e^r. For a negative
     // exponent, -y = -(n + 1) * ln 2 + (ln 2 - r).
     let n = {
@@ -237,14 +244,14 @@ pub fn exp_ref(base: Base, raw: i64, den: u64, scale: u64) -> Big {
         lo
     };
     let r = y.sub(&l2.mul_u64(n));
-    let (neg_shift, r) = if raw >= 0 {
+    let (neg_shift, r) = if !neg {
         (false, r)
     } else if r.is_zero() {
         (true, r)
     } else {
         (true, l2.sub(&r))
     };
-    let n = if raw < 0 && !r.is_zero() { n + 1 } else { n };
+    let n = if neg && !r.is_zero() { n + 1 } else { n };
     let v = exp_real(&r).mul_u64(scale);
     if neg_shift {
         if n > 600 {
@@ -318,4 +325,20 @@ pub fn round_at(x: &Big, bits: u32) -> u128 {
     x.add(&Big::from_u64(1).shl(FRAC - bits - 1))
         .shr(FRAC - bits)
         .low_u128()
+}
+
+/// `|a / den|^n * scale` as a fixed-point real, for `a`, `den` and `scale`
+/// positive and any `n`, with the clamping of [`exp_ref`]: a result far
+/// below one step is zero, one far above the range is above 2^64.
+pub fn pow_ref(a: u64, den: u64, n: i64, scale: u64) -> Big {
+    let (num, den) = (ln_int(a), ln_int(den));
+    let below_one = num.cmp(&den) == Ordering::Less;
+    // |n ln x|, bounded so that the bisection of exp_signed holds it.
+    let y = num.abs_diff(&den).mul_u64(n.unsigned_abs());
+    let y = if y.cmp(&Big::real(1 << 20)) == Ordering::Greater {
+        Big::real(1 << 20)
+    } else {
+        y
+    };
+    exp_signed(below_one != (n < 0), &y, scale)
 }

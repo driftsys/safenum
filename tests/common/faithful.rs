@@ -197,3 +197,48 @@ pub fn check_faithful_signed(
         ))
     }
 }
+
+/// Does `got` honour the contract of a power whose true magnitude is `y`
+/// steps (as clamped by the reference) and whose sign is `negative`? The
+/// bound is that of the exponentials: `eta` is the smaller of `2^-25` and
+/// `2^-56 y`. A magnitude the reference clamped is far outside the range:
+/// the result is then `None` above it, and below it zero or one step away
+/// from zero, by the direction of the mode.
+pub fn check_power(
+    got: Option<i32>,
+    negative: bool,
+    y: &Big,
+    mode: Rounding,
+) -> Result<(), String> {
+    if y.is_zero() {
+        // A positive magnitude far below one step.
+        let outward = if negative {
+            mode == Rounding::Floor
+        } else {
+            mode == Rounding::Ceil
+        };
+        let want = match (outward, negative) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => -1,
+        };
+        return if got == Some(want) {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a tiny magnitude, expected {want}"))
+        };
+    }
+    if y.cmp(&Big::real(1 << 38)) == Ordering::Greater {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a result far out of range"))
+        };
+    }
+    let eta = if le(&pow2(ETA_LOG2), &y.shr(56)) {
+        pow2(ETA_LOG2)
+    } else {
+        y.shr(56)
+    };
+    check_faithful_signed(got, negative, y, mode, &eta)
+}

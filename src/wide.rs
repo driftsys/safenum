@@ -195,6 +195,47 @@ mod tests {
         0xfedc_ba98_7654_3210,
     ];
 
+    /// The wide product against big-integer arithmetic, on the carry
+    /// patterns and on random operands, for every shift.
+    #[test]
+    fn mul_shr_is_the_shifted_product() {
+        use crate::big::Big;
+        let big = |x: U128| Big(std::vec![x.lo, x.hi]);
+        let check = |a: U128, b: U128, n: u32| {
+            let want = big(a).mul(&big(b)).shr(n).low_u128();
+            assert_eq!(narrow(a.mul_shr(b, n)), want, "{a:?} * {b:?} >> {n}");
+        };
+        for ah in EDGES {
+            for al in [0, 1, u64::MAX, 0x0123_4567_89ab_cdef] {
+                for bh in EDGES {
+                    for bl in [0, 1, u64::MAX, 0xfedc_ba98_7654_3210] {
+                        for n in [1, 4, 63, 64, 65, 124, 127] {
+                            check(U128 { hi: ah, lo: al }, U128 { hi: bh, lo: bl }, n);
+                        }
+                    }
+                }
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..20_000 {
+            let a = U128 {
+                hi: next(),
+                lo: next(),
+            };
+            let b = U128 {
+                hi: next(),
+                lo: next(),
+            };
+            check(a, b, 1 + (next() % 127) as u32);
+        }
+    }
+
     #[test]
     fn mul_is_exact() {
         for a in EDGES {
