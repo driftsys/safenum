@@ -39,7 +39,8 @@
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
 //! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
-//! prints the value (`12.34`).
+//! prints the value (`12.34`). A binary value is printed through
+//! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -51,24 +52,30 @@
     clippy::indexing_slicing
 )]
 
+mod atan;
 mod convert;
 mod dec;
 mod dec64;
 mod exp;
+mod filter;
 mod fx;
 mod fx64;
 mod int128;
 mod log;
 mod pow;
 mod rounding;
+mod signal;
+mod trig;
 mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
 pub use dec64::Dec64;
-pub use fx::Fx32;
+pub use filter::{Integrator, LowPass, MovingAverage};
+pub use fx::{Fx32, FxDisplay};
 pub use fx64::Fx64;
 pub use rounding::Rounding;
+pub use signal::{Linear, Signal, SignalDef};
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
@@ -96,6 +103,7 @@ mod big;
 #[doc = include_str!("../docs/math/conversions.md")]
 #[doc = include_str!("../docs/math/round-trip.md")]
 #[doc = include_str!("../docs/math/errors.md")]
+#[doc = include_str!("../docs/math/signals.md")]
 #[doc = include_str!("../docs/math/functions.md")]
 #[doc = include_str!("../docs/math/sqrt.md")]
 #[doc = include_str!("../docs/math/interpolation.md")]
@@ -104,5 +112,8 @@ mod big;
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
 #[doc = include_str!("../docs/math/wide.md")]
+#[doc = include_str!("../docs/math/filters.md")]
+#[doc = include_str!("../docs/math/trig.md")]
+#[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

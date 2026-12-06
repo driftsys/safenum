@@ -4,14 +4,18 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_faithful, check_faithful_signed, check_pow, check_powi, exp_window, log_eta,
+    check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
+    exp_window, log_eta,
 };
 use common::{
     MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
 };
 use proptest::prelude::*;
-use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding, div_round};
+use safenum::{
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
+    SignalDef, div_round,
+};
 
 fn mode() -> impl Strategy<Value = Rounding> {
     prop::sample::select(MODES.to_vec())
@@ -303,8 +307,15 @@ fn table() -> impl Strategy<Value = (Vec<i32>, Vec<i32>, i32)> {
             let near: Vec<i32> = (0..n)
                 .flat_map(|i| [xs[i].saturating_sub(1), xs[i].saturating_add(1), mid(i)])
                 .collect();
+            // proptest overflows on the range MIN..=MIN: a table of one
+            // entry is its own range.
+            let inside = if lo == hi {
+                Just(lo).boxed()
+            } else {
+                (lo..=hi).boxed()
+            };
             let pick = prop_oneof![
-                3 => lo..=hi,
+                3 => inside,
                 2 => proptest::sample::select(xs.clone()),
                 3 => proptest::sample::select(near),
                 1 => Just(any_x),
@@ -641,6 +652,146 @@ div_same!(div_same_0_0, 0u32, 0u32);
 div_same!(div_same_16_2, 16u32, 2u32);
 div_same!(div_same_24_4, 24u32, 4u32);
 div_same!(div_same_30_9, 30u32, 9u32);
+
+/// Raw integers of a bus field: small, of 32 bits either way, and extreme.
+fn bus_raw() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        -70_000i64..70_000,
+        (i32::MIN as i64)..=(u32::MAX as i64),
+        any::<i64>(),
+        (0u32..63).prop_map(|k| 1i64 << k),
+        (0u32..64).prop_map(|k| (-1i64) << k)
+    ]
+}
+
+/// A factor: small as in a bus database, or any non-zero raw value.
+fn factor() -> impl Strategy<Value = i32> {
+    prop_oneof![1i32..2000, -2000i32..0, raw()].prop_filter("not zero", |f| *f != 0)
+}
+
+macro_rules! signal {
+    ($name:ident, $d:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn decode(r in bus_raw(), f in factor(), o in raw()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let want = (r as i128) * (f as i128) + (o as i128);
+                    let got = coding.checked_decode(r);
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), fit(want));
+                    // Encoding a decoded value gives the raw integer back.
+                    if let Some(v) = got {
+                        for m in MODES {
+                            prop_assert_eq!(coding.encode(v, m), r);
+                        }
+                    }
+                }
+
+                #[test]
+                fn encode(v in raw(), f in factor(), o in raw(), m in mode()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let want = exact_round((v as i128) - (o as i128), f as i128, m);
+                    prop_assert_eq!(coding.encode(Dec32::from_raw(v), m) as i128, want);
+                }
+
+                #[test]
+                fn def(
+                    r in -300i64..600, v in -700i32..1400, f in prop_oneof![1i32..6, -5i32..0],
+                    o in -50i32..50, lo in -10i64..300, len in -5i64..300,
+                    na in proptest::option::of(-10i64..520), err in proptest::option::of(-10i64..520),
+                    m in mode(),
+                ) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let def = SignalDef { coding, raw_min: lo, raw_max: lo + len, not_available: na, error: err };
+                    let reserved = na == Some(r) || err == Some(r);
+                    let want = if na == Some(r) {
+                        Signal::NotAvailable
+                    } else if err == Some(r) {
+                        Signal::Error
+                    } else if r < lo || r > lo + len {
+                        Signal::OutOfRange
+                    } else {
+                        Signal::Valid(Dec32::from_raw((r * f as i64 + o as i64) as i32))
+                    };
+                    prop_assert_eq!(def.decode(r), want);
+                    prop_assert_eq!(def.decode(r).is_valid(), !reserved && r >= lo && r <= lo + len);
+                    // A value is sent only as a valid raw integer.
+                    let q = exact_round((v - o) as i128, f as i128, m) as i64;
+                    let sendable = q >= lo && q <= lo + len && na != Some(q) && err != Some(q);
+                    let sent = def.checked_encode(Dec32::from_raw(v), m);
+                    prop_assert_eq!(sent, sendable.then_some(q));
+                    if let Some(q) = sent {
+                        prop_assert!(def.decode(q).is_valid());
+                    }
+                }
+
+                /// Any value and coding, a range wider than 32 bits: the
+                /// rounded raw integer is sent only if its own value fits.
+                #[test]
+                fn def_wide(v in raw(), f in factor(), o in raw(), m in mode()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let def = SignalDef {
+                        coding, raw_min: -(1i64 << 33), raw_max: 1i64 << 33, not_available: None, error: None,
+                    };
+                    let q = exact_round((v as i128) - (o as i128), f as i128, m);
+                    let back = fit(q * (f as i128) + (o as i128));
+                    let sent = def.checked_encode(Dec32::from_raw(v), m);
+                    prop_assert_eq!(sent.map(|q| q as i128), back.map(|_| q));
+                    if let Some(sent) = sent {
+                        prop_assert_eq!(def.decode(sent).valid().map(|x| x.raw() as i128), back);
+                    }
+                }
+            }
+        }
+    };
+}
+
+macro_rules! fx_display {
+    ($name:ident, $f:literal, $digits:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw(), m in mode()) {
+                let shown = Fx32::<$f>::from_raw(r).display::<$digits>(m);
+                let want = exact_round((r as i128) * 10i128.pow($digits), 1i128 << $f, m);
+                prop_assert_eq!(shown.scaled() as i128, want);
+                // Independent check of the text: without the point it is
+                // the rounded integer, and the point sits DIGITS from the end.
+                let text = shown.to_string();
+                let digits: String = text.chars().filter(|c| *c != '.').collect();
+                prop_assert_eq!(digits.parse::<i128>().ok(), Some(want));
+                match text.find('.') {
+                    Some(i) => {
+                        prop_assert_eq!(text.len() - i - 1, $digits as usize);
+                        prop_assert!(i > usize::from(want < 0), "an integer digit precedes the point");
+                    }
+                    None => prop_assert_eq!($digits, 0),
+                }
+                prop_assert_eq!(text.starts_with('-'), want < 0);
+                // Reading the text as a decimal gives the same number.
+                if let Ok(back) = text.parse::<Dec32<$digits>>() {
+                    prop_assert_eq!(back.raw() as i128, want);
+                } else {
+                    prop_assert!(fit(want).is_none());
+                }
+            }
+        }
+    };
+}
+
+signal!(signal_0, 0u32);
+signal!(signal_2, 2u32);
+signal!(signal_9, 9u32);
+
+fx_display!(fx_display_16_4, 16u32, 4u32);
+fx_display!(fx_display_24_9, 24u32, 9u32);
+fx_display!(fx_display_30_9, 30u32, 9u32);
+fx_display!(fx_display_30_0, 30u32, 0u32);
+fx_display!(fx_display_0_0, 0u32, 0u32);
+fx_display!(fx_display_0_9, 0u32, 9u32);
+fx_display!(fx_display_1_0, 1u32, 0u32);
+fx_display!(fx_display_8_8, 8u32, 8u32);
+fx_display!(fx_display_3_1, 3u32, 1u32);
 
 macro_rules! parse {
     ($name:ident, $d:literal) => {
@@ -1096,6 +1247,348 @@ pow!(pow_dec4_fx16, 4, 16);
 pow!(pow_dec1_fx1, 1, 1);
 pow!(pow_dec7_fx27, 7, 27);
 
+/// Arguments for the sine and cosine: any raw value, small ones, values
+/// within a few turns, and values beside the multiples of a quarter turn.
+fn trig_arg(den: u64) -> impl Strategy<Value = i32> {
+    let one = den as i64;
+    let fit = |x: i64| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    // pi / 2 = 1.5707963267948966...
+    let quarter = move |k: i64| {
+        (k as i128 * one as i128 * 15_707_963_267_948_966 / 10_000_000_000_000_000) as i64
+    };
+    // Quarter turns that fit in the format, and eight units at most.
+    let turns = (i32::MAX as i64 / quarter(1).max(1)).min(40);
+    let span = (8 * one).min(i32::MAX as i64);
+    prop_oneof![
+        3 => raw(),
+        2 => -2000i32..=2000,
+        3 => (-span..=span).prop_map(fit),
+        4 => (-turns..=turns, -3i64..=3).prop_map(move |(k, e)| fit(quarter(k) + e)),
+    ]
+}
+
+macro_rules! trig {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_sin_cos(r in trig_arg(FX), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    prop_assert_eq!(check_trig(x.sin(m).raw(), r, FX, false, m), Ok(()));
+                    prop_assert_eq!(check_trig(x.cos(m).raw(), r, FX, true, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_sin_cos(r in trig_arg(DEC), m in mode()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(check_trig(x.sin(m).raw(), r, DEC, false, m), Ok(()));
+                    prop_assert_eq!(check_trig(x.cos(m).raw(), r, DEC, true, m), Ok(()));
+                }
+
+                /// The sine is odd and the cosine even: the opposite
+                /// argument gives the opposite sine with the directed
+                /// modes exchanged, and the same cosine.
+                #[test]
+                fn symmetry(r in trig_arg(FX), m in mode()) {
+                    // -2^31 has no opposite.
+                    let r = r.max(-i32::MAX);
+                    let mirror = match m {
+                        Rounding::Floor => Rounding::Ceil,
+                        Rounding::Ceil => Rounding::Floor,
+                        other => other,
+                    };
+                    let (x, y) = (Fx32::<$f>::from_raw(r), Fx32::<$f>::from_raw(-r));
+                    prop_assert_eq!(x.cos(m), y.cos(m));
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
+                    let (x, y) = (Dec32::<$d>::from_raw(r), Dec32::<$d>::from_raw(-r));
+                    prop_assert_eq!(x.cos(m), y.cos(m));
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
+                }
+            }
+        }
+    };
+}
+trig!(trig_dec2_fx24, 2, 24);
+trig!(trig_dec0_fx0, 0, 0);
+trig!(trig_dec9_fx30, 9, 30);
+trig!(trig_dec4_fx16, 4, 16);
+trig!(trig_dec1_fx1, 1, 1);
+trig!(trig_dec7_fx27, 7, 27);
+
+/// Arguments for the arctangent: any raw value, the small ones, and the
+/// multiples of a common factor, whose quotients repeat.
+fn atan_arg() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        3 => raw(),
+        2 => -200i32..=200,
+        2 => (-130i32..=130, 0u32..24).prop_map(|(k, s)| k << s),
+        1 => (-130i32..=130, 0u32..24, -1i32..=1).prop_map(|(k, s, e)| (k << s) + e),
+    ]
+}
+
+fn mirror(m: Rounding) -> Rounding {
+    match m {
+        Rounding::Floor => Rounding::Ceil,
+        Rounding::Ceil => Rounding::Floor,
+        other => other,
+    }
+}
+
+macro_rules! atan {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_atan2(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                    prop_assert_eq!(check_atan2(got.map(|v| v.raw()), y, x, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_atan2(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                    prop_assert_eq!(check_atan2(got.map(|v| v.raw()), y, x, DEC, m), Ok(()));
+                }
+
+                /// `atan(x)` is `atan2(x, 1)`, always fits, and is never
+                /// larger than its argument.
+                #[test]
+                fn atan_of_one_argument(r in atan_arg(), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    let got = x.atan(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2(Fx32::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= r.unsigned_abs());
+                    prop_assert_eq!(check_atan2(Some(got.raw()), r, FX as i32, FX, m), Ok(()));
+                    let x = Dec32::<$d>::from_raw(r);
+                    let got = x.atan(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2(Dec32::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= r.unsigned_abs());
+                    prop_assert_eq!(check_atan2(Some(got.raw()), r, DEC as i32, DEC, m), Ok(()));
+                }
+
+                /// The opposite ordinate gives the opposite angle, with
+                /// the directed modes exchanged; where one of the two is
+                /// at the end of the range, both fit or the magnitude is
+                /// the last one.
+                #[test]
+                fn symmetry(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    // -2^31 has no opposite; the angle of the negative
+                    // axis is pi on both sides.
+                    let y = y.max(-i32::MAX);
+                    if y != 0 {
+                        let a = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                        let b = Fx32::<$f>::from_raw(-y).checked_atan2(Fx32::from_raw(x), mirror(m));
+                        match (a, b) {
+                            (Some(a), Some(b)) => prop_assert_eq!(a.raw(), -b.raw()),
+                            (Some(a), None) => prop_assert_eq!(a.raw(), i32::MIN),
+                            (None, Some(b)) => prop_assert_eq!(b.raw(), i32::MIN),
+                            (None, None) => {}
+                        }
+                        let a = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                        let b = Dec32::<$d>::from_raw(-y).checked_atan2(Dec32::from_raw(x), mirror(m));
+                        match (a, b) {
+                            (Some(a), Some(b)) => prop_assert_eq!(a.raw(), -b.raw()),
+                            (Some(a), None) => prop_assert_eq!(a.raw(), i32::MIN),
+                            (None, Some(b)) => prop_assert_eq!(b.raw(), i32::MIN),
+                            (None, None) => {}
+                        }
+                    }
+                }
+
+                /// The angle depends on the quotient only.
+                #[test]
+                fn common_factor(y in -30_000i32..=30_000, x in -30_000i32..=30_000, k in 1i32..=60_000, m in mode()) {
+                    let a = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                    let b = Fx32::<$f>::from_raw(y * k).checked_atan2(Fx32::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                    let a = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                    let b = Dec32::<$d>::from_raw(y * k).checked_atan2(Dec32::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                }
+            }
+        }
+    };
+}
+atan!(atan_dec2_fx24, 2, 24);
+atan!(atan_dec0_fx0, 0, 0);
+atan!(atan_dec9_fx30, 9, 30);
+atan!(atan_dec4_fx16, 4, 16);
+atan!(atan_dec1_fx1, 1, 1);
+atan!(atan_dec8_fx29, 8, 29);
+
+/// Samples of a filter: any raw value, or values of a narrow band.
+fn samples(max: usize) -> impl Strategy<Value = Vec<i32>> {
+    prop_oneof![
+        proptest::collection::vec(raw(), 0..max),
+        (raw(), 0i32..50).prop_flat_map(move |(base, width)| {
+            proptest::collection::vec(
+                (0..=width).prop_map(move |d| base.saturating_add(d)),
+                0..max,
+            )
+        }),
+    ]
+}
+
+proptest! {
+    /// The recursion of the book, on exact integers: the output is the
+    /// rounded state, and the state moves by the sample minus the output.
+    #[test]
+    fn low_pass(shift in 0u32..=30, y0 in raw(), xs in samples(60), m in mode()) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut state = (y0 as i128) << shift;
+        let (mut lo, mut hi) = (y0, y0);
+        prop_assert_eq!(filter.value().raw(), y0);
+        for x in xs {
+            state += x as i128 - exact_round(state, 1 << shift, m);
+            let want = exact_round(state, 1 << shift, m);
+            let got = filter.update(Fx32::from_raw(x)).raw();
+            prop_assert_eq!(got as i128, want);
+            prop_assert_eq!(filter.value().raw(), got);
+            // Between the smallest and the largest value seen so far.
+            (lo, hi) = (lo.min(x), hi.max(x));
+            prop_assert!(lo <= got && got <= hi);
+        }
+    }
+
+    /// Against the filter computed without rounding, y + (x - y) / 2^shift
+    /// as an exact fraction: less than two steps away for `Trunc`, less
+    /// than one for `Floor` and `Ceil`, at most one for a nearest mode.
+    #[test]
+    fn low_pass_follows_the_exact_filter(
+        shift in 0u32..=4, y0 in raw(), xs in samples(20), m in mode(),
+    ) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        // The exact output is num / 2^bits.
+        let (mut num, mut bits) = (y0 as i128, 0u32);
+        for x in xs {
+            // Y + (x - Y) / 2^k = (Y (2^k - 1) + x) / 2^k
+            num = num * ((1 << shift) - 1) + ((x as i128) << bits);
+            bits += shift;
+            let got = filter.update(Fx32::from_raw(x)).raw() as i128;
+            let twice_err = 2 * ((got << bits) - num).abs();
+            match m {
+                Rounding::Trunc => prop_assert!(twice_err < 4 << bits, "{got} {num} {bits}"),
+                Rounding::Floor | Rounding::Ceil => {
+                    prop_assert!(twice_err < 2 << bits, "{got} {num} {bits}")
+                }
+                _ => prop_assert!(twice_err <= 2 << bits, "{got} {num} {bits}"),
+            }
+        }
+    }
+
+    /// A constant input is reached exactly, without overshoot, and kept.
+    #[test]
+    fn low_pass_reaches_its_input(shift in 0u32..=8, y0 in raw(), x in raw(), m in mode()) {
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let (mut last, mut steps) = (y0, 0u32);
+        while last != x {
+            let y = filter.update(Fx32::from_raw(x)).raw();
+            let towards = if y0 < x { last <= y && y <= x } else { x <= y && y <= last };
+            prop_assert!(towards);
+            last = y;
+            steps += 1;
+            // The bound of the book: 45 times 2^shift samples.
+            prop_assert!(steps <= 45 << shift, "{steps}");
+        }
+        for _ in 0..5 {
+            prop_assert_eq!(filter.update(Fx32::from_raw(x)).raw(), x);
+        }
+    }
+}
+
+macro_rules! moving_average {
+    ($name:ident, $n:literal) => {
+        proptest! {
+            /// The rounded mean of the last samples, at most the window.
+            #[test]
+            fn $name(xs in samples(40), m in mode()) {
+                let mut mean = MovingAverage::<12, $n>::new();
+                prop_assert_eq!(mean.value(m), None);
+                for (k, &x) in xs.iter().enumerate() {
+                    mean.update(Fx32::from_raw(x));
+                    let window = &xs[(k + 1).saturating_sub($n)..=k];
+                    let sum: i128 = window.iter().map(|&v| v as i128).sum();
+                    prop_assert_eq!(mean.len(), window.len());
+                    let got = mean.value(m).unwrap().raw();
+                    prop_assert_eq!(got as i128, exact_round(sum, window.len() as i128, m));
+                    let (lo, hi) = (window.iter().min().unwrap(), window.iter().max().unwrap());
+                    prop_assert!(*lo <= got && got <= *hi);
+                }
+                // After a reset it behaves as a new window.
+                mean.reset();
+                prop_assert!(mean.is_empty());
+                prop_assert_eq!(mean.value(m), None);
+                let mut fresh = MovingAverage::<12, $n>::new();
+                for &x in xs.iter().rev() {
+                    mean.update(Fx32::from_raw(x));
+                    fresh.update(Fx32::from_raw(x));
+                    prop_assert_eq!(mean.len(), fresh.len());
+                    prop_assert_eq!(mean.value(m), fresh.value(m));
+                }
+            }
+        }
+    };
+}
+
+moving_average!(moving_average_1, 1usize);
+moving_average!(moving_average_2, 2usize);
+moving_average!(moving_average_5, 5usize);
+moving_average!(moving_average_16, 16usize);
+
+macro_rules! integrator {
+    ($name:ident, $g:literal) => {
+        proptest! {
+            /// The exact sum times the step, held between the largest sums
+            /// that stay inside the limits, and rounded when read.
+            #[test]
+            fn $name(
+                dt in prop_oneof![1i32..5000, 1i32..=i32::MAX],
+                min in prop_oneof![-100_000i32..=0, i32::MIN..=0],
+                max in prop_oneof![0i32..100_000, 0i32..=i32::MAX],
+                xs in samples(40), m in mode(),
+            ) {
+                let (lo_raw, hi_raw) = (Fx32::<12>::from_raw(min), Fx32::<12>::from_raw(max));
+                let built = Integrator::new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw);
+                let one: i128 = 1 << $g;
+                let lo = exact_round(min as i128 * one, dt as i128, Rounding::Ceil);
+                let hi = exact_round(max as i128 * one, dt as i128, Rounding::Floor);
+                // Refused exactly when no whole step fits on either side.
+                prop_assert_eq!(built.is_some(), lo < hi);
+                let Some(mut integral) = built else { return Ok(()) };
+                let (mut sum, mut free, mut clamped) = (0i128, 0i128, false);
+                prop_assert_eq!(integral.value(m).raw(), 0);
+                for x in xs {
+                    integral.saturating_update(Fx32::from_raw(x));
+                    free += x as i128;
+                    clamped |= sum + x as i128 != (sum + x as i128).clamp(lo, hi);
+                    sum = (sum + x as i128).clamp(lo, hi);
+                    let got = integral.value(m).raw();
+                    prop_assert_eq!(got as i128, exact_round(sum * dt as i128, one, m));
+                    prop_assert!(min <= got && got <= max);
+                    prop_assert_eq!(integral.is_saturated(), sum == lo || sum == hi);
+                    // Until a limit acts, the value is the integral rounded once.
+                    if !clamped {
+                        prop_assert_eq!(got as i128, exact_round(free * dt as i128, one, m));
+                    }
+                }
+                integral.reset();
+                prop_assert_eq!(integral.value(m).raw(), 0);
+            }
+        }
+    };
+}
+
+integrator!(integrator_0, 0u32);
+integrator!(integrator_10, 10u32);
+integrator!(integrator_16, 16u32);
+integrator!(integrator_30, 30u32);
+
 /// Raw values of the 64-bit types: uniform, small, of 32 bits, beside the
 /// ends and beside every power of two and of ten.
 fn raw64() -> impl Strategy<Value = i64> {
@@ -1288,7 +1781,7 @@ macro_rules! dec64 {
                     prop_assert_eq!(shown.starts_with('-'), a < 0);
                     match body.split_once('.') {
                         Some((int, frac)) => {
-                            prop_assert!($d > 0 && frac.len() as u32 == $d && !int.is_empty());
+                            prop_assert!(!frac.is_empty() && frac.len() as u32 == $d && !int.is_empty());
                             prop_assert!(int == "0" || !int.starts_with('0'));
                         }
                         None => prop_assert!($d == 0),

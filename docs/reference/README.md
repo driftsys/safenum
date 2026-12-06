@@ -12,7 +12,9 @@ mathematics behind each statement is in the first part of this book.
 | [to_fx](to_fx.md)         | `Dec32<D>::checked_to_fx::<F>`, `saturating_to_fx::<F>`                                            |
 | [to_dec](to_dec.md)       | `Fx32<F>::checked_to_dec::<D>`, `saturating_to_dec::<D>`                                           |
 | [dec](dec.md)             | `Dec32<D>` arithmetic, compare, decimal multiply, `round_to_int`, rescale, display, parsing        |
-| [fx](fx.md)               | `Fx32<F>` arithmetic, compare, multiply, divide, `round_to_int`, rescale                           |
+| [fx](fx.md)               | `Fx32<F>` arithmetic, compare, multiply, divide, `round_to_int`, rescale, `display`                |
+| [signal](signal.md)       | `Linear<D>` (factor and offset), `Signal<T>`, `SignalDef<D>`                                       |
+| [filter](filter.md)       | `LowPass<F>`, `MovingAverage<F, N>`, `Integrator<F>`                                               |
 | [wide](wide.md)           | `Dec64<D>`, `Fx64<F>`: arithmetic, conversions, text, and the passage to and from the 32-bit types |
 
 Notation: `round(x, mode)` is the exact rational `x` rounded to an integer by

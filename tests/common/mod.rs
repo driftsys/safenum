@@ -2,6 +2,9 @@
 //! the implementation: it checks a candidate quotient against the definition
 //! of each mode instead of recomputing it.
 
+// Each test binary uses its own part of these helpers.
+#![allow(dead_code)]
+
 pub mod big;
 pub mod faithful;
 

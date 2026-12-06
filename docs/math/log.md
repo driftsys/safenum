@@ -129,8 +129,9 @@ same for every argument of a format.
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
-true result lies within \\( 2\eta \\) of a representable value. The nearest
-modes are not concerned. For the logarithms this happens in two ways.
+true result lies within \\( 2\eta \\) of a representable value. A nearest mode
+has the same freedom within \\( \eta \\) of a midpoint (an example is below).
+For the logarithms this happens in two ways.
 
 **By chance, in the finest formats.** The allowance on each side of a
 representable value is \\( 5 \cdot 2^{-59} C \\) steps: \\( 9.3 \cdot 10^{-9}

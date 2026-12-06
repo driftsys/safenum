@@ -14,14 +14,16 @@ that round through the 128-bit kernels of `src/int128.rs`. Every rounding
 operation takes a `Rounding` mode and goes through the rounding kernels of
 `src/convert.rs` (`div_round`, `div_round_pos`, `shr_round`, `sqrt_round` for
 the square root, `interp_round` for interpolation). The faithful functions
-(`src/exp.rs`, `src/log.rs`, `src/pow.rs`) round through the wide shift of
-`src/wide.rs`, with the error bound of their kernel.
+(`src/exp.rs`, `src/log.rs`, `src/pow.rs`, `src/trig.rs`, `src/atan.rs`) round
+through the wide shift of `src/wide.rs`, with the error bound of their kernel.
 
 Rules that hold for every change:
 
 - No implicit change of base, and no `+`/`-`/`*` operator impls. Overflow is
   `checked_*` (returns `None`) or `saturating_*` (clamps); name every fallible
-  operation with one of the two prefixes.
+  operation with one of the two prefixes. A constructor that refuses invalid
+  parameters is the exception: it is named `new` and returns an `Option`, as in
+  the standard library.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests

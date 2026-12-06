@@ -13,6 +13,7 @@
 - [The round trip](math/round-trip.md)
 - [Error propagation](math/errors.md)
 - [The 64-bit types](math/wide.md)
+- [Signals: factor and offset](math/signals.md)
 - [Mathematical functions: the precision contract](math/functions.md)
   - [The square root](math/sqrt.md)
   - [Linear interpolation](math/interpolation.md)
@@ -20,6 +21,9 @@
   - [The exponentials](math/exp.md)
   - [The logarithms](math/log.md)
   - [Powers](math/pow.md)
+  - [Sine and cosine](math/trig.md)
+  - [The arctangent](math/atan.md)
+- [Filters: state without drift](math/filters.md)
 
 # Using the library
 
@@ -36,3 +40,5 @@
   - [Decimal to binary](reference/to_fx.md)
   - [Binary to decimal](reference/to_dec.md)
   - [Dec64 and Fx64](reference/wide.md)
+  - [Signals](reference/signal.md)
+  - [Filters](reference/filter.md)

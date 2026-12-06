@@ -126,7 +126,9 @@ assert_eq!(none, None);
 
 ## Text
 
-`Display` and `parse` are exact inverses.
+`parse` reads back exactly what `Display` writes: `parse(display(a)) = a` for
+every value. The other direction is not an identity, since `parse` accepts more
+than one text for a value (`-0`, `007.5`, a shorter fraction).
 
 `Display` writes the sign, the integer part \\( \lfloor \lvert a \rvert / 10^D
 \rfloor \\), a point, and the remainder \\( \lvert a \rvert \bmod 10^D \\)
