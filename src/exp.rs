@@ -181,7 +181,8 @@ pub(crate) const fn exp2_round(
 }
 
 /// `2^(k + frac / 2^64) * scale`, rounded per `mode`; `None` if the result
-/// does not fit in 64 bits (the caller checks the range).
+/// does not fit in 64 bits (the caller checks the range). The result is
+/// below 2^32 times the scale.
 /// `scale` is below 2^31. With `exact`, the exponent is the true one and
 /// `frac` is zero: the result is correctly rounded. Otherwise the exponent
 /// is within 66 * 2^-64 of the true one, and the result is faithful: the

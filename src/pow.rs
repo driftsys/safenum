@@ -734,10 +734,10 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         (true, Rounding::Ceil) => Rounding::Floor,
         (_, m) => m,
     };
-    // A negative result may reach 2^31, a positive one may not.
-    let magnitude = match exp2_magnitude(k, frac, scale.value, false, mode) {
-        Some(m) if m <= 1 << 31 => m,
-        _ => return None,
+    // The magnitude is below 2^32 times the scale, so below 2^63. A
+    // negative result may reach 2^31, a positive one may not.
+    let Some(magnitude) = exp2_magnitude(k, frac, scale.value, false, mode) else {
+        return None;
     };
     let r = if negative {
         -(magnitude as i64)
