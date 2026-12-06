@@ -7,7 +7,7 @@ use common::faithful::{
     check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec,
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
-use safenum::{Dec32, Fx32, div_round};
+use safenum::{Dec32, Fx32, Linear, Signal, SignalDef, div_round};
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
 /// 8-bit divisor: the algorithm is enumerated in full on small widths. (The
@@ -727,4 +727,47 @@ fn pow_small_arguments() {
     fx::<5>();
     dec::<1>();
     dec::<2>();
+}
+
+/// Every small coding against every raw integer of a 10-bit window and
+/// every value around it: exact decoding, the rounded quotient in the six
+/// modes, and the three answers of a signal with reserved codes.
+#[test]
+fn signal_small_codings() {
+    for f in (-8i32..=8).filter(|f| *f != 0) {
+        for o in [-37i32, -1, 0, 5, 100] {
+            let coding = Linear::<1>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+            let def = SignalDef {
+                coding,
+                raw_min: -100,
+                raw_max: 250,
+                not_available: Some(255),
+                error: Some(-100),
+            };
+            for raw in -512i64..=511 {
+                let want = raw as i128 * f as i128 + o as i128;
+                let value = coding.checked_decode(raw);
+                assert_eq!(value.map(|v| v.raw() as i128), Some(want));
+                let signal = def.decode(raw);
+                match raw {
+                    255 => assert_eq!(signal, Signal::NotAvailable),
+                    -100 => assert_eq!(signal, Signal::Error),
+                    -99..=250 => assert_eq!(Some(signal), value.map(Signal::Valid)),
+                    _ => assert_eq!(signal, Signal::OutOfRange),
+                }
+            }
+            for v in -4200i32..=4200 {
+                for mode in MODES {
+                    let x = Dec32::<1>::from_raw(v);
+                    let want = exact_round((v - o) as i128, f as i128, mode);
+                    assert_eq!(coding.encode(x, mode) as i128, want);
+                    let sendable = (-99..=250).contains(&want);
+                    assert_eq!(
+                        def.checked_encode(x, mode).map(|q| q as i128),
+                        sendable.then_some(want)
+                    );
+                }
+            }
+        }
+    }
 }
