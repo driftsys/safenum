@@ -80,8 +80,20 @@ pub fn exact_round(n: i128, d: i128, mode: Rounding) -> i128 {
     unreachable!("no rounded quotient near the floor")
 }
 
-/// An independent reading of decimal text with `d` digits, in i128.
+/// An independent reading of decimal text with `d` digits, for the 32-bit
+/// type.
 pub fn parse_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
+    fit(parse_wide_ref(text, d)?).ok_or(ParseDecError::OutOfRange)
+}
+
+/// The same reading for the 64-bit type.
+pub fn parse_ref64(text: &str, d: u32) -> Result<i128, ParseDecError> {
+    fit64(parse_wide_ref(text, d)?).ok_or(ParseDecError::OutOfRange)
+}
+
+/// The value of a decimal text with `d` digits, in i128, before any range
+/// check. A text of more than 30 significant digits is out of every range.
+fn parse_wide_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
     let (neg, body) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -111,5 +123,56 @@ pub fn parse_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
     } else {
         trimmed.parse().map_err(|_| ParseDecError::Invalid)?
     };
-    fit(if neg { -mag } else { mag }).ok_or(ParseDecError::OutOfRange)
+    Ok(if neg { -mag } else { mag })
+}
+
+pub fn fit64(x: i128) -> Option<i128> {
+    (x == sat64(x)).then_some(x)
+}
+
+pub fn sat64(x: i128) -> i128 {
+    x.clamp(i64::MIN as i128, i64::MAX as i128)
+}
+
+/// Is `q` the correct rounding of `n / d` under `mode`, for `d > 0` and a
+/// numerator of up to 126 bits? The definition of each mode is read on the
+/// remainder `n - q d`, which is small, so that nothing overflows where
+/// `is_rounded_quotient` would double the numerator.
+pub fn is_rounded_quotient_wide(n: i128, d: i128, mode: Rounding, q: i128) -> bool {
+    assert!(d > 0);
+    let r = n - q * d;
+    let mag = r.abs();
+    match mode {
+        Rounding::Floor => 0 <= r && r < d,
+        Rounding::Ceil => -d < r && r <= 0,
+        // Towards zero: the remainder has the sign of the numerator.
+        Rounding::Trunc => mag < d && (r == 0 || (r < 0) == (n < 0)),
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            if mag >= d {
+                return false;
+            }
+            match mag.cmp(&(d - mag)) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => match mode {
+                    // Away from zero: q d is beyond n, seen from zero.
+                    Rounding::NearestTiesAway => (r < 0) != (n < 0),
+                    // Towards +infinity: q d is above n.
+                    Rounding::NearestTiesUp => r < 0,
+                    _ => q % 2 == 0,
+                },
+            }
+        }
+    }
+}
+
+/// The unique integer satisfying `is_rounded_quotient_wide`.
+pub fn exact_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
+    let f = n.div_euclid(d);
+    for q in [f, f + 1] {
+        if is_rounded_quotient_wide(n, d, mode, q) {
+            return q;
+        }
+    }
+    unreachable!("no rounded quotient beside the floor")
 }
