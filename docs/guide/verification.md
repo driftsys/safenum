@@ -82,9 +82,9 @@ Proved for all inputs:
 Not proved, tested only:
 
 - The **value** of a quotient with a run-time divisor (`checked_div`,
-  `checked_div_to`, `checked_recip`). A symbolic 64-bit division is beyond the
-  solver. Kani proves these functions cannot panic; their results are
-  established by the three test layers.
+  `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`). A
+  symbolic 64-bit division is beyond the solver. Kani proves these functions
+  cannot panic; their results are established by the three test layers.
 - The **value** of a square root for every 32-bit input. The proof squares the
   result, and a fully symbolic 64-bit square did not finish in the time a CI job
   allows. Inputs outside the proved families are established by the tests, which

@@ -21,7 +21,9 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`                                                                                                        | clamps to the range of `Fx32<OUT>`                                                                                 |
 | `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                                                                                                                      | `None` if it does not fit in `Fx32<OUT>`                                                                           |
 | `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
+| `saturating_div_to::<G, OUT>(rhs, m)` | the same quotient, clamped                                                                                                                         | `None` if `b == 0` only; clamps to the range of `Fx32<OUT>`                                                        |
 | `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                                                                                                                         | `None` if `b == 0` or the quotient does not fit                                                                    |
+| `saturating_div(rhs, mode)`           | `sat(round(a * 2^F / b, mode))`                                                                                                                    | `None` if `b == 0` only; clamps to `MIN` or `MAX` by the sign of the quotient                                      |
 | `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded                                                                                                  | `None` for a negative value only                                                                                   |
 | `checked_recip(mode)`                 | `round(2^(2F) / raw, mode)`, correctly rounded                                                                                                     | `None` for zero, or if the result does not fit                                                                     |
 | `checked_hypot(rhs, mode)`            | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded                                                                                    | `None` if the rounded result does not fit                                                                          |
@@ -52,6 +54,14 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   division. If the scaled numerator leaves `i64` the quotient is at least `2^32`
   in magnitude and the result is `None`. Error when `Some`: directed modes less
   than `2^-OUT`, nearest modes at most `2^-(OUT+1)`.
+- **`saturating_div_to`** and **`saturating_div`** are the same computation with
+  `sat` in place of `fit`: `Some(sat(round(a * 2^(OUT + G - F) / b, mode)))`.
+  They return an `Option` because a quotient by zero has no sign and no size:
+  there is no end of the range it lies beyond, so `b == 0` gives `None` and
+  nothing else does. A quotient too large for the 64-bit working (the scaled
+  numerator leaves `i64`, or it is `i64::MIN / -1`) clamps by the sign of
+  `a * b`, without computing anything wider. A result equal to `MIN` or `MAX`
+  may stand for any quotient beyond it.
 - **`checked_rescale`** to more bits multiplies by `2^(F2 - F)`, exactly, and
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
@@ -61,8 +71,8 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   (it may be exactly `i64::MIN`; beyond that the result is `None`), and a scaled
   divisor is at most `2^61` in magnitude.
 - **Cost**: every division by `2^k` is a shift and a mask (`shr_round`); only
-  `checked_div`, `checked_div_to` and `checked_div_int` perform a 64-bit
-  division.
+  `checked_div`, `checked_div_to`, their `saturating_` forms and
+  `checked_div_int` perform a 64-bit division.
 - **Constants**: `ZERO`, `ONE` (`2^F` fits in `i32` for every allowed `F`),
   `MIN`, `MAX`.
 
@@ -129,21 +139,26 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
   `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both
   forms, widening path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
-  `fx24_div_int_total`, `fx_div_to_total`.
+  `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_clamps` (the
+  clamped quotient equals the checked one where there is one, and is otherwise
+  the end on the side of the sign; `None` exactly on a zero divisor).
 - Limit: for `checked_div` and `checked_div_to`, Kani proves the absence of
   panic and the zero divisor case only (`fx24_div_total`, `fx_div_to_total`).
   Its rounding and its range check are established by the unit, oracle, grid and
   exhaustive tests.
-- Unit tests in `src/fx.rs` (known values, ties, every edge of the range).
+- Unit tests in `src/fx.rs` (known values, ties, every edge of the range;
+  `saturating_div_clamps` for the four sign combinations on each way out of
+  range).
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*`, `fx_mul_int`,
   `fx_div_int`.
 - Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to` and
-  `grid_div_to` (252 format triples each).
+  `grid_div_to` (252 format triples each; `grid_div_to` checks the checked and
+  the clamped quotient).
 - Exhaustive tests `fx4_mul_div_window`, `fx8_rounding_window`.
 - `compile_fail` doctests: `Fx32::<31>` cannot be built by `from_raw`,
-  `checked_from_int`, `checked_rescale`, `saturating_mul_to`, `checked_mul_to`
-  or `checked_div_to`.
+  `checked_from_int`, `checked_rescale`, `saturating_mul_to`, `checked_mul_to`,
+  `checked_div_to` or `saturating_div_to`.
 - `checked_sqrt`: harnesses `fx8_sqrt_correctly_rounded` and `sqrt_total`, unit
   test `sqrt_known_values`, oracle tests `sqrt_*`, grid test `grid_sqrt`,
   exhaustive tests `sqrt_small_raws` and `sqrt_top_of_range`.

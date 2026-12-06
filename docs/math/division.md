@@ -111,8 +111,8 @@ unchanged.
 
 ## Cost
 
-| Divisor                    | Hardware operation       | Used by                                                    |
-| -------------------------- | ------------------------ | ---------------------------------------------------------- |
-| \\( 2^k \\)                | shift and mask           | every `Fx32` multiplication and rescale; binary to decimal |
-| \\( 10^k \\), compile-time | multiplication and shift | every `Dec32` rounding; decimal to binary                  |
-| run-time value             | one 64-bit division      | `checked_div`, `checked_div_to`, `checked_div_int`         |
+| Divisor                    | Hardware operation       | Used by                                                                                   |
+| -------------------------- | ------------------------ | ----------------------------------------------------------------------------------------- |
+| \\( 2^k \\)                | shift and mask           | every `Fx32` multiplication and rescale; binary to decimal                                |
+| \\( 10^k \\), compile-time | multiplication and shift | every `Dec32` rounding; decimal to binary                                                 |
+| run-time value             | one 64-bit division      | `checked_div`, `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_div_int` |

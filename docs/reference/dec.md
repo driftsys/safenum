@@ -17,6 +17,8 @@ prints the raw integer (`Dec32(1234)`).
 | `checked_mul_int(k)`               | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`         | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
 | `checked_mul_to::<D2, OUT>(b, m)`  | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
+| `checked_div_to::<D2, OUT>(b, m)`  | quotient of `Dec32<D>` by `Dec32<D2>` in `OUT`                                                                                                     | `None` if `b == 0` or the quotient does not fit                                                                    |
+| `checked_div(rhs, mode)`           | `round(a * 10^D / b, mode)`                                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
 | `checked_sqrt(mode)`               | `round(sqrt(raw * 10^D), mode)`, correctly rounded                                                                                                 | `None` for a negative value only                                                                                   |
 | `checked_recip(mode)`              | `round(10^(2D) / raw, mode)`, correctly rounded                                                                                                    | `None` for zero, or if the result does not fit                                                                     |
 | `checked_hypot(rhs, mode)`         | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded                                                                                    | `None` if the rounded result does not fit                                                                          |
@@ -36,11 +38,18 @@ prints the raw integer (`Dec32(1234)`).
 | `parse(text)`, `FromStr`           | the value written by `text`, exactly                                                                                                               | `Err(ParseDecError)`, see below                                                                                    |
 
 Addition, subtraction, comparison, `checked_mul_int`, and `checked_rescale` to
-more digits are exact: there is no rounding inside them. There is no division
-between two decimals; convert to `Fx32`.
+more digits are exact: there is no rounding inside them.
 
 - **`checked_div_int`** errs by less than one raw step for the directed modes,
   and by at most half a raw step for the nearest modes.
+- **`checked_div_to`** computes `fit(round(a * 10^(OUT + D2 - D) / b, mode))`:
+  the exact quotient of the two values, rounded once into `OUT` digits. It never
+  passes through binary. When the exponent is negative the divisor is scaled
+  instead (`|b * 10^9| < 2^61`), so nothing is rounded before the division. If
+  the scaled numerator leaves `i64` the quotient is at least `2^32` in magnitude
+  and the result is `None`. Error when `Some`: directed modes less than
+  `10^-OUT`, nearest modes at most half of it. `checked_div` is the case
+  `D2 = OUT = D`. Cost: one 64-bit division.
 - **`checked_mul_to`** computes `fit(round(a * b * 10^(OUT - D - D2), mode))`.
   The product `a * b` is exact in `i64` (`|a * b| <= 2^62`) and is rounded once.
   When `OUT >= D + D2` the result is exact and `mode` is unused. Otherwise the
@@ -127,15 +136,17 @@ between two decimals; convert to `Fx32`.
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
   `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
   `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
-  `dec_mul_to_0_0_2_exact`, `dec2_parse_total` (no panic on any text of up to
-  four bytes).
+  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
+  `None` on a zero divisor; the value of the quotient is established by the
+  tests), `dec2_parse_total` (no panic on any text of up to four bytes).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range).
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
   `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
-  `parse_display`, `parse_*` (generated texts against an independent reader).
+  `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
+  against an independent reader).
 - Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
-  value), `grid_dec_rescale` (every pair), `grid_dec_mul_to` (180 format
-  triples).
+  value), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and
+  `grid_dec_div_to` (180 format triples each).
 - Exhaustive tests `dec2_rounding_window`, `dec1_mul_window`,
   `parse_short_texts` (every text of up to six characters over an eight
   character alphabet).

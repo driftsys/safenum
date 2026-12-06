@@ -83,8 +83,45 @@ assert_eq!(tax, Some(Dec32::from_raw(350)));
 This is the operation to use for money-like and unit-price-like quantities,
 where both factors are specified in decimal. It never passes through binary.
 
-There is no division of one decimal by another in this version. Divide in
-`Fx32`, or divide by an integer with `checked_div_int`.
+## Quotient of two decimals
+
+For \\( a \\) with \\( D_1 \\) digits, \\( b \ne 0 \\) with \\( D_2 \\) digits
+and a result with \\( D_3 \\) digits:
+
+\\[ c = \rho\left(\frac{a \cdot 10^{D_3 + D_2 - D_1}}{b}\right). \\]
+
+The exponent \\( e = D_3 + D_2 - D_1 \\) lies between -9 and 18. Unlike a
+product, a quotient of decimals is in general not a decimal (\\( 1 / 3 \\)), so
+there is no choice of \\( D_3 \\) that makes every result exact: the mode always
+matters.
+
+- If \\( e \ge 0 \\) the numerator \\( a \cdot 10^e \\) is formed first. If it
+  does not fit in 64 bits, its magnitude is at least \\( 2^{63} \\); dividing by
+  \\( \lvert b \rvert \le 2^{31} \\) leaves at least \\( 2^{32} \\), outside the
+  `i32` range, and the result is `None` without computing anything wider.
+- If \\( e \lt 0 \\) the divisor is scaled instead: \\( c = \rho(a / (b \cdot
+  10^{-e})) \\), with \\( \lvert b \cdot 10^{-e} \rvert \le 2^{31} \cdot 10^9
+  \lt 2^{61} \\).
+
+In both cases the exact quotient is rounded once, by the rounded division of the
+[previous chapter](division.md), and the error is that of the mode: less than
+\\( 10^{-D_3} \\) for the directed modes, at most half of it for the nearest
+modes. `checked_div_to`; `checked_div` is the case \\( D_1 = D_2 = D_3 \\).
+
+```rust
+use safenum::{Dec32, Rounding};
+
+let distance = Dec32::<1>::from_raw(1234); // 123.4 km
+let fuel = Dec32::<2>::from_raw(875); // 8.75 l
+// 14.102857... km per litre, to three digits.
+let down: Option<Dec32<3>> = distance.checked_div_to(fuel, Rounding::Floor);
+let up: Option<Dec32<3>> = distance.checked_div_to(fuel, Rounding::Ceil);
+assert_eq!(down, Some(Dec32::from_raw(14_102)));
+assert_eq!(up, Some(Dec32::from_raw(14_103)));
+// No quotient by zero.
+let none: Option<Dec32<3>> = distance.checked_div_to(Dec32::<2>::ZERO, Rounding::Floor);
+assert_eq!(none, None);
+```
 
 ## Text
 
