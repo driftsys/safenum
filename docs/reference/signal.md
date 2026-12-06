@@ -52,8 +52,10 @@ A range with `raw_min > raw_max` accepts nothing.
   panic, magnitude below `2^32`), `signal_encode_8` (the rounded quotient for
   every 8-bit value, factor and offset, both signs of the factor),
   `signal_round_trip_8` (every 8-bit raw integer, factor and offset),
-  `signal_def_total` (any range and codes: the answer of `decode` case by case,
-  and a value is sent exactly when the raw integer reads back as a value).
+  `signal_def_total` (any range and codes, every raw integer: the answer of
+  `decode` case by case), `signal_def_encode_8` (any range and codes, every
+  8-bit value, factor and offset: a value is sent exactly when the raw integer
+  reads back as a value).
 - Limit: the value of `encode` for 32-bit operands is a 64-bit division with a
   run-time divisor, established by the tests.
 - Unit tests in `src/signal.rs`: `decode_is_exact`, `decode_range`,
