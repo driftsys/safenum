@@ -140,6 +140,11 @@ impl<const F: u32, const N: usize> MovingAverage<F, N> {
     /// // A window of no sample has no mean.
     /// let _ = safenum::MovingAverage::<8, 0>::new();
     /// ```
+    ///
+    /// ```compile_fail
+    /// // Beyond 2^30 samples the sum could leave 62 bits.
+    /// let _ = safenum::MovingAverage::<8, { (1 << 30) + 1 }>::new();
+    /// ```
     pub const fn new() -> Self {
         let () = Self::WINDOW_OK;
         Self {
@@ -367,7 +372,20 @@ mod tests {
                 }
             }
         }
-        // An eighth: 100 / 8 = 12.5, then (100 * 15 / 8 - rounding) / 8.
+        // The first output alone, where the modes differ most: 3.5, -3.5
+        // and 0.25. Columns as MODES.
+        for (shift, x, want) in [
+            (1, 7, [3, 4, 3, 4, 4, 4]),
+            (1, -7, [-4, -3, -3, -4, -4, -3]),
+            (2, 1, [0, 1, 0, 0, 0, 0]),
+            (2, -1, [-1, 0, 0, 0, 0, 0]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let mut filter = low_pass(shift, 0, mode);
+                assert_eq!(filter.update(Q16::from_raw(x)).raw(), want, "{x} {mode:?}");
+            }
+        }
+        // An eighth, rounded down: the states are 100, 188, 265 and 332.
         let mut filter = low_pass(3, 0, Floor);
         let got = [100; 4].map(|x| filter.update(Q16::from_raw(x)).raw());
         assert_eq!(got, [12, 23, 33, 41]);
@@ -378,6 +396,10 @@ mod tests {
         for mode in MODES {
             for (initial, x, shift) in [
                 (0, 1000, 4),
+                // A long last step: about 2^shift samples.
+                (0, 1, 16),
+                (1, 0, 16),
+                (-3, 3, 12),
                 (1000, 0, 4),
                 (-1000, 1000, 6),
                 (5, 6, 10),
@@ -401,7 +423,8 @@ mod tests {
                     );
                     last = y;
                     steps += 1;
-                    assert!(steps < 10_000, "{initial} {x} {shift} {mode:?}");
+                    // The bound of the book.
+                    assert!(steps <= 45 << shift, "{initial} {x} {shift} {mode:?}");
                 }
                 for _ in 0..100 {
                     assert_eq!(filter.update(Q16::from_raw(x)).raw(), x);
@@ -414,7 +437,8 @@ mod tests {
     fn low_pass_stays_between_its_inputs() {
         for mode in MODES {
             for shift in [1, 7, 30] {
-                // The widest swings there are.
+                // The widest swings there are: no overflow (the build of the
+                // tests checks the arithmetic).
                 let mut filter = low_pass(shift, i32::MAX, mode);
                 let swings = [i32::MIN, i32::MAX, i32::MAX, i32::MIN, -1, 0, 1];
                 for x in swings.into_iter().cycle().take(400) {
@@ -437,6 +461,14 @@ mod tests {
         filter.reset(Q16::from_raw(-40));
         assert_eq!(filter, low_pass(4, -40, Floor));
         assert_eq!(filter.value().raw(), -40);
+        // The shift and the mode are kept: 10 + 1/4 rounds up to 11 only
+        // with a shift of two and `Ceil`.
+        let mut filter = low_pass(2, 0, Ceil);
+        let _ = filter.update(Q16::from_raw(999));
+        filter.reset(Q16::from_raw(10));
+        assert_eq!(filter.value().raw(), 10);
+        assert_eq!(filter.update(Q16::from_raw(11)).raw(), 11);
+        assert_ne!(filter, low_pass(2, 10, Ceil));
     }
 
     fn mean_of<const N: usize>(samples: &[i32], mode: Rounding) -> Option<i32> {
@@ -647,6 +679,22 @@ mod tests {
         assert_eq!(integral.value(Floor).raw(), 0);
         integral.saturating_update(Q16::from_raw(5));
         assert_eq!(integral.value(Floor).raw(), 5);
+        assert!(!integral.is_saturated());
+        let mut integral = integrator::<0>(1, -10, 0);
+        assert!(integral.is_saturated());
+        integral.saturating_update(Q16::from_raw(5));
+        assert_eq!(integral.value(Floor).raw(), 0);
+        integral.saturating_update(Q16::from_raw(-5));
+        assert_eq!(integral.value(Floor).raw(), -5);
+        // A limit smaller than one step is a limit at zero for the sum.
+        let mut integral = integrator::<0>(3, -1, 10);
+        assert!(integral.is_saturated());
+        integral.saturating_update(Q16::from_raw(-5));
+        assert_eq!(integral.value(Floor).raw(), 0);
+        assert!(integral.is_saturated());
+        integral.saturating_update(Q16::from_raw(1));
+        assert_eq!(integral.value(Floor).raw(), 3);
+        assert!(!integral.is_saturated());
     }
 
     #[test]

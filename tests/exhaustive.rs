@@ -856,6 +856,12 @@ fn integrator_small_cases() {
                                     sum += (x as i128).signum();
                                 }
                             }
+                            // At a limit: one more step either way would leave.
+                            assert_eq!(
+                                integral.is_saturated(),
+                                !inside(sum + 1) || !inside(sum - 1),
+                                "{dt} {min} {max} {a} {b}"
+                            );
                             for mode in MODES {
                                 let q = integral.value(mode).raw();
                                 assert!(

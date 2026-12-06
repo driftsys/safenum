@@ -109,9 +109,9 @@ state \\( s / 2^k \\) is within one step of it, and a mode that rounds away from
 it (`Ceil` from above) shows \\( x + 1 \\) for up to \\( 2^k \\) more samples. A
 nearest mode is in between. All of them respect F2.
 
-The shift is at most 30, so that \\( s \\) fits 62 bits for every 32-bit sample;
-`LowPass::new` returns `None` beyond. A shift of zero is no filter: the output
-is the last sample.
+The shift is at most 30, so that \\( \lvert s \rvert \le 2^{61} \\) for every
+32-bit sample; `LowPass::new` returns `None` beyond. A shift of zero is no
+filter: the output is the last sample.
 
 ## The moving average
 
@@ -121,8 +121,8 @@ returns the mean of the samples it holds:
 \\[ y = \rho\left(\frac{x_{n-c+1} + \dots + x_n}{c}\right), \qquad c = \min(n,
 N). \\]
 
-Each sample costs one subtraction and one addition, whatever \\( N \\); the
-division is done when the value is read.
+Each sample costs one subtraction, one addition and the step of an index,
+whatever \\( N \\); the division is done when the value is read.
 
 **F4 (the mean is exact, then rounded once).** The sum is the exact sum of the
 window: it is updated by integers, never by rounded values, so no error

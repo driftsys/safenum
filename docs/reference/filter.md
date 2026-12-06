@@ -43,9 +43,10 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
   between the smallest and the largest of them.
 - `value` returns `None` for an absence, not a failure: there is no `checked_`
   form.
-- **Cost**: one subtraction and one addition per sample, one 64-bit division per
-  reading. The window is stored in the value, `4 * N` bytes: the type is `Clone`
-  but not `Copy`, and has no equality.
+- **Cost**: one subtraction, one addition and the step of an index (a remainder
+  by `N`) per sample, one 64-bit division per reading. The window is stored in
+  the value, `4 * N` bytes: the type is `Clone` but not `Copy`, and has no
+  equality.
 
 ## Integrator\<F\>
 
@@ -84,7 +85,8 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
   (any step, limits and sample: no panic, `None` exactly in the stated cases).
 - Limit: the 45 · 2^shift bound, and the distance to the exact filter over many
   samples, are established by the proofs of the book and by the tests, not by
-  Kani.
+  Kani. The tests reach the bound over the whole range for shifts up to 8, and
+  for small distances up to a shift of 16.
 - Unit tests in `src/filter.rs`: `low_pass_shift_range`,
   `low_pass_step_response` (one row per mode, both directions),
   `low_pass_reaches_a_constant_input_and_stays`,
@@ -100,4 +102,5 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 - Grid test `grid_filters` (every shift, every `G`, windows from 1 to 4096).
 - Exhaustive tests `low_pass_small_steps`, `low_pass_small_sequences`,
   `moving_average_small_windows`, `integrator_small_cases`.
-- `compile_fail` doctest: a `MovingAverage` with `N = 0`.
+- `compile_fail` doctests: a `MovingAverage` with `N = 0` and with
+  `N = 2^30 + 1`. (The largest accepted window, 4 GiB, is not built by a test.)
