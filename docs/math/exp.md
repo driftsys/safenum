@@ -68,7 +68,7 @@ the base. Then
    \\( 2^{i/32} \\) in a table of 32 values. The rest, \\( \rho < 1/32 \\),
    goes through the Taylor polynomial of degree 8 of \\( 2^{\rho} - 1 \\),
    evaluated by Horner's rule. Then \\( m = T_i + T_i \cdot p \\).
-3. **Scaling and rounding.** The product \\( m S \\) is exact on 94 bits, and
+3. **Scaling and rounding.** The product \\( m S \\) is exact (under 95 bits), and
    \\( y = m S / 2^{62 - k} \\). The final shift is the only rounding. A
    nearest mode rounds \\( m S \\). `Floor` rounds \\( m S - E S \\) down and
    `Ceil` rounds \\( m S + E S \\) up, where \\( E \\) bounds the error of
@@ -96,11 +96,12 @@ whose true value is \\( 2^{t - k} \cdot 2^{62} \\).
   \\( 2^{-64} \\)). Every one of these errors is then multiplied by factors
   below one. The polynomial value \\( p \\) is therefore within \\( 12.1 \cdot
   2^{-64} \\) of \\( 2^{\rho} - 1 \\).
-- The table value is within \\( u/2 \\). In \\( m = T_i + T_i p \\), the error
-  of \\( p \\) is multiplied by \\( T_i < 2 \\), which gives at most \\( 6.1 u
-  \\); the last product is truncated, at most \\( u \\).
+- The table value is within \\( u/2 \\); multiplied by \\( 1 + p < 1.03 \\) it
+  contributes at most \\( 0.52 u \\). The error of \\( p \\) is multiplied by
+  \\( T_i < 2 \\), which gives at most \\( 6.1 u \\). The last product is
+  truncated, at most \\( u \\).
 
-The sum is below \\( 0.5 + 6.1 + 1 < 8 \\) units.
+The sum is below \\( 0.52 + 6.1 + 1 < 8 \\) units.
 
 **Reduced argument: at most 24 units.**
 
@@ -140,14 +141,17 @@ formats. In `Fx32<30>`, the argument of one raw step gives
 The true result exceeds the raw value \\( 2^{30} + 1 \\) by \\( 2^{-31} \\)
 only, less than \\( \eta \\). `Floor` returns \\( 2^{30} \\), not \\( 2^{30} +
 1 \\): a correct lower bound, one step below the best one. The nearest modes
-return \\( 2^{30} + 1 \\). This concerns `checked_exp` for the first few raw
-values on each side of zero, in the formats with \\( F \ge 28 \\) and in
-`Dec32<9>`: there \\( e^x \\) differs from \\( 1 + x \\) by less than the error
-bound.
+return \\( 2^{30} + 1 \\). This concerns `checked_exp` with `Floor` or `Trunc`,
+for the first few raw values on each side of zero (five at most), in the formats
+with \\( F \ge 28 \\) and in `Dec32<9>`: there \\( e^x \\) exceeds \\( 1 + x \\)
+by less than the error bound. `Ceil` is not affected, since the true value is
+just above a representable one, not just below.
 
 ## Measured worst case
 
-Against a reference computed with 256 fractional bits:
+Against a reference computed with 256 fractional bits, on the samples of the
+unit tests (another sample can give a slightly different worst case, within the
+derived bound):
 
 | Quantity                    | Derived bound | Measured worst case | Sample                                                      |
 | --------------------------- | ------------- | ------------------- | ----------------------------------------------------------- |
@@ -162,8 +166,9 @@ results.
 One 96-bit product for the reduction, nine 64-bit by 64-bit high products in the
 kernel, one product by the scale, and shifts. Each wide product is four 32-bit
 by 32-bit multiplications. There is no loop that depends on the argument and no
-division in the kernel. The decimal `checked_exp2` and `checked_exp10` take one
-32-bit remainder by the scale, to detect an integer argument. The constants are
+division in the kernel. The decimal `checked_exp2` and `checked_exp10` first divide the raw
+argument by the scale (one 32-bit division with remainder), to detect an integer
+argument. The constants are
 a table of 32 values, 8 coefficients and three tables of 10 reduction constants:
 about 800 bytes.
 

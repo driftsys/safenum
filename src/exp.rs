@@ -117,8 +117,9 @@ const POW10: [u32; 10] = [
 /// units of 2^-62: 8 for the kernel, 24 for the reduced argument.
 const MANTISSA_ERR: u64 = 64;
 
-/// `2^f * 2^62` for `f = frac / 2^64` in `[0, 1)`: a value in
-/// `[2^62, 2^63)`, within 8 of the true one. Exact for `frac == 0`.
+/// `2^f * 2^62` for `f = frac / 2^64` in `[0, 1)`: within 8 of the true
+/// value, which lies in `[2^62, 2^63)`. Exact for `frac == 0`. The two
+/// early returns are unreachable: both indices are in range.
 const fn exp2_frac(frac: u64) -> u64 {
     // f = i/32 + z/(32 * 2^64): the table gives 2^(i/32), the polynomial
     // p = 2^(z/32) - 1 as a fraction of 2^64.
@@ -137,7 +138,7 @@ const fn exp2_frac(frac: u64) -> u64 {
     let Some(t) = at(&EXP2_TABLE, i) else {
         return 0;
     };
-    // t * (1 + p) < 2^63.
+    // t < 2^63 and the product is below 2^58: no overflow.
     t + U128::mul(t, p).hi
 }
 
@@ -182,7 +183,7 @@ const fn exp2_round(k: i64, frac: u64, scale: u32, exact: bool, mode: Rounding) 
             _ => 0,
         });
     }
-    // The result is wide / 2^(62 - k), with wide below 2^94.
+    // The result is wide / 2^(62 - k), with wide below 2^95.
     let wide = U128::mul(exp2_frac(frac), scale as u64);
     let err = U128 {
         hi: 0,
@@ -237,7 +238,11 @@ pub(crate) const fn fx_exp(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 pub(crate) const fn fx_exp10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw >= 0 && raw & ((1 << f) - 1) == 0 {
         // A non-negative integer: 10^n * 2^f, exact when it fits.
-        return match at(&POW10, (raw >> f) as usize) {
+        let n = raw >> f;
+        if n > 9 {
+            return None;
+        }
+        return match at(&POW10, n as usize) {
             Some(p) if (p as u64) << f <= i32::MAX as u64 => Some((p << f) as i32),
             _ => None,
         };
@@ -278,6 +283,9 @@ pub(crate) const fn dec_exp10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
         // An integer n: 10^(n + d). Exact when 0 <= n + d <= 9; above, out
         // of range; below, the general path rounds a value under 1/10.
         let e = (raw / scale as i32) as i64 + d as i64;
+        if e > 9 {
+            return None;
+        }
         if e >= 0 {
             return match at(&POW10, e as usize) {
                 Some(p) => Some(p as i32),
