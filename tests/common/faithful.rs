@@ -118,3 +118,82 @@ pub fn exp_window(base: super::big::Base, den: u64) -> (i32, i32) {
         hi.min(i32::MAX as f64) as i32,
     )
 }
+
+/// The error bound of a logarithm whose result has `scale` steps per unit:
+/// `2^-56 * scale` of a step, which is at most `2^-26`.
+pub fn log_eta(scale: u64) -> Big {
+    Big::real(scale).shr(56)
+}
+
+/// Does `got` honour the contract for a true result of either sign, given
+/// as a sign (`true` for negative) and a magnitude in steps of the output
+/// format? With the bound `eta` of the function:
+///
+/// * nearest: `|r - y| <= 1/2 + eta`;
+/// * `Floor`: `r <= y` and `y - r < 1 + 2 eta`;
+/// * `Ceil`: `r >= y` and `r - y < 1 + 2 eta`;
+/// * `Trunc`: as `Floor` for a positive `y` and as `Ceil` for a negative
+///   one, and never of the opposite sign;
+/// * `None` only when a result allowed by these bounds is outside `i32`.
+pub fn check_faithful_signed(
+    got: Option<i32>,
+    neg: bool,
+    y: &Big,
+    mode: Rounding,
+    eta: &Big,
+) -> Result<(), String> {
+    // Everything is shifted up by 2^40, so that the comparisons are between
+    // positive numbers.
+    const OFFSET: u64 = 1 << 40;
+    let at = |v: i64| Big::real((OFFSET as i64 + v) as u64);
+    assert!(y.cmp(&Big::real(1 << 39)) == Ordering::Less);
+    let y = if neg { at(0).sub(y) } else { at(0).add(y) };
+    let slack = pow2(SLACK_LOG2);
+    let near = pow2(1).add(eta);
+    let far = pow2(0).add(eta).add(eta);
+    let trunc = mode == Rounding::Trunc;
+    // Trunc is Floor or Ceil, by the sign of the true result.
+    let mode = match mode {
+        Rounding::Trunc if neg => Rounding::Ceil,
+        Rounding::Trunc => Rounding::Floor,
+        m => m,
+    };
+    // The interval of the reals whose integers are allowed results.
+    let (lo, hi) = match mode {
+        Rounding::Floor => (y.sub(&far), y.clone()),
+        Rounding::Ceil => (y.clone(), y.add(&far)),
+        _ => (y.sub(&near), y.add(&near)),
+    };
+    let Some(r) = got else {
+        let below = le(&lo, &at(i32::MIN as i64 - 1).add(&slack));
+        let above = le(&at(i32::MAX as i64 + 1), &hi.add(&slack));
+        return if below || above {
+            Ok(())
+        } else {
+            Err(format!("None for a result that fits ({mode:?})"))
+        };
+    };
+    if trunc && r != 0 && (r < 0) != neg {
+        return Err(format!("Trunc returned {r}, of the opposite sign"));
+    }
+    let r_real = at(r as i64);
+    let ok = match mode {
+        // The open end of the interval is strict.
+        Rounding::Floor => {
+            lo.cmp(&r_real.add(&slack)) == Ordering::Less && le(&r_real, &hi.add(&slack))
+        }
+        Rounding::Ceil => {
+            le(&lo, &r_real.add(&slack)) && r_real.cmp(&hi.add(&slack)) == Ordering::Less
+        }
+        _ => le(&lo, &r_real.add(&slack)) && le(&r_real, &hi.add(&slack)),
+    };
+    if ok {
+        Ok(())
+    } else {
+        let dist = r_real.abs_diff(&y);
+        Err(format!(
+            "{r} is outside the bound for {mode:?} (distance {:e} steps)",
+            dist.shr(FRAC - 64).low_u128() as f64 / 2f64.powi(64)
+        ))
+    }
+}

@@ -2,8 +2,8 @@
 //! mathematically rounded value (saturated where the operation saturates).
 
 mod common;
-use common::big::{Base, exp_ref};
-use common::faithful::{check_faithful, exp_window};
+use common::big::{Base, exp_ref, log_ref};
+use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding, div_round};
@@ -786,3 +786,88 @@ exp!(exp_dec0_fx0, 0, 0);
 exp!(exp_dec9_fx30, 9, 30);
 exp!(exp_dec4_fx16, 4, 16);
 exp!(exp_dec1_fx1, 1, 1);
+
+/// Arguments of a logarithm: any positive raw value, small ones, and ones
+/// around the value 1 of the format.
+fn log_arg(den: u64) -> impl Strategy<Value = i32> {
+    let one = den as i32;
+    let span = (one / 16).max(40);
+    prop_oneof![
+        3 => 1..=i32::MAX,
+        1 => 1..=70_000i32,
+        1 => (one - span).max(1)..=one.saturating_add(span),
+    ]
+}
+
+macro_rules! log {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            fn check(
+                got: Option<i32>,
+                base: Base,
+                r: i32,
+                den: u64,
+                m: Rounding,
+            ) -> Result<(), String> {
+                let (neg, y) = log_ref(base, r as u64, den, den);
+                check_faithful_signed(got, neg, &y, m, &log_eta(den))
+            }
+            proptest! {
+                #[test]
+                fn fx_ln(r in log_arg(FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_ln(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::E, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_log2(r in log_arg(FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_log2(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Two, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_log10(r in log_arg(FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_log10(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Ten, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_ln(r in log_arg(DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_ln(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::E, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_log2(r in log_arg(DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_log2(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Two, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_log10(r in log_arg(DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_log10(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Ten, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn non_positive(r in i32::MIN..=0, m in mode()) {
+                    prop_assert_eq!(Fx32::<$f>::from_raw(r).checked_ln(m), None);
+                    prop_assert_eq!(Fx32::<$f>::from_raw(r).checked_log2(m), None);
+                    prop_assert_eq!(Fx32::<$f>::from_raw(r).checked_log10(m), None);
+                    prop_assert_eq!(Dec32::<$d>::from_raw(r).checked_ln(m), None);
+                    prop_assert_eq!(Dec32::<$d>::from_raw(r).checked_log2(m), None);
+                    prop_assert_eq!(Dec32::<$d>::from_raw(r).checked_log10(m), None);
+                }
+            }
+        }
+    };
+}
+log!(log_dec2_fx24, 2, 24);
+log!(log_dec0_fx0, 0, 0);
+log!(log_dec9_fx30, 9, 30);
+log!(log_dec4_fx16, 4, 16);
+log!(log_dec1_fx1, 1, 1);
+log!(log_dec7_fx27, 7, 27);

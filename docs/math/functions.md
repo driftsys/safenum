@@ -10,8 +10,8 @@ is built and checked against it, and gets a page that derives its own error.
 > are written: the [square root](sqrt.md),
 > [linear interpolation](interpolation.md), and the
 > [reciprocal and hypotenuse](recip-hypot.md). Of the faithful ones, the
-> [exponentials](exp.md) are written; the logarithms, the powers and the
-> trigonometric functions are not.
+> [exponentials](exp.md) and the [logarithms](log.md) are written; the powers
+> and the trigonometric functions are not.
 
 ## Notation
 

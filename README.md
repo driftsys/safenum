@@ -45,21 +45,21 @@ assert_eq!(out.raw(), 617); // 6.17
 
 ## What each type exposes
 
-| Item            | Operations                                                                                                                                                                                                                                                       |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dec32<D>`      | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                                                                                                                                                 |
-|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                                                                                                                                     |
-|                 | `checked_mul_int`, `checked_div_int`, `checked_mul_to` (decimal by decimal, rounded once), `checked_sqrt`, `checked_recip`, `checked_hypot`, `checked_exp`, `checked_exp2`, `checked_exp10`, `checked_lerp`, `checked_interp`, `round_to_int`, `checked_rescale` |
-|                 | `Display`, `parse` (a `const fn`) and `FromStr`, exact in both directions                                                                                                                                                                                        |
-|                 | `checked_to_fx`, `saturating_to_fx`                                                                                                                                                                                                                              |
-| `Fx32<F>`       | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                                                                                                                                                 |
-|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                                                                                                                                     |
-|                 | `checked_mul_int`, `checked_div_int`, `checked_mul`, `saturating_mul`, `checked_div`, `checked_sqrt`, `checked_recip`, `checked_hypot`, `checked_exp`, `checked_exp2`, `checked_exp10`, `checked_lerp`, `checked_interp`, `round_to_int`, `checked_rescale`      |
-|                 | `checked_mul_to`, `saturating_mul_to`, `checked_div_to`: two formats in, a third out                                                                                                                                                                             |
-|                 | `checked_to_dec`, `saturating_to_dec`                                                                                                                                                                                                                            |
-| `Rounding`      | `Floor`, `Ceil`, `Trunc`, `NearestTiesAway`, `NearestTiesEven`, `NearestTiesUp`                                                                                                                                                                                  |
-| `div_round`     | `i64` division rounded per mode, for every sign combination                                                                                                                                                                                                      |
-| `ParseDecError` | why `Dec32::parse` rejected a text: `Invalid`, `TooManyDigits`, `OutOfRange`                                                                                                                                                                                     |
+| Item            | Operations                                                                                                                                                                                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dec32<D>`      | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                                                                                                                                                                                                |
+|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                                                                                                                                                                                    |
+|                 | `checked_mul_int`, `checked_div_int`, `checked_mul_to` (decimal by decimal, rounded once), `checked_sqrt`, `checked_recip`, `checked_hypot`, `checked_exp`, `checked_exp2`, `checked_exp10`, `checked_ln`, `checked_log2`, `checked_log10`, `checked_lerp`, `checked_interp`, `round_to_int`, `checked_rescale` |
+|                 | `Display`, `parse` (a `const fn`) and `FromStr`, exact in both directions                                                                                                                                                                                                                                       |
+|                 | `checked_to_fx`, `saturating_to_fx`                                                                                                                                                                                                                                                                             |
+| `Fx32<F>`       | `from_raw`, `raw`, `checked_from_int`, constants `SCALE`, `ZERO`, `ONE`, `MIN`, `MAX`, `Default`                                                                                                                                                                                                                |
+|                 | `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, ordering                                                                                                                                                                                                                                    |
+|                 | `checked_mul_int`, `checked_div_int`, `checked_mul`, `saturating_mul`, `checked_div`, `checked_sqrt`, `checked_recip`, `checked_hypot`, `checked_exp`, `checked_exp2`, `checked_exp10`, `checked_ln`, `checked_log2`, `checked_log10`, `checked_lerp`, `checked_interp`, `round_to_int`, `checked_rescale`      |
+|                 | `checked_mul_to`, `saturating_mul_to`, `checked_div_to`: two formats in, a third out                                                                                                                                                                                                                            |
+|                 | `checked_to_dec`, `saturating_to_dec`                                                                                                                                                                                                                                                                           |
+| `Rounding`      | `Floor`, `Ceil`, `Trunc`, `NearestTiesAway`, `NearestTiesEven`, `NearestTiesUp`                                                                                                                                                                                                                                 |
+| `div_round`     | `i64` division rounded per mode, for every sign combination                                                                                                                                                                                                                                                     |
+| `ParseDecError` | why `Dec32::parse` rejected a text: `Invalid`, `TooManyDigits`, `OutOfRange`                                                                                                                                                                                                                                    |
 
 Naming rule: a `checked_` operation returns `None` when the result does not fit
 (or the divisor is zero); a `saturating_` operation clamps to the range of the
@@ -71,7 +71,8 @@ result. Nothing wraps and nothing panics.
 function needs a wider value it holds it as two 64-bit halves. Scaling by `2^F`
 is a shift and scaling by `10^D` uses a compile-time constant; only the
 divisions by a run-time value (`checked_div`, `checked_div_to`,
-`checked_div_int`) divide.
+`checked_div_int`) divide, and the decimal `checked_exp2`, `checked_exp10` and
+`checked_log2`, which divide the raw argument by the scale once.
 
 ## Verification
 
@@ -109,8 +110,8 @@ just mutants # mutation testing (needs cargo-mutants)
 
 This release is the minimal version: `Dec32`, `Fx32`, the conversions between
 them, `div_round` and the rounding modes. Units, a signal-quality enum, factor
-and offset decoding, 64-bit storage, and fixed-point versions of costly
-functions (sin, cos, atan2, exp, log) are not implemented.
+and offset decoding, 64-bit storage, and the powers and the trigonometric
+functions (sin, cos, atan2) are not implemented.
 
 ## License
 

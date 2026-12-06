@@ -6,6 +6,7 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::log::{log_round, log2_int};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
@@ -1055,4 +1056,87 @@ fn exp_total() {
         }
         i += 1;
     }
+}
+
+/// The logarithms at their exact points: `log2` of every power of two of
+/// `Fx32<16>` and of `Dec32<2>`, `log10` of every power of ten, `ln 1`,
+/// for every mode. (The value elsewhere is established by the tests.)
+#[kani::proof]
+#[kani::unwind(12)]
+fn log_exact_points() {
+    let mode = any_mode();
+    let e: u32 = kani::any();
+    kani::assume(e <= 30);
+    // Fx32<16>: 2^e / 2^16 = 2^(e - 16), and e - 16 is always a value.
+    let got = Fx32::<16>::from_raw(1 << e).checked_log2(mode);
+    assert!(got.unwrap().raw() == (e as i32 - 16) << 16);
+    // Dec32<2>: 100 * 2^e fits for e <= 24; 2^-1 = 0.50 and 2^-2 = 0.25.
+    if e <= 24 {
+        let got = Dec32::<2>::from_raw(100 << e).checked_log2(mode);
+        assert!(got.unwrap().raw() == e as i32 * 100);
+    }
+    assert!(Dec32::<2>::from_raw(50).checked_log2(mode).unwrap().raw() == -100);
+    assert!(Dec32::<2>::from_raw(25).checked_log2(mode).unwrap().raw() == -200);
+    // 10^k / 100 = 10^(k - 2).
+    let k: u32 = kani::any();
+    kani::assume(k <= 9);
+    let mut p = 1i32;
+    let mut i = 0;
+    while i < k {
+        p *= 10;
+        i += 1;
+    }
+    let got = Dec32::<2>::from_raw(p).checked_log10(mode);
+    assert!(got.unwrap().raw() == (k as i32 - 2) * 100);
+    if k <= 4 {
+        let got = Fx32::<16>::from_raw(p << 16).checked_log10(mode);
+        assert!(got.unwrap().raw() == (k as i32) << 16);
+    }
+    assert!(Fx32::<16>::ONE.checked_ln(mode).unwrap().raw() == 0);
+    assert!(Dec32::<2>::from_raw(100).checked_ln(mode).unwrap().raw() == 0);
+}
+
+/// Zero and the negative values have no logarithm, in any format and mode.
+#[kani::proof]
+#[kani::unwind(12)]
+fn log_of_non_positive_is_none() {
+    let raw: i32 = kani::any();
+    kani::assume(raw <= 0);
+    let mode = any_mode();
+    let fx = Fx32::<30>::from_raw(raw);
+    let dec = Dec32::<9>::from_raw(raw);
+    assert!(fx.checked_ln(mode).is_none());
+    assert!(fx.checked_log2(mode).is_none());
+    assert!(fx.checked_log10(mode).is_none());
+    assert!(dec.checked_ln(mode).is_none());
+    assert!(dec.checked_log2(mode).is_none());
+    assert!(dec.checked_log10(mode).is_none());
+}
+
+/// The kernel of the logarithms never panics, for every positive raw
+/// value: no overflow in the reduction or in the polynomial, no index out
+/// of the tables. Its result is below 31, in units of 2^-59. (Its value
+/// is established by the tests.)
+#[kani::proof]
+#[kani::unwind(12)]
+fn log_kernel_total() {
+    let a: u32 = kani::any();
+    kani::assume(a >= 1 && a <= i32::MAX as u32);
+    assert!(log2_int(a) < 31 << 59);
+}
+
+/// The scaling and the rounding of the logarithms never panic, for every
+/// kernel result below 31, every offset below 31, every normalised
+/// constant, every shift the formats use (33 to 65) and every mode. With
+/// `log_kernel_total` this covers the six functions in every format.
+#[kani::proof]
+fn log_round_total() {
+    let log: u64 = kani::any();
+    let off: u64 = kani::any();
+    let mant: u64 = kani::any();
+    let shift: u32 = kani::any();
+    kani::assume(log < 31 << 59 && off < 31 << 59);
+    kani::assume(mant >= 1 << 63);
+    kani::assume(shift >= 33 && shift <= 65);
+    let _ = log_round(log, off, mant, shift, any_mode());
 }

@@ -4,6 +4,7 @@ use crate::{
     Fx32, Rounding,
     convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
     exp::{dec_exp, dec_exp2, dec_exp10},
+    log::{dec_ln, dec_log2, dec_log10},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -288,6 +289,78 @@ impl<const D: u32> Dec32<D> {
     pub const fn checked_exp10(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match dec_exp10(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The natural logarithm, faithfully rounded per `mode`. `None` for zero
+    /// or a negative value, or when the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-26)` of a step; `Floor` never
+    /// returns a value above the true result and `Ceil` never one below,
+    /// within `(1 + 2^-25)` of a step; `Trunc` never exceeds it in
+    /// magnitude. `ln 1` is exactly zero.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// // ln 10 = 2.302585...
+    /// assert_eq!(d("10").checked_ln(Rounding::Floor), Some(d("2.3025")));
+    /// assert_eq!(d("10").checked_ln(Rounding::Ceil), Some(d("2.3026")));
+    /// // ln 0.5 = -0.693147...
+    /// assert_eq!(d("0.5").checked_ln(Rounding::Floor), Some(d("-0.6932")));
+    /// assert_eq!(d("0.5").checked_ln(Rounding::Trunc), Some(d("-0.6931")));
+    /// assert_eq!(d("1").checked_ln(Rounding::Ceil), Some(d("0")));
+    /// assert_eq!(d("0").checked_ln(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_ln(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_ln(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-2 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). `None` for zero or a negative
+    /// value, or when the result does not fit. The logarithm of a power of
+    /// two is exact.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// assert_eq!(d("1024").checked_log2(Rounding::Floor), Some(d("10")));
+    /// assert_eq!(d("0.125").checked_log2(Rounding::Ceil), Some(d("-3")));
+    /// // log2(10) = 3.321928...
+    /// assert_eq!(d("10").checked_log2(Rounding::NearestTiesEven), Some(d("3.3219")));
+    /// ```
+    pub const fn checked_log2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_log2(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-10 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). `None` for zero or a negative
+    /// value, or when the result does not fit. The logarithm of a power of
+    /// ten is exact.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// assert_eq!(d("1000").checked_log10(Rounding::Floor), Some(d("3")));
+    /// assert_eq!(d("0.001").checked_log10(Rounding::Ceil), Some(d("-3")));
+    /// // log10(2) = 0.301029...
+    /// assert_eq!(d("2").checked_log10(Rounding::Floor), Some(d("0.3010")));
+    /// assert_eq!(d("-1").checked_log10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_log10(self.0, D as usize, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
@@ -2296,5 +2369,520 @@ mod tests {
             assert_eq!(Dec32::<4>::MAX.checked_exp2(mode), None);
             assert_eq!(Dec32::<4>::MAX.checked_exp10(mode), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    const MODES: [Rounding; 6] = [
+        Rounding::Floor,
+        Rounding::Ceil,
+        Rounding::Trunc,
+        Rounding::NearestTiesAway,
+        Rounding::NearestTiesEven,
+        Rounding::NearestTiesUp,
+    ];
+
+    /// Values computed with an arbitrary-precision library (mpmath), one
+    /// per mode in the order of `MODES`. None of these results is within
+    /// 2^-18 of a rounding boundary.
+    #[test]
+    fn log_known_values() {
+        macro_rules! table {
+            ($t:ty, $f:ident, $rows:expr) => {
+                for (raw, want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(raw).$f(mode).map(|x| x.raw());
+                        assert_eq!(got, w, "{} {} {:?}", stringify!($t::$f), raw, mode);
+                    }
+                }
+            };
+        }
+        // The edge of the range, where the modes differ: -2^31 + 0.93
+        // steps in Fx32<30>, -2^31 - 0.14 in Dec32<9>.
+        table!(
+            Dec32<9>,
+            checked_ln,
+            [(
+                116_777_642,
+                [
+                    None,
+                    Some(i32::MIN),
+                    Some(i32::MIN),
+                    Some(i32::MIN),
+                    Some(i32::MIN),
+                    Some(i32::MIN)
+                ]
+            )]
+        );
+        table!(
+            Dec32<4>,
+            checked_ln,
+            [
+                (
+                    1,
+                    [
+                        Some(-92_104),
+                        Some(-92_103),
+                        Some(-92_103),
+                        Some(-92_103),
+                        Some(-92_103),
+                        Some(-92_103)
+                    ]
+                ),
+                (
+                    2,
+                    [
+                        Some(-85_172),
+                        Some(-85_171),
+                        Some(-85_171),
+                        Some(-85_172),
+                        Some(-85_172),
+                        Some(-85_172)
+                    ]
+                ),
+                (
+                    9_999,
+                    [Some(-2), Some(-1), Some(-1), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    10_001,
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    20_000,
+                    [
+                        Some(6_931),
+                        Some(6_932),
+                        Some(6_931),
+                        Some(6_931),
+                        Some(6_931),
+                        Some(6_931)
+                    ]
+                ),
+                (
+                    27_183,
+                    [
+                        Some(10_000),
+                        Some(10_001),
+                        Some(10_000),
+                        Some(10_000),
+                        Some(10_000),
+                        Some(10_000)
+                    ]
+                ),
+                (
+                    5_000,
+                    [
+                        Some(-6_932),
+                        Some(-6_931),
+                        Some(-6_931),
+                        Some(-6_931),
+                        Some(-6_931),
+                        Some(-6_931)
+                    ]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(122_772),
+                        Some(122_773),
+                        Some(122_772),
+                        Some(122_772),
+                        Some(122_772),
+                        Some(122_772)
+                    ]
+                ),
+                (
+                    100_000,
+                    [
+                        Some(23_025),
+                        Some(23_026),
+                        Some(23_025),
+                        Some(23_026),
+                        Some(23_026),
+                        Some(23_026)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<4>,
+            checked_log2,
+            [
+                (
+                    1,
+                    [
+                        Some(-132_878),
+                        Some(-132_877),
+                        Some(-132_877),
+                        Some(-132_877),
+                        Some(-132_877),
+                        Some(-132_877)
+                    ]
+                ),
+                (
+                    3,
+                    [
+                        Some(-117_028),
+                        Some(-117_027),
+                        Some(-117_027),
+                        Some(-117_027),
+                        Some(-117_027),
+                        Some(-117_027)
+                    ]
+                ),
+                (
+                    9_999,
+                    [Some(-2), Some(-1), Some(-1), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    10_001,
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    30_000,
+                    [
+                        Some(15_849),
+                        Some(15_850),
+                        Some(15_849),
+                        Some(15_850),
+                        Some(15_850),
+                        Some(15_850)
+                    ]
+                ),
+                (
+                    100_000,
+                    [
+                        Some(33_219),
+                        Some(33_220),
+                        Some(33_219),
+                        Some(33_219),
+                        Some(33_219),
+                        Some(33_219)
+                    ]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(177_122),
+                        Some(177_123),
+                        Some(177_122),
+                        Some(177_123),
+                        Some(177_123),
+                        Some(177_123)
+                    ]
+                ),
+                (
+                    7,
+                    [
+                        Some(-104_804),
+                        Some(-104_803),
+                        Some(-104_803),
+                        Some(-104_804),
+                        Some(-104_804),
+                        Some(-104_804)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<4>,
+            checked_log10,
+            [
+                (
+                    2,
+                    [
+                        Some(-36_990),
+                        Some(-36_989),
+                        Some(-36_989),
+                        Some(-36_990),
+                        Some(-36_990),
+                        Some(-36_990)
+                    ]
+                ),
+                (
+                    3,
+                    [
+                        Some(-35_229),
+                        Some(-35_228),
+                        Some(-35_228),
+                        Some(-35_229),
+                        Some(-35_229),
+                        Some(-35_229)
+                    ]
+                ),
+                (
+                    9_999,
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    10_001,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    20_000,
+                    [
+                        Some(3_010),
+                        Some(3_011),
+                        Some(3_010),
+                        Some(3_010),
+                        Some(3_010),
+                        Some(3_010)
+                    ]
+                ),
+                (
+                    5_000,
+                    [
+                        Some(-3_011),
+                        Some(-3_010),
+                        Some(-3_010),
+                        Some(-3_010),
+                        Some(-3_010),
+                        Some(-3_010)
+                    ]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(53_319),
+                        Some(53_320),
+                        Some(53_319),
+                        Some(53_319),
+                        Some(53_319),
+                        Some(53_319)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            checked_ln,
+            [
+                (1, [None, None, None, None, None, None]),
+                (
+                    2_147_483_647,
+                    [
+                        Some(764_296_759),
+                        Some(764_296_760),
+                        Some(764_296_759),
+                        Some(764_296_760),
+                        Some(764_296_760),
+                        Some(764_296_760)
+                    ]
+                ),
+                (
+                    500_000_000,
+                    [
+                        Some(-693_147_181),
+                        Some(-693_147_180),
+                        Some(-693_147_180),
+                        Some(-693_147_181),
+                        Some(-693_147_181),
+                        Some(-693_147_181)
+                    ]
+                ),
+                (
+                    367_879_441,
+                    [
+                        Some(-1_000_000_001),
+                        Some(-1_000_000_000),
+                        Some(-1_000_000_000),
+                        Some(-1_000_000_000),
+                        Some(-1_000_000_000),
+                        Some(-1_000_000_000)
+                    ]
+                ),
+                (3, [None, None, None, None, None, None]),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            checked_log2,
+            [
+                (
+                    999_999_999,
+                    [Some(-2), Some(-1), Some(-1), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    1_000_000_001,
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(1_102_647_145),
+                        Some(1_102_647_146),
+                        Some(1_102_647_145),
+                        Some(1_102_647_145),
+                        Some(1_102_647_145),
+                        Some(1_102_647_145)
+                    ]
+                ),
+                (
+                    707_106_781,
+                    [
+                        Some(-500_000_001),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000)
+                    ]
+                ),
+                (3, [None, None, None, None, None, None]),
+                (
+                    1_414_213_562,
+                    [
+                        Some(499_999_999),
+                        Some(500_000_000),
+                        Some(499_999_999),
+                        Some(500_000_000),
+                        Some(500_000_000),
+                        Some(500_000_000)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            checked_log10,
+            [
+                (
+                    999_999_999,
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    1_000_000_001,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(331_929_865),
+                        Some(331_929_866),
+                        Some(331_929_865),
+                        Some(331_929_865),
+                        Some(331_929_865),
+                        Some(331_929_865)
+                    ]
+                ),
+                (2, [None, None, None, None, None, None]),
+                (
+                    316_227_766,
+                    [
+                        Some(-500_000_001),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000),
+                        Some(-500_000_000)
+                    ]
+                ),
+                (7, [None, None, None, None, None, None]),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_ln,
+            [
+                (2, [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]),
+                (3, [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]),
+                (7, [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]),
+                (8, [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]),
+                (20, [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]),
+                (21, [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]),
+                (
+                    2_147_483_647,
+                    [Some(21), Some(22), Some(21), Some(21), Some(21), Some(21)]
+                ),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_log2,
+            [
+                (3, [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]),
+                (5, [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]),
+                (
+                    1_000,
+                    [Some(9), Some(10), Some(9), Some(10), Some(10), Some(10)]
+                ),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_log10,
+            [
+                (2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (3, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (4, [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]),
+                (31, [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]),
+                (32, [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]),
+                (99, [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]),
+                (101, [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]),
+                (
+                    2_147_483_647,
+                    [Some(9), Some(10), Some(9), Some(9), Some(9), Some(9)]
+                ),
+            ]
+        );
+        table!(
+            Dec32<2>,
+            checked_ln,
+            [
+                (
+                    1,
+                    [
+                        Some(-461),
+                        Some(-460),
+                        Some(-460),
+                        Some(-461),
+                        Some(-461),
+                        Some(-461)
+                    ]
+                ),
+                (
+                    50,
+                    [
+                        Some(-70),
+                        Some(-69),
+                        Some(-69),
+                        Some(-69),
+                        Some(-69),
+                        Some(-69)
+                    ]
+                ),
+                (
+                    99,
+                    [Some(-2), Some(-1), Some(-1), Some(-1), Some(-1), Some(-1)]
+                ),
+                (101, [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]),
+                (
+                    272,
+                    [
+                        Some(100),
+                        Some(101),
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100)
+                    ]
+                ),
+                (
+                    2_147_483_647,
+                    [
+                        Some(1_688),
+                        Some(1_689),
+                        Some(1_688),
+                        Some(1_688),
+                        Some(1_688),
+                        Some(1_688)
+                    ]
+                ),
+            ]
+        );
     }
 }

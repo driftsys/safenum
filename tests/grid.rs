@@ -13,8 +13,8 @@ mod big;
 mod faithful;
 
 use Rounding::*;
-use big::{Base, exp_ref};
-use faithful::{check_faithful, exp_window};
+use big::{Base, Big, exp_ref, log_ref};
+use faithful::{check_faithful, check_faithful_signed, exp_window, log_eta};
 use safenum::{Dec32, Fx32, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
@@ -1275,6 +1275,264 @@ fn dec_exp_chk<const D: u32>() {
             }
         }
     }
+}
+
+/// Arguments for the logarithms of a format with scale `den`: the positive
+/// edge grid, the neighbours of every power of two and of ten of the
+/// format, the values around one, and pseudo-random values of every size.
+fn log_args(den: u64, seed: u64) -> Vec<i32> {
+    let mut v: Vec<i64> = small_grid().into_iter().map(i64::from).collect();
+    v.extend(1..=300);
+    for k in 0..40u32 {
+        for o in -2i64..=2 {
+            // den * 2^k, den / 2^k, den * 10^j and den / 10^j, and the same
+            // for the raw integer itself.
+            v.push(((den as u128) << k).min(1 << 40) as i64 + o);
+            v.push((den >> k.min(63)) as i64 + o);
+            v.push((1i64 << k.min(40)) + o);
+            if k < 10 {
+                v.push((den as u128 * 10u128.pow(k)).min(1 << 40) as i64 + o);
+                v.push((den / 10u64.pow(k)) as i64 + o);
+                v.push(10i64.pow(k) + o);
+            }
+        }
+    }
+    for o in -300i64..=300 {
+        v.push(den as i64 + o);
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..300 {
+        let x = r.next();
+        v.push(((x >> 33) >> (x % 31)) as i64);
+    }
+    v.retain(|&x| x >= 1 && x <= i32::MAX as i64);
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+/// The six results for one argument, checked against the contract and
+/// against each other.
+fn log_results_chk(
+    what: &str,
+    (neg, y): &(bool, Big),
+    eta: &Big,
+    call: impl Fn(Rounding) -> Option<i32>,
+) {
+    for m in MODES {
+        if let Err(e) = check_faithful_signed(call(m), *neg, y, m, eta) {
+            panic!("{what} {m:?}: {e}");
+        }
+    }
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST.into_iter().chain([Trunc]) {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+    }
+}
+
+fn fx_log_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in log_args(den, F as u64 * 4409 + 3) {
+        let x = Fx32::<F>::from_raw(raw);
+        for base in BASES {
+            let y = log_ref(base, raw as u64, den, den);
+            let call = |m| match base {
+                Base::Two => x.checked_log2(m).map(|r| r.raw()),
+                Base::E => x.checked_ln(m).map(|r| r.raw()),
+                Base::Ten => x.checked_log10(m).map(|r| r.raw()),
+            };
+            log_results_chk(
+                &format!("Fx32<{F}> {base:?} {raw}"),
+                &y,
+                &log_eta(den),
+                call,
+            );
+        }
+    }
+    for m in MODES {
+        for raw in [0, -1, -(1 << F), i32::MIN] {
+            let x = Fx32::<F>::from_raw(raw);
+            assert_eq!(x.checked_ln(m), None);
+            assert_eq!(x.checked_log2(m), None);
+            assert_eq!(x.checked_log10(m), None);
+        }
+        // Exact points: every mode returns the value itself, or None when
+        // it is not a value of the format.
+        assert_eq!(Fx32::<F>::ONE.checked_ln(m), Some(Fx32::ZERO));
+        for e in 0..=30i64 {
+            let want = i32::try_from((e - F as i64) << F).ok();
+            let got = Fx32::<F>::from_raw(1 << e).checked_log2(m).map(|r| r.raw());
+            assert_eq!(got, want, "Fx32<{F}> log2(2^{e}/2^{F}) {m:?}");
+        }
+        for k in 0..=9u32 {
+            let Some(x) = Fx32::<F>::checked_from_int(10i32.pow(k)) else {
+                continue;
+            };
+            let want = i32::try_from((k as i64) << F).ok();
+            assert_eq!(
+                x.checked_log10(m).map(|r| r.raw()),
+                want,
+                "Fx32<{F}> log10(10^{k}) {m:?}"
+            );
+        }
+    }
+}
+
+fn dec_log_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in log_args(den, D as u64 * 6151 + 5) {
+        let x = Dec32::<D>::from_raw(raw);
+        for base in BASES {
+            let y = log_ref(base, raw as u64, den, den);
+            let call = |m| match base {
+                Base::Two => x.checked_log2(m).map(|r| r.raw()),
+                Base::E => x.checked_ln(m).map(|r| r.raw()),
+                Base::Ten => x.checked_log10(m).map(|r| r.raw()),
+            };
+            log_results_chk(
+                &format!("Dec32<{D}> {base:?} {raw}"),
+                &y,
+                &log_eta(den),
+                call,
+            );
+        }
+    }
+    for m in MODES {
+        for raw in [0, -1, -(den as i32), i32::MIN] {
+            let x = Dec32::<D>::from_raw(raw);
+            assert_eq!(x.checked_ln(m), None);
+            assert_eq!(x.checked_log2(m), None);
+            assert_eq!(x.checked_log10(m), None);
+        }
+        assert_eq!(
+            Dec32::<D>::from_raw(den as i32).checked_ln(m),
+            Some(Dec32::ZERO)
+        );
+        for k in 0..=9i64 {
+            let want = i32::try_from((k - D as i64) * den as i64).ok();
+            let got = Dec32::<D>::from_raw(10i32.pow(k as u32)).checked_log10(m);
+            assert_eq!(
+                got.map(|r| r.raw()),
+                want,
+                "Dec32<{D}> log10(10^{k}/10^{D}) {m:?}"
+            );
+        }
+        // 2^k for k from -D up: 2^k * 10^D is an integer.
+        for k in -(D as i64)..=30 {
+            let raw = if k >= 0 {
+                (den as i128) << k
+            } else {
+                5i128.pow(-k as u32) * 10i128.pow(D - (-k) as u32)
+            };
+            let Ok(raw) = i32::try_from(raw) else {
+                continue;
+            };
+            let want = i32::try_from(k * den as i64).ok();
+            let got = Dec32::<D>::from_raw(raw).checked_log2(m).map(|r| r.raw());
+            assert_eq!(got, want, "Dec32<{D}> log2(2^{k}) {m:?}");
+        }
+    }
+}
+
+#[test]
+fn grid_log() {
+    each!(
+        fx_log_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_log_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// The checker itself: it accepts the results the contract allows and
+/// rejects their neighbours.
+#[test]
+fn signed_checker_rejects_what_the_contract_forbids() {
+    let ok =
+        |got, neg, y: &Big, m| check_faithful_signed(got, neg, y, m, &Big::real(1).shr(26)).is_ok();
+    let y = Big::real(23).div_u64(10); // 2.3
+    for (neg, m, good) in [
+        (false, Floor, 2),
+        (false, Ceil, 3),
+        (false, Trunc, 2),
+        (false, NearestTiesEven, 2),
+        (true, Floor, -3),
+        (true, Ceil, -2),
+        (true, Trunc, -2),
+        (true, NearestTiesUp, -2),
+    ] {
+        for r in -5..=5 {
+            assert_eq!(ok(Some(r), neg, &y, m), r == good, "{neg} {m:?} {r}");
+        }
+        assert!(!ok(None, neg, &y, m), "None for ±2.3 {m:?}");
+    }
+    // Within eta of a boundary, the two neighbours pass; outside, one.
+    let tiny = Big::real(1).shr(30);
+    let wide = Big::real(1).shr(20);
+    let three = Big::real(3);
+    for (y, floor, ceil) in [
+        (three.sub(&tiny), vec![2], vec![3, 4]),
+        (three.add(&tiny), vec![2, 3], vec![4]),
+        (three.sub(&wide), vec![2], vec![3]),
+        (three.add(&wide), vec![3], vec![4]),
+    ] {
+        for r in 0..=6 {
+            assert_eq!(
+                ok(Some(r), false, &y, Floor),
+                floor.contains(&r),
+                "floor {r}"
+            );
+            assert_eq!(ok(Some(r), false, &y, Ceil), ceil.contains(&r), "ceil {r}");
+            assert_eq!(
+                ok(Some(-r), true, &y, Ceil),
+                floor.contains(&r),
+                "ceil -{r}"
+            );
+            assert_eq!(
+                ok(Some(-r), true, &y, Floor),
+                ceil.contains(&r),
+                "floor -{r}"
+            );
+        }
+    }
+    let half = Big::real(5).shr(1);
+    for (y, good) in [
+        (half.add(&tiny), vec![2, 3]),
+        (half.sub(&tiny), vec![2, 3]),
+        (half.add(&wide), vec![3]),
+        (half.sub(&wide), vec![2]),
+    ] {
+        for r in 0..=5 {
+            for m in NEAREST {
+                assert_eq!(ok(Some(r), false, &y, m), good.contains(&r), "{m:?} {r}");
+                assert_eq!(ok(Some(-r), true, &y, m), good.contains(&r), "{m:?} -{r}");
+            }
+        }
+    }
+    // Truncation never crosses zero, though Floor and Ceil may step there.
+    assert!(ok(Some(-1), false, &tiny, Floor));
+    assert!(!ok(Some(-1), false, &tiny, Trunc));
+    assert!(ok(Some(0), false, &tiny, Trunc));
+    assert!(ok(Some(1), true, &tiny, Ceil));
+    assert!(!ok(Some(1), true, &tiny, Trunc));
+    assert!(ok(Some(0), true, &tiny, Trunc));
+    // None only when an allowed result is outside i32.
+    let top = Big::real(1 << 31).sub(&Big::real(3).div_u64(10)); // 2^31 - 0.3
+    assert!(!ok(None, false, &top, Floor));
+    assert!(!ok(None, false, &top, Trunc));
+    assert!(ok(None, false, &top, Ceil));
+    assert!(ok(None, false, &top, NearestTiesEven));
+    assert!(ok(Some(i32::MAX), false, &top, Floor));
+    let bottom = Big::real(1 << 31).add(&Big::real(3).div_u64(10)); // -(2^31 + 0.3)
+    assert!(ok(None, true, &bottom, Floor));
+    assert!(!ok(None, true, &bottom, Ceil));
+    assert!(!ok(None, true, &bottom, Trunc));
+    assert!(!ok(None, true, &bottom, NearestTiesAway));
+    assert!(ok(Some(i32::MIN), true, &bottom, Ceil));
+    assert!(ok(None, true, &bottom.add(&Big::real(1)), NearestTiesAway));
 }
 
 #[test]
