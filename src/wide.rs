@@ -29,7 +29,8 @@ impl U128 {
         // the sum is the high half of a product, below 2^64.
         Self {
             hi: p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32),
-            lo: (mid << 32) | (p00 & LOW32),
+            // The two parts have no bit in common.
+            lo: (mid << 32) + (p00 & LOW32),
         }
     }
 
@@ -58,7 +59,8 @@ impl U128 {
         } else if n < 64 {
             Self {
                 hi: self.hi >> n,
-                lo: (self.lo >> n) | (self.hi << (64 - n)),
+                // The two parts have no bit in common.
+                lo: (self.lo >> n) + (self.hi << (64 - n)),
             }
         } else if n < 128 {
             Self {
@@ -76,7 +78,8 @@ impl U128 {
             self
         } else if n < 64 {
             Self {
-                hi: (self.hi << n) | (self.lo >> (64 - n)),
+                // The two parts have no bit in common.
+                hi: (self.hi << n) + (self.lo >> (64 - n)),
                 lo: self.lo << n,
             }
         } else if n < 128 {
