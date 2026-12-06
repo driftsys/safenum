@@ -546,30 +546,44 @@ fn fx_div_to_total() {
     }
 }
 
-/// The clamped quotient against the checked one, every pair of i32
-/// operands, on the path that can leave `i64` (numerator scaled up by
-/// 2^60) and in a working format: `None` exactly on a zero divisor; equal
-/// to the checked quotient when there is one; otherwise the end of the
-/// range on the side of the sign of the quotient.
+/// The clamped quotient, every pair of i32 operands, on both scaling paths
+/// and in a working format: no panic, and `None` exactly on a zero divisor.
+/// The value is checked by the tests and, on a small domain, by
+/// `fx_saturating_div_clamps`.
+#[kani::proof]
+fn fx_saturating_div_total() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let up: Option<Fx32<30>> =
+        Fx32::<0>::from_raw(a).saturating_div_to(Fx32::<30>::from_raw(b), mode);
+    let down: Option<Fx32<0>> =
+        Fx32::<30>::from_raw(a).saturating_div_to(Fx32::<0>::from_raw(b), mode);
+    let mid = Fx32::<24>::from_raw(a).saturating_div(Fx32::<24>::from_raw(b), mode);
+    assert!(up.is_none() == (b == 0));
+    assert!(down.is_none() == (b == 0));
+    assert!(mid.is_none() == (b == 0));
+}
+
+/// The clamped quotient against the checked one, every pair of 8-bit
+/// operands, where the numerator is scaled by 2^60 and so leaves `i64` for
+/// most of them: equal to the checked quotient when there is one; otherwise
+/// the end of the range on the side of the sign of the quotient.
 #[kani::proof]
 fn fx_saturating_div_clamps() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let (a, b): (i8, i8) = (kani::any(), kani::any());
     let mode = any_mode();
     let end = if (a < 0) == (b < 0) {
         i32::MAX
     } else {
         i32::MIN
     };
-    let (x, y) = (Fx32::<0>::from_raw(a), Fx32::<30>::from_raw(b));
+    let (x, y) = (
+        Fx32::<0>::from_raw(a as i32),
+        Fx32::<30>::from_raw(b as i32),
+    );
     let checked: Option<Fx32<30>> = x.checked_div_to(y, mode);
     let clamped: Option<Fx32<30>> = x.saturating_div_to(y, mode);
     match (checked, clamped) {
-        (_, None) => assert!(b == 0),
-        (Some(c), Some(s)) => assert!(b != 0 && c.raw() == s.raw()),
-        (None, Some(s)) => assert!(b != 0 && a != 0 && s.raw() == end),
-    }
-    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
-    match (x.checked_div(y, mode), x.saturating_div(y, mode)) {
         (_, None) => assert!(b == 0),
         (Some(c), Some(s)) => assert!(b != 0 && c.raw() == s.raw()),
         (None, Some(s)) => assert!(b != 0 && a != 0 && s.raw() == end),

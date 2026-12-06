@@ -139,9 +139,11 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
   `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both
   forms, widening path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
-  `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_clamps` (the
-  clamped quotient equals the checked one where there is one, and is otherwise
-  the end on the side of the sign; `None` exactly on a zero divisor).
+  `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_total` (every
+  `i32` pair: no panic, `None` exactly on a zero divisor),
+  `fx_saturating_div_clamps` (every 8-bit pair: the clamped quotient equals the
+  checked one where there is one, and is otherwise the end on the side of the
+  sign).
 - Limit: for `checked_div`, `checked_div_to` and their `saturating_` forms, Kani
   proves the absence of panic and the zero divisor case only (`fx24_div_total`,
   `fx_div_to_total`). Its rounding and its range check are established by the
