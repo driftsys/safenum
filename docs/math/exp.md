@@ -132,19 +132,22 @@ is within \\( 2^{-56} y \\) steps.
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
-true result lies within \\( 2\eta \\) of a representable value. The nearest
-modes are not concerned. For the exponentials this happens in two ways.
+true result lies within \\( 2\eta \\) of a representable value. A nearest mode
+has the same freedom within \\( \eta \\) of a midpoint, where it may return
+either neighbour. For the exponentials this happens in two ways.
 
 **By chance, for large results in the finest formats.** The allowance on each
-side of a representable value is \\( 2^{-56} y \\) steps, about \\( 2^{-26} \\)
-when the result is near \\( 2^{30} \\) steps. Roughly one argument in \\( 2^{25}
-\\) then falls inside it. In `Fx32<30>`, \\( 2^x \\) for the raw argument 955
-662 402 is 1 989 874 046.000 000 014 steps: `Floor` returns 1 989 874 045, a
-correct lower bound one step below the best one. In the other direction, \\( e^x
-\\) for the raw argument 432 168 282 is 1 605 825 021.999 999 993 steps, and
-`Ceil` returns 1 605 825 023. A search over 943 million arguments of `Fx32<30>`
-found 27 such cases across the three functions. The allowance shrinks with the
-result, so they are rarer still for smaller results and coarser formats.
+side of a representable value is \\( 2^{-56} \\) of the power of two at or below
+\\( y \\), between \\( 2^{-57} y \\) and \\( 2^{-56} y \\) steps, about \\(
+2^{-26} \\) when the result is near \\( 2^{30} \\) steps. Roughly one argument
+in \\( 2^{25} \\) then falls inside it. In `Fx32<30>`, \\( 2^x \\) for the raw
+argument 955 662 402 is 1 989 874 046.000 000 014 steps: `Floor` returns 1 989
+874 045, a correct lower bound one step below the best one. In the other
+direction, \\( e^x \\) for the raw argument 432 168 282 is 1 605 825 021.999 999
+993 steps, and `Ceil` returns 1 605 825 023. A search over 943 million arguments
+of `Fx32<30>` found 27 such cases across the three functions. The allowance
+shrinks with the result, so they are rarer still for smaller results and coarser
+formats.
 
 **Systematically, beside zero.** In `Fx32<30>`, the argument of one raw step
 gives

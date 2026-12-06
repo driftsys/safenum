@@ -164,6 +164,10 @@ exponents (complete for \\( \lvert k \rvert \le 3 \\) and \\( \lvert n \rvert
 | `Fx32<29>` | 3                  | -2                   | none          | none           |
 | `Dec32<9>` | -3, -2, 3, 4, 5    | -4, -3, -2, 3, 4     | 3             | -2             |
 
+The allowance follows the power of two at or below the result: it is half as
+wide just below \\( S \\) as just above, which is why the columns \\( k = 1 \\)
+and \\( k = -1 \\) differ.
+
 `Ceil` is not affected, since the true value is just above a representable one,
 not just below. For the opposite bases, beside minus one, the results are the
 opposites: with an odd exponent it is `Ceil` and `Trunc` that step outward, by
@@ -310,11 +314,14 @@ square roots of values beside one in the finest formats:
 lies just below the integer \\( S + k \\). In `Fx32<30>` with \\( k = 1 \\), the
 distance is \\( 2^{-31} \\): `Ceil` returns \\( S + 2 \\), `Floor` and the
 nearest modes are right. The same happens for the exponent of one raw step
-beside one, \\( (1 \pm 1/S)^{\pm 1/S} S = S \pm 1/S + \dots \\), from `Fx32<19>`
-and `Dec32<6>` up. A nearest mode can also apply its tie rule to a result that
-is within \\( \eta \\) of a tie without being one: the three nearest modes may
-then differ, each within its bound. A test pins these cases. `checked_sqrt` is
-correctly rounded and has no such case: prefer it for a square root.
+beside one, \\( (1 \pm 1/S)^{\pm 1/S} S = S \pm 1/S + \dots \\), in the formats
+whose scale exceeds \\( 2^{28} \\), where the distance \\( 1/S \\) to the
+integer is inside the allowance: `Fx32<29>`, `Fx32<30>` and `Dec32<9>` for every
+combination of the two signs, `Fx32<28>` for some of them. Coarser formats round
+these cases correctly. A nearest mode can also apply its tie rule to a result
+that is within \\( \eta \\) of a tie without being one: the three nearest modes
+may then differ, each within its bound. A test pins these cases. `checked_sqrt`
+is correctly rounded and has no such case: prefer it for a square root.
 
 ### Cost
 

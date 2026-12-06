@@ -2,10 +2,12 @@ use core::fmt;
 
 use crate::{
     Fx32, Rounding,
+    atan::dec_atan2,
     convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
     pow::{dec_pow, dec_powi},
+    trig::dec_sin_cos,
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -429,6 +431,101 @@ impl<const D: u32> Dec32<D> {
         match dec_pow(self.0, exp.0, D as usize, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
+        }
+    }
+
+    /// The sine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-25)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. `sin(0)` is
+    /// zero, and the magnitude never exceeds one nor that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<6>>().unwrap();
+    /// // sin(1) = 0.8414709848...
+    /// assert_eq!(d("1").sin(Rounding::Floor), d("0.841470"));
+    /// assert_eq!(d("1").sin(Rounding::Ceil), d("0.841471"));
+    /// assert_eq!(d("-1").sin(Rounding::Floor), d("-0.841471"));
+    /// assert_eq!(d("0").sin(Rounding::Ceil), d("0"));
+    /// ```
+    pub const fn sin(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos(self.0, D as usize, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful, with the bound of [`sin`](Self::sin).
+    /// `cos(0)` is one, and the result never exceeds one, in any mode.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<6>>().unwrap();
+    /// // cos(1) = 0.5403023058...
+    /// assert_eq!(d("1").cos(Rounding::Floor), d("0.540302"));
+    /// assert_eq!(d("1").cos(Rounding::Ceil), d("0.540303"));
+    /// assert_eq!(d("0").cos(Rounding::Floor), d("1"));
+    /// // Never above one: the cosine of one raw step.
+    /// assert_eq!(d("0.000001").cos(Rounding::Ceil), d("1"));
+    /// ```
+    pub const fn cos(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos(self.0, D as usize, true, mode))
+    }
+
+    /// The angle of the point `(x, self)`, in radians: `atan2(self, x)`, in
+    /// `(-pi, pi]`, with `self` the ordinate. `None` when both are zero,
+    /// and when the angle does not fit (only in `Dec32<9>`, beyond 2.147
+    /// radians).
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-25)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. The angle of
+    /// a point of the positive `x` axis is zero, exactly.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// // pi / 4 = 0.78539816...
+    /// assert_eq!(d("1").checked_atan2(d("1"), Rounding::Floor), Some(d("0.7853")));
+    /// assert_eq!(d("1").checked_atan2(d("1"), Rounding::Ceil), Some(d("0.7854")));
+    /// // pi = 3.14159265...
+    /// assert_eq!(d("0").checked_atan2(d("-2"), Rounding::Floor), Some(d("3.1415")));
+    /// assert_eq!(d("0").checked_atan2(d("5"), Rounding::Ceil), Some(d("0")));
+    /// assert_eq!(d("0").checked_atan2(d("0"), Rounding::Floor), None);
+    /// ```
+    pub const fn checked_atan2(self, x: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_atan2(self.0, x.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The arctangent of `self`, in radians, in `(-pi/2, pi/2)`. Never
+    /// `None`: the result is below `pi / 2` in magnitude, which fits in
+    /// every format.
+    ///
+    /// The result is faithful, with the bound of
+    /// [`checked_atan2`](Self::checked_atan2). `atan(0)` is zero, and the
+    /// magnitude never exceeds that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// assert_eq!(d("1").atan(Rounding::Floor), d("0.7853"));
+    /// assert_eq!(d("1").atan(Rounding::Ceil), d("0.7854"));
+    /// assert_eq!(d("0").atan(Rounding::Ceil), d("0"));
+    /// ```
+    pub const fn atan(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        match dec_atan2(self.0, Self::SCALE as i32, D as usize, mode) {
+            Some(raw) => Self(raw),
+            None => Self(0),
         }
     }
 
@@ -3570,6 +3667,2214 @@ mod powi_tests {
                 ),
                 ((3, -177), [None, None, None, None, None, None]),
                 ((3, -179), [None, None, None, None, None, None]),
+            ]
+        );
+    }
+
+    /// `checked_atan2(y, x)` for the rows `(y, x)`, one result per mode in
+    /// the order of `MODES`, from an independent computation with 700
+    /// bits. None of these results is within 2^-20 of a rounding boundary.
+    #[test]
+    fn atan2_known_values() {
+        macro_rules! table {
+            ($t:ty, $rows:expr) => {
+                for ((y, x), want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(y)
+                            .checked_atan2(<$t>::from_raw(x), mode)
+                            .map(|v| v.raw());
+                        assert_eq!(got, w, "{} {} {} {:?}", stringify!($t), y, x, mode);
+                    }
+                }
+            };
+        }
+        table!(
+            Dec32<0>,
+            [
+                (
+                    (1, 1),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-1, 1),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (1, -1),
+                    [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (-1, -1),
+                    [Some(-3), Some(-2), Some(-2), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (1, 0),
+                    [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (-1, 0),
+                    [Some(-2), Some(-1), Some(-1), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (0, -1),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (3, 4),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-4, 3),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (1, 1),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (1, 1),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-1, 1),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (i32::MAX, i32::MIN),
+                    [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (i32::MIN, i32::MIN),
+                    [Some(-3), Some(-2), Some(-2), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (i32::MIN, i32::MAX),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (1, i32::MIN),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (-1, i32::MIN),
+                    [Some(-4), Some(-3), Some(-3), Some(-3), Some(-3), Some(-3)]
+                ),
+                (
+                    (i32::MAX, 1),
+                    [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (3001, 128000),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (-3000, 128001),
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (63001, 128000),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (-63000, 128001),
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (127001, 128000),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-127000, 128001),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (-138573537, -1743217932),
+                    [Some(-4), Some(-3), Some(-3), Some(-3), Some(-3), Some(-3)]
+                ),
+                (
+                    (62196, -365764),
+                    [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (1427838997, 67023227),
+                    [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (23361, 718385),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (-1306766698, -779426734),
+                    [Some(-3), Some(-2), Some(-2), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (30396, -966859),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (-177507703, 872528517),
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (35217, 341826),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1979012333, 1616592403),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-43500, 65281),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (-979594148, -1367726359),
+                    [Some(-3), Some(-2), Some(-2), Some(-3), Some(-3), Some(-3)]
+                ),
+                (
+                    (-31574, 722486),
+                    [Some(-1), Some(0), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1915562114, -403950998),
+                    [Some(1), Some(2), Some(1), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (64123, 323164),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (-1763246397, 808336781),
+                    [Some(-2), Some(-1), Some(-1), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (45958, -744850),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (-1028421803, -1192248597),
+                    [Some(-3), Some(-2), Some(-2), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (3788, -538224),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (-198541213, 227908657),
+                    [Some(-1), Some(0), Some(0), Some(-1), Some(-1), Some(-1)]
+                ),
+                (
+                    (4681, -506568),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+            ]
+        );
+        table!(
+            Dec32<2>,
+            [
+                (
+                    (1, 1),
+                    [Some(78), Some(79), Some(78), Some(79), Some(79), Some(79)]
+                ),
+                (
+                    (-1, 1),
+                    [
+                        Some(-79),
+                        Some(-78),
+                        Some(-78),
+                        Some(-79),
+                        Some(-79),
+                        Some(-79)
+                    ]
+                ),
+                (
+                    (1, -1),
+                    [
+                        Some(235),
+                        Some(236),
+                        Some(235),
+                        Some(236),
+                        Some(236),
+                        Some(236)
+                    ]
+                ),
+                (
+                    (-1, -1),
+                    [
+                        Some(-236),
+                        Some(-235),
+                        Some(-235),
+                        Some(-236),
+                        Some(-236),
+                        Some(-236)
+                    ]
+                ),
+                (
+                    (1, 0),
+                    [
+                        Some(157),
+                        Some(158),
+                        Some(157),
+                        Some(157),
+                        Some(157),
+                        Some(157)
+                    ]
+                ),
+                (
+                    (-1, 0),
+                    [
+                        Some(-158),
+                        Some(-157),
+                        Some(-157),
+                        Some(-157),
+                        Some(-157),
+                        Some(-157)
+                    ]
+                ),
+                (
+                    (0, -1),
+                    [
+                        Some(314),
+                        Some(315),
+                        Some(314),
+                        Some(314),
+                        Some(314),
+                        Some(314)
+                    ]
+                ),
+                (
+                    (3, 4),
+                    [Some(64), Some(65), Some(64), Some(64), Some(64), Some(64)]
+                ),
+                (
+                    (-4, 3),
+                    [
+                        Some(-93),
+                        Some(-92),
+                        Some(-92),
+                        Some(-93),
+                        Some(-93),
+                        Some(-93)
+                    ]
+                ),
+                (
+                    (100, 1),
+                    [
+                        Some(156),
+                        Some(157),
+                        Some(156),
+                        Some(156),
+                        Some(156),
+                        Some(156)
+                    ]
+                ),
+                (
+                    (1, 100),
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-100, 34),
+                    [
+                        Some(-125),
+                        Some(-124),
+                        Some(-124),
+                        Some(-124),
+                        Some(-124),
+                        Some(-124)
+                    ]
+                ),
+                (
+                    (i32::MAX, i32::MIN),
+                    [
+                        Some(235),
+                        Some(236),
+                        Some(235),
+                        Some(236),
+                        Some(236),
+                        Some(236)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MIN),
+                    [
+                        Some(-236),
+                        Some(-235),
+                        Some(-235),
+                        Some(-236),
+                        Some(-236),
+                        Some(-236)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MAX),
+                    [
+                        Some(-79),
+                        Some(-78),
+                        Some(-78),
+                        Some(-79),
+                        Some(-79),
+                        Some(-79)
+                    ]
+                ),
+                (
+                    (1, i32::MIN),
+                    [
+                        Some(314),
+                        Some(315),
+                        Some(314),
+                        Some(314),
+                        Some(314),
+                        Some(314)
+                    ]
+                ),
+                (
+                    (-1, i32::MIN),
+                    [
+                        Some(-315),
+                        Some(-314),
+                        Some(-314),
+                        Some(-314),
+                        Some(-314),
+                        Some(-314)
+                    ]
+                ),
+                (
+                    (i32::MAX, 1),
+                    [
+                        Some(157),
+                        Some(158),
+                        Some(157),
+                        Some(157),
+                        Some(157),
+                        Some(157)
+                    ]
+                ),
+                (
+                    (3001, 128000),
+                    [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (-3000, 128001),
+                    [Some(-3), Some(-2), Some(-2), Some(-2), Some(-2), Some(-2)]
+                ),
+                (
+                    (63001, 128000),
+                    [Some(45), Some(46), Some(45), Some(46), Some(46), Some(46)]
+                ),
+                (
+                    (-63000, 128001),
+                    [
+                        Some(-46),
+                        Some(-45),
+                        Some(-45),
+                        Some(-46),
+                        Some(-46),
+                        Some(-46)
+                    ]
+                ),
+                (
+                    (127001, 128000),
+                    [Some(78), Some(79), Some(78), Some(78), Some(78), Some(78)]
+                ),
+                (
+                    (-127000, 128001),
+                    [
+                        Some(-79),
+                        Some(-78),
+                        Some(-78),
+                        Some(-78),
+                        Some(-78),
+                        Some(-78)
+                    ]
+                ),
+                (
+                    (899953359, 1881736497),
+                    [Some(44), Some(45), Some(44), Some(45), Some(45), Some(45)]
+                ),
+                (
+                    (-23214, 49892),
+                    [
+                        Some(-44),
+                        Some(-43),
+                        Some(-43),
+                        Some(-44),
+                        Some(-44),
+                        Some(-44)
+                    ]
+                ),
+                (
+                    (-1931104407, 1114536514),
+                    [
+                        Some(-105),
+                        Some(-104),
+                        Some(-104),
+                        Some(-105),
+                        Some(-105),
+                        Some(-105)
+                    ]
+                ),
+                (
+                    (10475, 820770),
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (-1383409472, -1071814405),
+                    [
+                        Some(-223),
+                        Some(-222),
+                        Some(-222),
+                        Some(-223),
+                        Some(-223),
+                        Some(-223)
+                    ]
+                ),
+                (
+                    (-61514, -971259),
+                    [
+                        Some(-308),
+                        Some(-307),
+                        Some(-307),
+                        Some(-308),
+                        Some(-308),
+                        Some(-308)
+                    ]
+                ),
+                (
+                    (-108402224, 1866776789),
+                    [Some(-6), Some(-5), Some(-5), Some(-6), Some(-6), Some(-6)]
+                ),
+                (
+                    (-37675, 764108),
+                    [Some(-5), Some(-4), Some(-4), Some(-5), Some(-5), Some(-5)]
+                ),
+                (
+                    (672202913, 1669565342),
+                    [Some(38), Some(39), Some(38), Some(38), Some(38), Some(38)]
+                ),
+                (
+                    (15147, -146041),
+                    [
+                        Some(303),
+                        Some(304),
+                        Some(303),
+                        Some(304),
+                        Some(304),
+                        Some(304)
+                    ]
+                ),
+                (
+                    (2072066337, -675578473),
+                    [
+                        Some(188),
+                        Some(189),
+                        Some(188),
+                        Some(189),
+                        Some(189),
+                        Some(189)
+                    ]
+                ),
+                (
+                    (-28910, 648849),
+                    [Some(-5), Some(-4), Some(-4), Some(-4), Some(-4), Some(-4)]
+                ),
+                (
+                    (2102120496, 2069667158),
+                    [Some(79), Some(80), Some(79), Some(79), Some(79), Some(79)]
+                ),
+                (
+                    (-31505, -988786),
+                    [
+                        Some(-311),
+                        Some(-310),
+                        Some(-310),
+                        Some(-311),
+                        Some(-311),
+                        Some(-311)
+                    ]
+                ),
+                (
+                    (-1049716304, -1446345171),
+                    [
+                        Some(-252),
+                        Some(-251),
+                        Some(-251),
+                        Some(-251),
+                        Some(-251),
+                        Some(-251)
+                    ]
+                ),
+                (
+                    (-43389, 548957),
+                    [Some(-8), Some(-7), Some(-7), Some(-8), Some(-8), Some(-8)]
+                ),
+                (
+                    (-888806994, -174148263),
+                    [
+                        Some(-177),
+                        Some(-176),
+                        Some(-176),
+                        Some(-176),
+                        Some(-176),
+                        Some(-176)
+                    ]
+                ),
+                (
+                    (-24240, 79845),
+                    [
+                        Some(-30),
+                        Some(-29),
+                        Some(-29),
+                        Some(-29),
+                        Some(-29),
+                        Some(-29)
+                    ]
+                ),
+                (
+                    (-232681508, -1016863271),
+                    [
+                        Some(-292),
+                        Some(-291),
+                        Some(-291),
+                        Some(-292),
+                        Some(-292),
+                        Some(-292)
+                    ]
+                ),
+                (
+                    (20690, 308423),
+                    [Some(6), Some(7), Some(6), Some(7), Some(7), Some(7)]
+                ),
+            ]
+        );
+        table!(
+            Dec32<4>,
+            [
+                (
+                    (1, 1),
+                    [
+                        Some(7853),
+                        Some(7854),
+                        Some(7853),
+                        Some(7854),
+                        Some(7854),
+                        Some(7854)
+                    ]
+                ),
+                (
+                    (-1, 1),
+                    [
+                        Some(-7854),
+                        Some(-7853),
+                        Some(-7853),
+                        Some(-7854),
+                        Some(-7854),
+                        Some(-7854)
+                    ]
+                ),
+                (
+                    (1, -1),
+                    [
+                        Some(23561),
+                        Some(23562),
+                        Some(23561),
+                        Some(23562),
+                        Some(23562),
+                        Some(23562)
+                    ]
+                ),
+                (
+                    (-1, -1),
+                    [
+                        Some(-23562),
+                        Some(-23561),
+                        Some(-23561),
+                        Some(-23562),
+                        Some(-23562),
+                        Some(-23562)
+                    ]
+                ),
+                (
+                    (1, 0),
+                    [
+                        Some(15707),
+                        Some(15708),
+                        Some(15707),
+                        Some(15708),
+                        Some(15708),
+                        Some(15708)
+                    ]
+                ),
+                (
+                    (-1, 0),
+                    [
+                        Some(-15708),
+                        Some(-15707),
+                        Some(-15707),
+                        Some(-15708),
+                        Some(-15708),
+                        Some(-15708)
+                    ]
+                ),
+                (
+                    (0, -1),
+                    [
+                        Some(31415),
+                        Some(31416),
+                        Some(31415),
+                        Some(31416),
+                        Some(31416),
+                        Some(31416)
+                    ]
+                ),
+                (
+                    (3, 4),
+                    [
+                        Some(6435),
+                        Some(6436),
+                        Some(6435),
+                        Some(6435),
+                        Some(6435),
+                        Some(6435)
+                    ]
+                ),
+                (
+                    (-4, 3),
+                    [
+                        Some(-9273),
+                        Some(-9272),
+                        Some(-9272),
+                        Some(-9273),
+                        Some(-9273),
+                        Some(-9273)
+                    ]
+                ),
+                (
+                    (10000, 1),
+                    [
+                        Some(15706),
+                        Some(15707),
+                        Some(15706),
+                        Some(15707),
+                        Some(15707),
+                        Some(15707)
+                    ]
+                ),
+                (
+                    (-10000, 3334),
+                    [
+                        Some(-12490),
+                        Some(-12489),
+                        Some(-12489),
+                        Some(-12490),
+                        Some(-12490),
+                        Some(-12490)
+                    ]
+                ),
+                (
+                    (i32::MAX, i32::MIN),
+                    [
+                        Some(23561),
+                        Some(23562),
+                        Some(23561),
+                        Some(23562),
+                        Some(23562),
+                        Some(23562)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MIN),
+                    [
+                        Some(-23562),
+                        Some(-23561),
+                        Some(-23561),
+                        Some(-23562),
+                        Some(-23562),
+                        Some(-23562)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MAX),
+                    [
+                        Some(-7854),
+                        Some(-7853),
+                        Some(-7853),
+                        Some(-7854),
+                        Some(-7854),
+                        Some(-7854)
+                    ]
+                ),
+                (
+                    (1, i32::MIN),
+                    [
+                        Some(31415),
+                        Some(31416),
+                        Some(31415),
+                        Some(31416),
+                        Some(31416),
+                        Some(31416)
+                    ]
+                ),
+                (
+                    (-1, i32::MIN),
+                    [
+                        Some(-31416),
+                        Some(-31415),
+                        Some(-31415),
+                        Some(-31416),
+                        Some(-31416),
+                        Some(-31416)
+                    ]
+                ),
+                (
+                    (i32::MAX, 1),
+                    [
+                        Some(15707),
+                        Some(15708),
+                        Some(15707),
+                        Some(15708),
+                        Some(15708),
+                        Some(15708)
+                    ]
+                ),
+                (
+                    (5, i32::MAX),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (3001, 128000),
+                    [
+                        Some(234),
+                        Some(235),
+                        Some(234),
+                        Some(234),
+                        Some(234),
+                        Some(234)
+                    ]
+                ),
+                (
+                    (-3000, 128001),
+                    [
+                        Some(-235),
+                        Some(-234),
+                        Some(-234),
+                        Some(-234),
+                        Some(-234),
+                        Some(-234)
+                    ]
+                ),
+                (
+                    (63001, 128000),
+                    [
+                        Some(4573),
+                        Some(4574),
+                        Some(4573),
+                        Some(4574),
+                        Some(4574),
+                        Some(4574)
+                    ]
+                ),
+                (
+                    (-63000, 128001),
+                    [
+                        Some(-4574),
+                        Some(-4573),
+                        Some(-4573),
+                        Some(-4574),
+                        Some(-4574),
+                        Some(-4574)
+                    ]
+                ),
+                (
+                    (127001, 128000),
+                    [
+                        Some(7814),
+                        Some(7815),
+                        Some(7814),
+                        Some(7815),
+                        Some(7815),
+                        Some(7815)
+                    ]
+                ),
+                (
+                    (-127000, 128001),
+                    [
+                        Some(-7815),
+                        Some(-7814),
+                        Some(-7814),
+                        Some(-7815),
+                        Some(-7815),
+                        Some(-7815)
+                    ]
+                ),
+                (
+                    (-1097593932, -817985442),
+                    [
+                        Some(-22113),
+                        Some(-22112),
+                        Some(-22112),
+                        Some(-22113),
+                        Some(-22113),
+                        Some(-22113)
+                    ]
+                ),
+                (
+                    (27940, -281195),
+                    [
+                        Some(30425),
+                        Some(30426),
+                        Some(30425),
+                        Some(30426),
+                        Some(30426),
+                        Some(30426)
+                    ]
+                ),
+                (
+                    (-2142892695, -508409844),
+                    [
+                        Some(-18038),
+                        Some(-18037),
+                        Some(-18037),
+                        Some(-18037),
+                        Some(-18037),
+                        Some(-18037)
+                    ]
+                ),
+                (
+                    (58888, 121336),
+                    [
+                        Some(4518),
+                        Some(4519),
+                        Some(4518),
+                        Some(4518),
+                        Some(4518),
+                        Some(4518)
+                    ]
+                ),
+                (
+                    (-1284280884, -2126221269),
+                    [
+                        Some(-25983),
+                        Some(-25982),
+                        Some(-25982),
+                        Some(-25982),
+                        Some(-25982),
+                        Some(-25982)
+                    ]
+                ),
+                (
+                    (3714, -672123),
+                    [
+                        Some(31360),
+                        Some(31361),
+                        Some(31360),
+                        Some(31361),
+                        Some(31361),
+                        Some(31361)
+                    ]
+                ),
+                (
+                    (-1529587556, 372806311),
+                    [
+                        Some(-13318),
+                        Some(-13317),
+                        Some(-13317),
+                        Some(-13317),
+                        Some(-13317),
+                        Some(-13317)
+                    ]
+                ),
+                (
+                    (37743, -954229),
+                    [
+                        Some(31020),
+                        Some(31021),
+                        Some(31020),
+                        Some(31021),
+                        Some(31021),
+                        Some(31021)
+                    ]
+                ),
+                (
+                    (-860513625, 556927901),
+                    [
+                        Some(-9964),
+                        Some(-9963),
+                        Some(-9963),
+                        Some(-9964),
+                        Some(-9964),
+                        Some(-9964)
+                    ]
+                ),
+                (
+                    (-43390, -397402),
+                    [
+                        Some(-30329),
+                        Some(-30328),
+                        Some(-30328),
+                        Some(-30328),
+                        Some(-30328),
+                        Some(-30328)
+                    ]
+                ),
+                (
+                    (2081895576, -1505544296),
+                    [
+                        Some(21968),
+                        Some(21969),
+                        Some(21968),
+                        Some(21969),
+                        Some(21969),
+                        Some(21969)
+                    ]
+                ),
+                (
+                    (-27591, -864916),
+                    [
+                        Some(-31098),
+                        Some(-31097),
+                        Some(-31097),
+                        Some(-31097),
+                        Some(-31097),
+                        Some(-31097)
+                    ]
+                ),
+                (
+                    (23798578, 613707029),
+                    [
+                        Some(387),
+                        Some(388),
+                        Some(387),
+                        Some(388),
+                        Some(388),
+                        Some(388)
+                    ]
+                ),
+                (
+                    (-43230, -917880),
+                    [
+                        Some(-30946),
+                        Some(-30945),
+                        Some(-30945),
+                        Some(-30945),
+                        Some(-30945),
+                        Some(-30945)
+                    ]
+                ),
+                (
+                    (-1967687288, 588925405),
+                    [
+                        Some(-12800),
+                        Some(-12799),
+                        Some(-12799),
+                        Some(-12800),
+                        Some(-12800),
+                        Some(-12800)
+                    ]
+                ),
+                (
+                    (-38033, 531075),
+                    [
+                        Some(-715),
+                        Some(-714),
+                        Some(-714),
+                        Some(-715),
+                        Some(-715),
+                        Some(-715)
+                    ]
+                ),
+                (
+                    (1442341059, 251372610),
+                    [
+                        Some(13982),
+                        Some(13983),
+                        Some(13982),
+                        Some(13982),
+                        Some(13982),
+                        Some(13982)
+                    ]
+                ),
+                (
+                    (-60598, -22819),
+                    [
+                        Some(-19310),
+                        Some(-19309),
+                        Some(-19309),
+                        Some(-19309),
+                        Some(-19309),
+                        Some(-19309)
+                    ]
+                ),
+                (
+                    (-45980561, -2133248716),
+                    [
+                        Some(-31201),
+                        Some(-31200),
+                        Some(-31200),
+                        Some(-31200),
+                        Some(-31200),
+                        Some(-31200)
+                    ]
+                ),
+                (
+                    (-47157, -662944),
+                    [
+                        Some(-30706),
+                        Some(-30705),
+                        Some(-30705),
+                        Some(-30706),
+                        Some(-30706),
+                        Some(-30706)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<8>,
+            [
+                (
+                    (1, 1),
+                    [
+                        Some(78539816),
+                        Some(78539817),
+                        Some(78539816),
+                        Some(78539816),
+                        Some(78539816),
+                        Some(78539816)
+                    ]
+                ),
+                (
+                    (-1, 1),
+                    [
+                        Some(-78539817),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816)
+                    ]
+                ),
+                (
+                    (1, -1),
+                    [
+                        Some(235619449),
+                        Some(235619450),
+                        Some(235619449),
+                        Some(235619449),
+                        Some(235619449),
+                        Some(235619449)
+                    ]
+                ),
+                (
+                    (-1, -1),
+                    [
+                        Some(-235619450),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449)
+                    ]
+                ),
+                (
+                    (1, 0),
+                    [
+                        Some(157079632),
+                        Some(157079633),
+                        Some(157079632),
+                        Some(157079633),
+                        Some(157079633),
+                        Some(157079633)
+                    ]
+                ),
+                (
+                    (-1, 0),
+                    [
+                        Some(-157079633),
+                        Some(-157079632),
+                        Some(-157079632),
+                        Some(-157079633),
+                        Some(-157079633),
+                        Some(-157079633)
+                    ]
+                ),
+                (
+                    (0, -1),
+                    [
+                        Some(314159265),
+                        Some(314159266),
+                        Some(314159265),
+                        Some(314159265),
+                        Some(314159265),
+                        Some(314159265)
+                    ]
+                ),
+                (
+                    (3, 4),
+                    [
+                        Some(64350110),
+                        Some(64350111),
+                        Some(64350110),
+                        Some(64350111),
+                        Some(64350111),
+                        Some(64350111)
+                    ]
+                ),
+                (
+                    (-4, 3),
+                    [
+                        Some(-92729522),
+                        Some(-92729521),
+                        Some(-92729521),
+                        Some(-92729522),
+                        Some(-92729522),
+                        Some(-92729522)
+                    ]
+                ),
+                (
+                    (100000000, 1),
+                    [
+                        Some(157079631),
+                        Some(157079632),
+                        Some(157079631),
+                        Some(157079632),
+                        Some(157079632),
+                        Some(157079632)
+                    ]
+                ),
+                (
+                    (-100000000, 33333334),
+                    [
+                        Some(-124904577),
+                        Some(-124904576),
+                        Some(-124904576),
+                        Some(-124904577),
+                        Some(-124904577),
+                        Some(-124904577)
+                    ]
+                ),
+                (
+                    (i32::MAX, i32::MIN),
+                    [
+                        Some(235619449),
+                        Some(235619450),
+                        Some(235619449),
+                        Some(235619449),
+                        Some(235619449),
+                        Some(235619449)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MIN),
+                    [
+                        Some(-235619450),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449),
+                        Some(-235619449)
+                    ]
+                ),
+                (
+                    (i32::MIN, i32::MAX),
+                    [
+                        Some(-78539817),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816),
+                        Some(-78539816)
+                    ]
+                ),
+                (
+                    (1, i32::MIN),
+                    [
+                        Some(314159265),
+                        Some(314159266),
+                        Some(314159265),
+                        Some(314159265),
+                        Some(314159265),
+                        Some(314159265)
+                    ]
+                ),
+                (
+                    (-1, i32::MIN),
+                    [
+                        Some(-314159266),
+                        Some(-314159265),
+                        Some(-314159265),
+                        Some(-314159265),
+                        Some(-314159265),
+                        Some(-314159265)
+                    ]
+                ),
+                (
+                    (i32::MAX, 1),
+                    [
+                        Some(157079632),
+                        Some(157079633),
+                        Some(157079632),
+                        Some(157079633),
+                        Some(157079633),
+                        Some(157079633)
+                    ]
+                ),
+                (
+                    (5, i32::MAX),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (3001, 128000),
+                    [
+                        Some(2344101),
+                        Some(2344102),
+                        Some(2344101),
+                        Some(2344102),
+                        Some(2344102),
+                        Some(2344102)
+                    ]
+                ),
+                (
+                    (-3000, 128001),
+                    [
+                        Some(-2343303),
+                        Some(-2343302),
+                        Some(-2343302),
+                        Some(-2343303),
+                        Some(-2343303),
+                        Some(-2343303)
+                    ]
+                ),
+                (
+                    (63001, 128000),
+                    [
+                        Some(45738438),
+                        Some(45738439),
+                        Some(45738438),
+                        Some(45738439),
+                        Some(45738439),
+                        Some(45738439)
+                    ]
+                ),
+                (
+                    (-63000, 128001),
+                    [
+                        Some(-45737501),
+                        Some(-45737500),
+                        Some(-45737500),
+                        Some(-45737500),
+                        Some(-45737500),
+                        Some(-45737500)
+                    ]
+                ),
+                (
+                    (127001, 128000),
+                    [
+                        Some(78148055),
+                        Some(78148056),
+                        Some(78148055),
+                        Some(78148055),
+                        Some(78148055),
+                        Some(78148055)
+                    ]
+                ),
+                (
+                    (-127000, 128001),
+                    [
+                        Some(-78147271),
+                        Some(-78147270),
+                        Some(-78147270),
+                        Some(-78147271),
+                        Some(-78147271),
+                        Some(-78147271)
+                    ]
+                ),
+                (
+                    (1016998122, -1006919748),
+                    [
+                        Some(235121489),
+                        Some(235121490),
+                        Some(235121489),
+                        Some(235121490),
+                        Some(235121490),
+                        Some(235121490)
+                    ]
+                ),
+                (
+                    (-11740, -80799),
+                    [
+                        Some(-299730357),
+                        Some(-299730356),
+                        Some(-299730356),
+                        Some(-299730357),
+                        Some(-299730357),
+                        Some(-299730357)
+                    ]
+                ),
+                (
+                    (2043266681, -504398895),
+                    [
+                        Some(181281663),
+                        Some(181281664),
+                        Some(181281663),
+                        Some(181281663),
+                        Some(181281663),
+                        Some(181281663)
+                    ]
+                ),
+                (
+                    (60033, 156527),
+                    [
+                        Some(36622908),
+                        Some(36622909),
+                        Some(36622908),
+                        Some(36622909),
+                        Some(36622909),
+                        Some(36622909)
+                    ]
+                ),
+                (
+                    (1146627887, 613162332),
+                    [
+                        Some(107973462),
+                        Some(107973463),
+                        Some(107973462),
+                        Some(107973463),
+                        Some(107973463),
+                        Some(107973463)
+                    ]
+                ),
+                (
+                    (-45228, -430231),
+                    [
+                        Some(-303685244),
+                        Some(-303685243),
+                        Some(-303685243),
+                        Some(-303685244),
+                        Some(-303685244),
+                        Some(-303685244)
+                    ]
+                ),
+                (
+                    (-722529702, 828442609),
+                    [
+                        Some(-71721595),
+                        Some(-71721594),
+                        Some(-71721594),
+                        Some(-71721594),
+                        Some(-71721594),
+                        Some(-71721594)
+                    ]
+                ),
+                (
+                    (-30556, -996277),
+                    [
+                        Some(-311093208),
+                        Some(-311093207),
+                        Some(-311093207),
+                        Some(-311093208),
+                        Some(-311093208),
+                        Some(-311093208)
+                    ]
+                ),
+                (
+                    (-75502517, -60996900),
+                    [
+                        Some(-225032313),
+                        Some(-225032312),
+                        Some(-225032312),
+                        Some(-225032312),
+                        Some(-225032312),
+                        Some(-225032312)
+                    ]
+                ),
+                (
+                    (-39448, -135504),
+                    [
+                        Some(-285830192),
+                        Some(-285830191),
+                        Some(-285830191),
+                        Some(-285830191),
+                        Some(-285830191),
+                        Some(-285830191)
+                    ]
+                ),
+                (
+                    (754658654, 71020265),
+                    [
+                        Some(147696356),
+                        Some(147696357),
+                        Some(147696356),
+                        Some(147696356),
+                        Some(147696356),
+                        Some(147696356)
+                    ]
+                ),
+                (
+                    (56272, 905540),
+                    [
+                        Some(6206212),
+                        Some(6206213),
+                        Some(6206212),
+                        Some(6206212),
+                        Some(6206212),
+                        Some(6206212)
+                    ]
+                ),
+                (
+                    (-1291711283, 2053534413),
+                    [
+                        Some(-56148386),
+                        Some(-56148385),
+                        Some(-56148385),
+                        Some(-56148386),
+                        Some(-56148386),
+                        Some(-56148386)
+                    ]
+                ),
+                (
+                    (58443, -975157),
+                    [
+                        Some(308173236),
+                        Some(308173237),
+                        Some(308173236),
+                        Some(308173237),
+                        Some(308173237),
+                        Some(308173237)
+                    ]
+                ),
+                (
+                    (-903708871, 2124330157),
+                    [
+                        Some(-40221691),
+                        Some(-40221690),
+                        Some(-40221690),
+                        Some(-40221690),
+                        Some(-40221690),
+                        Some(-40221690)
+                    ]
+                ),
+                (
+                    (4890, 573983),
+                    [
+                        Some(851920),
+                        Some(851921),
+                        Some(851920),
+                        Some(851921),
+                        Some(851921),
+                        Some(851921)
+                    ]
+                ),
+                (
+                    (-1242496256, 349921167),
+                    [
+                        Some(-129627905),
+                        Some(-129627904),
+                        Some(-129627904),
+                        Some(-129627904),
+                        Some(-129627904),
+                        Some(-129627904)
+                    ]
+                ),
+                (
+                    (-28380, 49530),
+                    [
+                        Some(-52031945),
+                        Some(-52031944),
+                        Some(-52031944),
+                        Some(-52031944),
+                        Some(-52031944),
+                        Some(-52031944)
+                    ]
+                ),
+                (
+                    (1944504947, 37556717),
+                    [
+                        Some(155148444),
+                        Some(155148445),
+                        Some(155148444),
+                        Some(155148445),
+                        Some(155148445),
+                        Some(155148445)
+                    ]
+                ),
+                (
+                    (-35999, 483135),
+                    [
+                        Some(-7437383),
+                        Some(-7437382),
+                        Some(-7437382),
+                        Some(-7437383),
+                        Some(-7437383),
+                        Some(-7437383)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            [
+                (
+                    (1, 1),
+                    [
+                        Some(785398163),
+                        Some(785398164),
+                        Some(785398163),
+                        Some(785398163),
+                        Some(785398163),
+                        Some(785398163)
+                    ]
+                ),
+                (
+                    (-1, 1),
+                    [
+                        Some(-785398164),
+                        Some(-785398163),
+                        Some(-785398163),
+                        Some(-785398163),
+                        Some(-785398163),
+                        Some(-785398163)
+                    ]
+                ),
+                ((1, -1), [None, None, None, None, None, None]),
+                ((-1, -1), [None, None, None, None, None, None]),
+                (
+                    (1, 0),
+                    [
+                        Some(1570796326),
+                        Some(1570796327),
+                        Some(1570796326),
+                        Some(1570796327),
+                        Some(1570796327),
+                        Some(1570796327)
+                    ]
+                ),
+                (
+                    (-1, 0),
+                    [
+                        Some(-1570796327),
+                        Some(-1570796326),
+                        Some(-1570796326),
+                        Some(-1570796327),
+                        Some(-1570796327),
+                        Some(-1570796327)
+                    ]
+                ),
+                ((0, -1), [None, None, None, None, None, None]),
+                (
+                    (3, 4),
+                    [
+                        Some(643501108),
+                        Some(643501109),
+                        Some(643501108),
+                        Some(643501109),
+                        Some(643501109),
+                        Some(643501109)
+                    ]
+                ),
+                (
+                    (-4, 3),
+                    [
+                        Some(-927295219),
+                        Some(-927295218),
+                        Some(-927295218),
+                        Some(-927295218),
+                        Some(-927295218),
+                        Some(-927295218)
+                    ]
+                ),
+                (
+                    (1000000000, 1),
+                    [
+                        Some(1570796325),
+                        Some(1570796326),
+                        Some(1570796325),
+                        Some(1570796326),
+                        Some(1570796326),
+                        Some(1570796326)
+                    ]
+                ),
+                (
+                    (-1000000000, 333333334),
+                    [
+                        Some(-1249045772),
+                        Some(-1249045771),
+                        Some(-1249045771),
+                        Some(-1249045772),
+                        Some(-1249045772),
+                        Some(-1249045772)
+                    ]
+                ),
+                ((i32::MAX, i32::MIN), [None, None, None, None, None, None]),
+                ((i32::MIN, i32::MIN), [None, None, None, None, None, None]),
+                (
+                    (i32::MIN, i32::MAX),
+                    [
+                        Some(-785398164),
+                        Some(-785398163),
+                        Some(-785398163),
+                        Some(-785398164),
+                        Some(-785398164),
+                        Some(-785398164)
+                    ]
+                ),
+                ((1, i32::MIN), [None, None, None, None, None, None]),
+                ((-1, i32::MIN), [None, None, None, None, None, None]),
+                (
+                    (i32::MAX, 1),
+                    [
+                        Some(1570796326),
+                        Some(1570796327),
+                        Some(1570796326),
+                        Some(1570796326),
+                        Some(1570796326),
+                        Some(1570796326)
+                    ]
+                ),
+                (
+                    (5, i32::MAX),
+                    [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]
+                ),
+                (
+                    (3001, 128000),
+                    [
+                        Some(23441018),
+                        Some(23441019),
+                        Some(23441018),
+                        Some(23441018),
+                        Some(23441018),
+                        Some(23441018)
+                    ]
+                ),
+                (
+                    (-3000, 128001),
+                    [
+                        Some(-23433027),
+                        Some(-23433026),
+                        Some(-23433026),
+                        Some(-23433027),
+                        Some(-23433027),
+                        Some(-23433027)
+                    ]
+                ),
+                (
+                    (63001, 128000),
+                    [
+                        Some(457384387),
+                        Some(457384388),
+                        Some(457384387),
+                        Some(457384388),
+                        Some(457384388),
+                        Some(457384388)
+                    ]
+                ),
+                (
+                    (-63000, 128001),
+                    [
+                        Some(-457375004),
+                        Some(-457375003),
+                        Some(-457375003),
+                        Some(-457375003),
+                        Some(-457375003),
+                        Some(-457375003)
+                    ]
+                ),
+                (
+                    (127001, 128000),
+                    [
+                        Some(781480551),
+                        Some(781480552),
+                        Some(781480551),
+                        Some(781480552),
+                        Some(781480552),
+                        Some(781480552)
+                    ]
+                ),
+                (
+                    (-127000, 128001),
+                    [
+                        Some(-781472709),
+                        Some(-781472708),
+                        Some(-781472708),
+                        Some(-781472709),
+                        Some(-781472709),
+                        Some(-781472709)
+                    ]
+                ),
+                (
+                    (-1153698625, -59525431),
+                    [
+                        Some(-1622345921),
+                        Some(-1622345920),
+                        Some(-1622345920),
+                        Some(-1622345920),
+                        Some(-1622345920),
+                        Some(-1622345920)
+                    ]
+                ),
+                ((-59026, -381408), [None, None, None, None, None, None]),
+                (
+                    (-211482900, -1543150752),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (24631, 528927),
+                    [
+                        Some(46534244),
+                        Some(46534245),
+                        Some(46534244),
+                        Some(46534245),
+                        Some(46534245),
+                        Some(46534245)
+                    ]
+                ),
+                (
+                    (-789938777, 1461281161),
+                    [
+                        Some(-495581896),
+                        Some(-495581895),
+                        Some(-495581895),
+                        Some(-495581896),
+                        Some(-495581896),
+                        Some(-495581896)
+                    ]
+                ),
+                (
+                    (-65080, 312675),
+                    [
+                        Some(-205209556),
+                        Some(-205209555),
+                        Some(-205209555),
+                        Some(-205209556),
+                        Some(-205209556),
+                        Some(-205209556)
+                    ]
+                ),
+                (
+                    (1076894497, 1456469784),
+                    [
+                        Some(636673970),
+                        Some(636673971),
+                        Some(636673970),
+                        Some(636673971),
+                        Some(636673971),
+                        Some(636673971)
+                    ]
+                ),
+                ((-34068, -227579), [None, None, None, None, None, None]),
+                (
+                    (914929249, -902660563),
+                    [None, None, None, None, None, None]
+                ),
+                ((32039, -776042), [None, None, None, None, None, None]),
+                (
+                    (-459993662, 383010831),
+                    [
+                        Some(-876465178),
+                        Some(-876465177),
+                        Some(-876465177),
+                        Some(-876465177),
+                        Some(-876465177),
+                        Some(-876465177)
+                    ]
+                ),
+                (
+                    (29021, 746807),
+                    [
+                        Some(38840563),
+                        Some(38840564),
+                        Some(38840563),
+                        Some(38840564),
+                        Some(38840564),
+                        Some(38840564)
+                    ]
+                ),
+                (
+                    (1098035864, 1521514793),
+                    [
+                        Some(625123875),
+                        Some(625123876),
+                        Some(625123875),
+                        Some(625123875),
+                        Some(625123875),
+                        Some(625123875)
+                    ]
+                ),
+                ((8031, -621974), [None, None, None, None, None, None]),
+                (
+                    (695691003, -1507901217),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (4123, 781150),
+                    [
+                        Some(5278066),
+                        Some(5278067),
+                        Some(5278066),
+                        Some(5278067),
+                        Some(5278067),
+                        Some(5278067)
+                    ]
+                ),
+                (
+                    (47085679, 1959214891),
+                    [
+                        Some(24028306),
+                        Some(24028307),
+                        Some(24028306),
+                        Some(24028307),
+                        Some(24028307),
+                        Some(24028307)
+                    ]
+                ),
+                (
+                    (-57931, 629320),
+                    [
+                        Some(-91794628),
+                        Some(-91794627),
+                        Some(-91794627),
+                        Some(-91794627),
+                        Some(-91794627),
+                        Some(-91794627)
+                    ]
+                ),
+                (
+                    (211433297, 943057061),
+                    [
+                        Some(220552763),
+                        Some(220552764),
+                        Some(220552763),
+                        Some(220552763),
+                        Some(220552763),
+                        Some(220552763)
+                    ]
+                ),
+                (
+                    (-52567, 674804),
+                    [
+                        Some(-77742654),
+                        Some(-77742653),
+                        Some(-77742653),
+                        Some(-77742654),
+                        Some(-77742654),
+                        Some(-77742654)
+                    ]
+                ),
+            ]
+        );
+    }
+
+    /// The sine and the cosine, each in the six modes, from an independent
+    /// computation with 700 bits.
+    #[test]
+    fn trig_known_values() {
+        macro_rules! table {
+            ($t:ty, $rows:expr) => {
+                for (raw, sin, cos) in $rows {
+                    let x = <$t>::from_raw(raw);
+                    for ((mode, s), c) in MODES.into_iter().zip(sin).zip(cos) {
+                        assert_eq!(
+                            x.sin(mode).raw(),
+                            s,
+                            "{} sin {} {:?}",
+                            stringify!($t),
+                            raw,
+                            mode
+                        );
+                        assert_eq!(
+                            x.cos(mode).raw(),
+                            c,
+                            "{} cos {} {:?}",
+                            stringify!($t),
+                            raw,
+                            mode
+                        );
+                    }
+                }
+            };
+        }
+        table!(
+            Dec32<4>,
+            [
+                (
+                    1,
+                    [0, 1, 0, 1, 1, 1],
+                    [9999, 10000, 9999, 10000, 10000, 10000]
+                ),
+                (
+                    2,
+                    [1, 2, 1, 2, 2, 2],
+                    [9999, 10000, 9999, 10000, 10000, 10000]
+                ),
+                (
+                    100,
+                    [99, 100, 99, 100, 100, 100],
+                    [9999, 10000, 9999, 10000, 10000, 10000]
+                ),
+                (
+                    5000,
+                    [4794, 4795, 4794, 4794, 4794, 4794],
+                    [8775, 8776, 8775, 8776, 8776, 8776]
+                ),
+                (
+                    10000,
+                    [8414, 8415, 8414, 8415, 8415, 8415],
+                    [5403, 5404, 5403, 5403, 5403, 5403]
+                ),
+                (
+                    15707,
+                    [9999, 10000, 9999, 10000, 10000, 10000],
+                    [0, 1, 0, 1, 1, 1]
+                ),
+                (
+                    15708,
+                    [9999, 10000, 9999, 10000, 10000, 10000],
+                    [-1, 0, 0, 0, 0, 0]
+                ),
+                (
+                    31415,
+                    [0, 1, 0, 1, 1, 1],
+                    [-10000, -9999, -9999, -10000, -10000, -10000]
+                ),
+                (
+                    31416,
+                    [-1, 0, 0, 0, 0, 0],
+                    [-10000, -9999, -9999, -10000, -10000, -10000]
+                ),
+                (
+                    62831,
+                    [-1, 0, 0, -1, -1, -1],
+                    [9999, 10000, 9999, 10000, 10000, 10000]
+                ),
+                (
+                    62832,
+                    [0, 1, 0, 0, 0, 0],
+                    [9999, 10000, 9999, 10000, 10000, 10000]
+                ),
+                (
+                    -31416,
+                    [0, 1, 0, 0, 0, 0],
+                    [-10000, -9999, -9999, -10000, -10000, -10000]
+                ),
+                (
+                    1000000,
+                    [-5064, -5063, -5063, -5064, -5064, -5064],
+                    [8623, 8624, 8623, 8623, 8623, 8623]
+                ),
+                (
+                    2062062878,
+                    [-10000, -9999, -9999, -10000, -10000, -10000],
+                    [-1, 0, 0, 0, 0, 0]
+                ),
+                (
+                    2147483647,
+                    [9962, 9963, 9962, 9963, 9963, 9963],
+                    [-864, -863, -863, -864, -864, -864]
+                ),
+                (
+                    -2147483648,
+                    [-9963, -9962, -9962, -9963, -9963, -9963],
+                    [-865, -864, -864, -865, -865, -865]
+                ),
+                (
+                    123456789,
+                    [-7035, -7034, -7034, -7034, -7034, -7034],
+                    [7107, 7108, 7107, 7108, 7108, 7108]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            [
+                (
+                    1,
+                    [0, 1, 0, 1, 1, 1],
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ]
+                ),
+                (
+                    2,
+                    [1, 2, 1, 2, 2, 2],
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ]
+                ),
+                (
+                    1000,
+                    [999, 1000, 999, 1000, 1000, 1000],
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ]
+                ),
+                (
+                    500000000,
+                    [
+                        479425538, 479425539, 479425538, 479425539, 479425539, 479425539
+                    ],
+                    [
+                        877582561, 877582562, 877582561, 877582562, 877582562, 877582562
+                    ]
+                ),
+                (
+                    1000000000,
+                    [
+                        841470984, 841470985, 841470984, 841470985, 841470985, 841470985
+                    ],
+                    [
+                        540302305, 540302306, 540302305, 540302306, 540302306, 540302306
+                    ]
+                ),
+                (
+                    1570796326,
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ],
+                    [0, 1, 0, 1, 1, 1]
+                ),
+                (
+                    1570796327,
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ],
+                    [-1, 0, 0, 0, 0, 0]
+                ),
+                (
+                    1570796328,
+                    [
+                        999999999, 1000000000, 999999999, 1000000000, 1000000000, 1000000000
+                    ],
+                    [-2, -1, -1, -1, -1, -1]
+                ),
+                (
+                    -1570796327,
+                    [
+                        -1000000000,
+                        -999999999,
+                        -999999999,
+                        -1000000000,
+                        -1000000000,
+                        -1000000000
+                    ],
+                    [-1, 0, 0, 0, 0, 0]
+                ),
+                (
+                    785398163,
+                    [
+                        707106780, 707106781, 707106780, 707106781, 707106781, 707106781
+                    ],
+                    [
+                        707106781, 707106782, 707106781, 707106781, 707106781, 707106781
+                    ]
+                ),
+                (
+                    785398164,
+                    [
+                        707106781, 707106782, 707106781, 707106782, 707106782, 707106782
+                    ],
+                    [
+                        707106780, 707106781, 707106780, 707106781, 707106781, 707106781
+                    ]
+                ),
+                (
+                    2147483647,
+                    [
+                        838273484, 838273485, 838273484, 838273485, 838273485, 838273485
+                    ],
+                    [
+                        -545250002, -545250001, -545250001, -545250002, -545250002, -545250002
+                    ]
+                ),
+                (
+                    -2147483648,
+                    [
+                        -838273485, -838273484, -838273484, -838273484, -838273484, -838273484
+                    ],
+                    [
+                        -545250003, -545250002, -545250002, -545250003, -545250003, -545250003
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            [
+                (1, [0, 1, 0, 1, 1, 1], [0, 1, 0, 1, 1, 1]),
+                (2, [0, 1, 0, 1, 1, 1], [-1, 0, 0, 0, 0, 0]),
+                (3, [0, 1, 0, 0, 0, 0], [-1, 0, 0, -1, -1, -1]),
+                (4, [-1, 0, 0, -1, -1, -1], [-1, 0, 0, -1, -1, -1]),
+                (5, [-1, 0, 0, -1, -1, -1], [0, 1, 0, 0, 0, 0]),
+                (6, [-1, 0, 0, 0, 0, 0], [0, 1, 0, 1, 1, 1]),
+                (7, [0, 1, 0, 1, 1, 1], [0, 1, 0, 1, 1, 1]),
+                (11, [-1, 0, 0, -1, -1, -1], [0, 1, 0, 0, 0, 0]),
+                (22, [-1, 0, 0, 0, 0, 0], [-1, 0, 0, -1, -1, -1]),
+                (44, [0, 1, 0, 0, 0, 0], [0, 1, 0, 1, 1, 1]),
+                (355, [-1, 0, 0, 0, 0, 0], [-1, 0, 0, -1, -1, -1]),
+                (-355, [0, 1, 0, 0, 0, 0], [-1, 0, 0, -1, -1, -1]),
+                (104348, [-1, 0, 0, 0, 0, 0], [-1, 0, 0, -1, -1, -1]),
+                (1000000, [-1, 0, 0, 0, 0, 0], [0, 1, 0, 1, 1, 1]),
+                (534483448, [-1, 0, 0, -1, -1, -1], [-1, 0, 0, 0, 0, 0]),
+                (2147483647, [-1, 0, 0, -1, -1, -1], [-1, 0, 0, -1, -1, -1]),
+                (-2147483648, [0, 1, 0, 1, 1, 1], [0, 1, 0, 0, 0, 0]),
+            ]
+        );
+        table!(
+            Dec32<6>,
+            [
+                (
+                    1,
+                    [0, 1, 0, 1, 1, 1],
+                    [999999, 1000000, 999999, 1000000, 1000000, 1000000]
+                ),
+                (
+                    1000,
+                    [999, 1000, 999, 1000, 1000, 1000],
+                    [999999, 1000000, 999999, 1000000, 1000000, 1000000]
+                ),
+                (
+                    1000000,
+                    [841470, 841471, 841470, 841471, 841471, 841471],
+                    [540302, 540303, 540302, 540302, 540302, 540302]
+                ),
+                (
+                    1570796,
+                    [999999, 1000000, 999999, 1000000, 1000000, 1000000],
+                    [0, 1, 0, 0, 0, 0]
+                ),
+                (
+                    1570797,
+                    [999999, 1000000, 999999, 1000000, 1000000, 1000000],
+                    [-1, 0, 0, -1, -1, -1]
+                ),
+                (
+                    3141592,
+                    [0, 1, 0, 1, 1, 1],
+                    [-1000000, -999999, -999999, -1000000, -1000000, -1000000]
+                ),
+                (
+                    3141593,
+                    [-1, 0, 0, 0, 0, 0],
+                    [-1000000, -999999, -999999, -1000000, -1000000, -1000000]
+                ),
+                (
+                    240331838,
+                    [999999, 1000000, 999999, 1000000, 1000000, 1000000],
+                    [-1, 0, 0, 0, 0, 0]
+                ),
+                (
+                    2147483647,
+                    [-979048, -979047, -979047, -979047, -979047, -979047],
+                    [203634, 203635, 203634, 203634, 203634, 203634]
+                ),
+                (
+                    -2147483648,
+                    [979046, 979047, 979046, 979047, 979047, 979047],
+                    [203634, 203635, 203634, 203635, 203635, 203635]
+                ),
+                (
+                    -999999999,
+                    [-826879, -826878, -826878, -826879, -826879, -826879],
+                    [562379, 562380, 562379, 562380, 562380, 562380]
+                ),
             ]
         );
     }

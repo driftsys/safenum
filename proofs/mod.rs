@@ -5,10 +5,12 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
+use crate::atan::angle;
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
-use crate::pow::{exponent, log2_wide, pow_u64, root};
+use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Linear, Rounding, Signal, SignalDef, div_round};
 
@@ -187,6 +189,36 @@ fn fx_add_sub_total() {
     assert!(a.checked_neg().is_none() == (a == Fx32::MIN));
     assert!(a.checked_abs().is_none() == (a == Fx32::MIN));
     assert!((a < b) == (a.raw() < b.raw()));
+}
+
+/// The decimal value shown for a binary one, every i32: no panic at the
+/// largest scaling (nine digits) and at the largest shift; within one unit
+/// of the last digit on the side of a directed mode and half a unit for a
+/// nearest mode, and exact when the digits
+/// cover the fractional bits.
+#[kani::proof]
+fn fx_display_bound() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    // 30 fractional bits into nine digits: err in units of 10^-9 * 2^-30.
+    let shown = Fx32::<30>::from_raw(raw).display::<9>(mode).scaled();
+    let exact = (raw as i64) * 1_000_000_000;
+    // |shown| <= 2 * 10^9 + 1, so the shift stays within 2^62.
+    let err = (shown << 30) - exact;
+    let step = 1i64 << 30;
+    match mode {
+        Rounding::Floor => assert!(-step < err && err <= 0),
+        Rounding::Ceil => assert!(0 <= err && err < step),
+        Rounding::Trunc if raw >= 0 => assert!(-step < err && err <= 0),
+        Rounding::Trunc => assert!(0 <= err && err < step),
+        _ => assert!(-step / 2 <= err && err <= step / 2),
+    }
+    // Eight fractional bits fit in nine digits: exact.
+    let shown = Fx32::<8>::from_raw(raw).display::<9>(mode).scaled();
+    assert!(shown * 256 == (raw as i64) * 1_000_000_000);
+    // Whole numbers with nine digits: the widest value held.
+    let shown = Fx32::<0>::from_raw(raw).display::<9>(mode).scaled();
+    assert!(shown == (raw as i64) * 1_000_000_000);
 }
 
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
@@ -1486,4 +1518,147 @@ fn signal_def_total() {
         Some(q) => assert!(q == sent && def.decode(q).is_valid()),
         None => assert!(!def.decode(sent).is_valid()),
     }
+}
+
+/// The polynomials of the sine and the cosine never underflow, for every
+/// squared argument up to one quarter: each partial sum stays within its
+/// leading coefficient.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_poly_total() {
+    let z: u64 = kani::any();
+    kani::assume(z <= 1 << 62);
+    assert!(poly(&COS_POLY, z) <= 0x4ef4f326f9177969);
+    assert!(poly(&SIN_POLY, z) <= 0x1a51a6625307d323);
+}
+
+/// The reduction never panics, for every 64-bit argument and every 128-bit
+/// constant: the rest is at most one half.
+#[kani::proof]
+fn trig_reduce_total() {
+    let c = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let (q, _, g) = reduce(kani::any(), c);
+    assert!(q <= 1 << 32);
+    assert!(g.hi <= 1 << 63);
+    assert!(g.hi < 1 << 63 || g.lo == 0);
+}
+
+/// The kernel never panics, at the largest scales, for the sine and the
+/// cosine, for the reduced arguments of 8 significant bits at the top of
+/// the range (up to one half) and at its bottom: the interval is ordered
+/// and stays within the scale. The other arguments are tested only: 64
+/// symbolic bits through fifteen products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_magnitude_total() {
+    let k: u8 = kani::any();
+    kani::assume(k != 0);
+    let g = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    kani::assume(g.hi <= 1 << 63);
+    let scale: u32 = if kani::any() { 1 << 30 } else { 1_000_000_000 };
+    let (low, mid, high) = magnitude(g, scale, kani::any(), None);
+    let top = U128 {
+        hi: scale as u64 >> 2,
+        lo: (scale as u64) << 62,
+    };
+    assert!(!mid.lt(low) && !high.lt(mid));
+    assert!(!top.lt(high));
+}
+
+/// At zero the sine is zero and the cosine one, in every format and every
+/// mode.
+#[kani::proof]
+fn trig_zero() {
+    let f: u32 = kani::any();
+    kani::assume(f <= 30);
+    let d: usize = kani::any();
+    kani::assume(d <= 9);
+    let mode = any_mode();
+    assert!(fx_sin_cos(0, f, false, mode) == 0);
+    assert!(fx_sin_cos(0, f, true, mode) == 1 << f);
+    assert!(dec_sin_cos(0, d, false, mode) == 0);
+    let ones = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+    ];
+    assert!(Some(&dec_sin_cos(0, d, true, mode)) == ones.get(d));
+    assert!(Dec32::<2>::ZERO.cos(mode).raw() == 100);
+    assert!(Fx32::<24>::ZERO.cos(mode).raw() == 1 << 24);
+}
+
+/// The sine and the cosine never panic and stay within one, for every
+/// 8-bit raw argument at the scale one, in binary and in decimal.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_small_total() {
+    let raw = kani::any::<i8>() as i32;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    let r = if kani::any() {
+        fx_sin_cos(raw, 0, cosine, mode)
+    } else {
+        dec_sin_cos(raw, 0, cosine, mode)
+    };
+    assert!(r >= -1 && r <= 1);
+}
+
+/// The fixed cases of the arctangent, in the working formats and every
+/// mode: `None` at the origin, and zero for every point of the positive
+/// `x` axis.
+#[kani::proof]
+fn atan2_fixed_cases() {
+    let mode = any_mode();
+    let x: i32 = kani::any();
+    kani::assume(x > 0);
+    let zero = Fx32::<24>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Fx32::from_raw(x), mode) == Some(zero));
+    let zero = Dec32::<2>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Dec32::from_raw(x), mode) == Some(zero));
+}
+
+/// The kernel of the arctangent never panics, for every pair of 4-bit
+/// coordinates in every octant, at the scales of the working formats: the
+/// interval is ordered and stays within `pi`.
+#[kani::proof]
+#[kani::unwind(6)]
+fn atan_angle_small() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
+    // A step is 2^62 units, so the high word of pi steps is pi / 4 times
+    // the scale: 13176794.6 for 2^24 and 78.5 for 100.
+    let (scale, top) = if kani::any() {
+        (fx_scale(24), 13_176_795)
+    } else {
+        match dec_scale(2) {
+            Some(s) => (s, 79),
+            None => return,
+        }
+    };
+    let (low, high) = angle(lo, hi, kani::any(), kani::any(), scale);
+    assert!(!high.lt(low));
+    assert!(high.hi < top);
 }

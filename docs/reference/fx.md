@@ -3,8 +3,9 @@
 `value = raw * 2^-F`, `raw: i32`, `F <= 30`. A larger `F` is a build error as
 soon as a value is constructed. The sign bit counts in the integer part:
 `Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` prints the raw
-integer. There is no `Display`: a binary fraction is shown by converting to
-`Dec32` with an explicit rounding mode.
+integer. There is no `Display` on the type: a binary fraction is printed through
+`display::<DIGITS>(mode)`, or by converting to `Dec32`, with an explicit
+rounding mode either way.
 
 | Operation                             | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -35,10 +36,14 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `checked_log10(mode)`                 | `log10(x) * 2^F`, faithful; exact for a power of ten                                                                                               | `None` for zero or a negative value, or if the result does not fit                                                 |
 | `checked_powi(n, mode)`               | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
 | `checked_pow(exp, mode)`              | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+| `sin(mode)`, `cos(mode)`              | `sin(x) * 2^F` and `cos(x) * 2^F` for an angle in radians, faithful; `sin(0) = 0` and `cos(0) = 1` exactly; never above one in magnitude           | never: the result always fits                                                                                      |
+| `checked_atan2(x, mode)`              | the angle of the point `(x, self)` in radians, in `(-pi, pi]`, times `2^F`, faithful; zero exactly on the positive `x` axis                        | `None` for `x = self = 0`, and if the result does not fit (only in `Fx32<30>`)                                     |
+| `atan(mode)`                          | `atan(x) * 2^F`, faithful; `atan(0) = 0` exactly; never above its argument in magnitude                                                            | never: the result always fits                                                                                      |
 | `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                              | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
 | `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
+| `display::<DIGITS>(mode)`             | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay<DIGITS>` that implements `Display`                                                          | never; `DIGITS <= 9` at compile time                                                                               |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -62,6 +67,16 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   numerator leaves `i64`, or it is `i64::MIN / -1`) clamps by the sign of
   `a * b`, without computing anything wider. A result equal to `MIN` or `MAX`
   may stand for any quotient beyond it.
+- **`display`** rounds the value once to `DIGITS` decimal digits and returns it
+  as an `FxDisplay<DIGITS>`: `scaled()` gives the rounded integer (units of
+  `10^-DIGITS`, an `i64`), and `Display` writes the sign, the integer part and
+  exactly `DIGITS` fractional digits, ignoring every formatter flag. There is no
+  `Display` on `Fx32` itself: a decimal text of a binary value is a rounding,
+  and a rounding takes a mode. The text is exact when `DIGITS >= F`. It cannot
+  fail, since `|raw * 10^9| < 2^61`; a value that rounds to zero is written
+  without a sign. Error otherwise: directed modes less than `10^-DIGITS`,
+  nearest modes at most half of it. Cost: one multiplication and one shift, then
+  the divisions of the integer formatting.
 - **`checked_rescale`** to more bits multiplies by `2^(F2 - F)`, exactly, and
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
@@ -131,6 +146,31 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   next value outward when the true result is within the error allowance of a
   representable value; for a square root, `checked_sqrt` is correctly rounded.
   Derivation in [Powers](../math/pow.md#a-fractional-exponent).
+- **`sin`** and **`cos`** take an angle in radians and return a value, not an
+  `Option`. The result is faithful: a nearest mode within `1/2 + 2^-25` of a
+  step, `Floor` never above the true value and `Ceil` never below it, within
+  `1 + 2^-24` of a step. `sin(0) = 0` and `cos(0) = 1` in every mode; no other
+  result is representable. No result is above one in magnitude, the sine is
+  never above its argument in magnitude, and the sign is never the opposite of
+  the true one. The results beside zero are correctly rounded. A directed mode
+  can return the next value outward when the true result is within the error
+  allowance of a representable value. Derivation in
+  [Sine and cosine](../math/trig.md).
+- **`checked_atan2`** is called on the ordinate with the abscissa as argument,
+  as `atan2(y, x)`, and returns the angle of the point `(x, y)` in `(-pi, pi]`,
+  with the sign of `y`; on the negative `x` axis it is `pi`. It is `None` for
+  the origin, and when the value selected by the mode is outside the format:
+  beyond 2 radians in `Fx32<30>`, the only format that does not hold `pi`
+  besides its counterpart of the other type. On the positive `x` axis the result
+  is zero in every mode; no other result is representable. Elsewhere it is
+  faithful: a nearest mode within `1/2 + 2^-25` of a step, `Floor` never above
+  the true value and `Ceil` never below it, within `1 + 2^-24` of a step (the
+  derived bound is `2^-34`). The result depends on the quotient and the quadrant
+  only: a common factor of the two coordinates does not change it. **`atan`** is
+  the angle of the point `(1, self)`; it always fits, and its magnitude is never
+  above that of `self`. The arctangent of a few raw steps `k` is correctly
+  rounded: `k`, or `k - 1` in the modes that round toward zero. Derivation in
+  [The arctangent](../math/atan.md).
 
 ## Checked by
 
@@ -150,6 +190,12 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   unit, oracle, grid and exhaustive tests.
 - Unit tests in `src/fx.rs` (known values, ties, every edge of the range;
   `saturating_div_clamps` for the sign combinations on each way out of range).
+- `display`: harness `fx_display_bound` (every `i32`: error bound per mode into
+  nine digits, exact when the digits cover the bits), unit test
+  `display_rounds_once`, oracle tests `fx_display_*` (the rounded integer, the
+  shape of the text, and reading it back as a `Dec32`), grid test
+  `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
+  `compile_fail` doctest for `DIGITS = 10`.
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
   `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.
@@ -189,3 +235,11 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `wide_mul_shr_total`, and those of `checked_powi` for the shared stages; unit
   tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
   test `grid_pow`; exhaustive test `pow_small_arguments`.
+- `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
+  `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
+  `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
+  test `grid_trig`; exhaustive test `trig_small_arguments`.
+- `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`;
+  unit tests `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
+  `src/atan.rs`; oracle tests `atan_*`; grid test `grid_atan`; exhaustive test
+  `atan2_small_arguments`.
