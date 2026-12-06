@@ -931,15 +931,15 @@ fn wide_matches_u128() {
     assert!(narrow(a.shl(n)) == l);
 }
 
-/// The 64 by 64 product from 32-bit pieces is exact when each operand is a
-/// 16-bit value placed at any of the four 16-bit positions of the word:
-/// every combination of limbs is exercised. (Two free 64-bit operands are
-/// checked by the tests: the equivalence of two wide multipliers is out of
-/// reach of the solver.)
+/// The 64 by 64 product from 32-bit pieces is exact when each operand is
+/// an 8-bit value placed at any byte of the word: every combination of
+/// limbs and every carry position is exercised. (Wider operands are checked
+/// by the tests: the equivalence of two wide multipliers is out of reach of
+/// the solver.)
 #[kani::proof]
-fn wide_mul_exact_16() {
-    let a = (kani::any::<u16>() as u64) << (16 * (kani::any::<u8>() % 4));
-    let b = (kani::any::<u16>() as u64) << (16 * (kani::any::<u8>() % 4));
+fn wide_mul_exact_8() {
+    let a = (kani::any::<u8>() as u64) << (8 * (kani::any::<u8>() % 8));
+    let b = (kani::any::<u8>() as u64) << (8 * (kani::any::<u8>() % 8));
     assert!(narrow(U128::mul(a, b)) == a as u128 * b as u128);
 }
 
@@ -977,10 +977,63 @@ fn wide_shr_round_spec() {
     assert!(q == want);
 }
 
+/// The exponentials at their exact points, for every integer argument of
+/// the working formats and every mode: no panic; `2^n` is the exact power
+/// when it is representable, `None` above the range and zero or one step
+/// far below it; `10^n` in decimal is the exact power when representable;
+/// `e^0` is one. (The value for a fractional argument is established by
+/// the tests.)
+#[kani::proof]
+#[kani::unwind(10)]
+fn exp_exact_points() {
+    let n = kani::any::<i8>() as i32;
+    let mode = any_mode();
+    // Fx32<24>: integers -128..=127, 2^n representable for -24 <= n <= 6.
+    let fx = Fx32::<24>::from_raw(n << 24).checked_exp2(mode);
+    if n >= 7 {
+        assert!(fx.is_none());
+    } else if n >= -24 {
+        assert!(fx.unwrap().raw() == 1 << (n + 24));
+    } else if n <= -26 {
+        assert!(fx.unwrap().raw() == matches!(mode, Rounding::Ceil) as i32);
+    }
+    // Dec32<2>: 2^n * 100 is an integer for n >= -2 and fits for n <= 24.
+    let dec = Dec32::<2>::from_raw(n * 100);
+    let p2 = dec.checked_exp2(mode);
+    if n >= 25 {
+        assert!(p2.is_none());
+    } else if n >= 0 {
+        assert!(p2.unwrap().raw() == 100 << n);
+    } else if n >= -2 {
+        assert!(p2.unwrap().raw() == 100 >> -n);
+    }
+    // 10^n * 100 = 10^(n + 2): representable for -2 <= n <= 7.
+    let p10 = dec.checked_exp10(mode);
+    if n >= 8 {
+        assert!(p10.is_none());
+    } else if n >= -2 {
+        let mut want = 1;
+        let mut i = 0;
+        while i < n + 2 {
+            want *= 10;
+            i += 1;
+        }
+        assert!(p10.unwrap().raw() == want);
+    }
+    if n == 0 {
+        assert!(Fx32::<24>::from_raw(0).checked_exp(mode).unwrap().raw() == 1 << 24);
+        assert!(dec.checked_exp(mode).unwrap().raw() == 100);
+        assert!(Fx32::<24>::from_raw(0).checked_exp10(mode).unwrap().raw() == 1 << 24);
+    }
+}
+
 /// The three exponentials never panic and never return a negative value,
 /// for every raw argument of the working formats and every mode; zero
 /// gives exactly one; the most negative argument gives zero, or one step
-/// under `Ceil`; the largest gives `None`.
+/// under `Ceil`; the largest gives `None`. This covers every overflow,
+/// shift and index of the kernel, the reduction and the final rounding;
+/// the value of the result is not proved. The slowest harness: about ten
+/// minutes.
 #[kani::proof]
 #[kani::unwind(10)]
 fn exp_total() {

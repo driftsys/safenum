@@ -121,6 +121,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `hypot_known_values`; oracle tests `rh_*`; grid tests `grid_recip`,
   `grid_hypot`; exhaustive tests `recip_small_raws`, `hypot_small_raws`.
 - `checked_exp`, `checked_exp2`, `checked_exp10`: harnesses `exp_total`,
-  `wide_matches_u128`, `wide_mul_exact_16`, `wide_shr_round_spec`; unit tests
-  `exp_known_values` and those of `src/exp.rs` and `src/wide.rs`; oracle tests
-  `exp_*`; grid test `grid_exp`; exhaustive test `exp_whole_window`.
+  `exp_exact_points`, `wide_matches_u128`, `wide_mul_exact_8`,
+  `wide_shr_round_spec`; unit tests `exp_known_values` and those of `src/exp.rs`
+  and `src/wide.rs`; oracle tests `exp_*`; grid test `grid_exp`; exhaustive test
+  `exp_whole_window`.

@@ -1,6 +1,6 @@
 # Proofs and their limits
 
-The library carries forty-six proof harnesses, run by the Kani model checker on
+The library carries fifty-one proof harnesses, run by the Kani model checker on
 every change. This page says what such a proof is, what it rests on, and where
 each one stops. The previous page places the proofs among the other means of
 checking.
@@ -117,6 +117,16 @@ that takes a mode.
 | `lerp_total`                  | `Fx32<16>` with `Fx32<8>` weight, `Dec32<2>` with `Dec32<2>` weight | all `i32` triples                                                                  | no panic; `None` exactly outside `[0, 1]`; result between the ends                                              |
 | `interp_total`                | `Fx32<8>` to `Fx32<16>`                                             | all tables of up to 4 entries of `i8` values, any order                            | no panic, no out-of-bounds read; result between two adjacent values whose points bracket the input              |
 
+### Wide arithmetic and exponentials
+
+| Harness               | Formats                | Inputs                                              | Property                                                                                                                                                                |
+| --------------------- | ---------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wide_matches_u128`   | two-limb helper        | all pairs of 128-bit values, every shift count      | addition, subtraction, comparison and both shifts equal native 128-bit arithmetic                                                                                       |
+| `wide_shr_round_spec` | two-limb helper        | all 128-bit values, shifts 1 to 130                 | the rounded shift meets the definition of every mode                                                                                                                    |
+| `wide_mul_exact_8`    | two-limb helper        | two 8-bit values, each at any byte of a 64-bit word | the product from 32-bit pieces is exact                                                                                                                                 |
+| `exp_exact_points`    | `Fx32<24>`, `Dec32<2>` | every integer argument from -128 to 127             | no panic; `2^n` and decimal `10^n` exact when representable, `None` above the range; `e^0` and `10^0` one.                                                              |
+| `exp_total`           | `Fx32<24>`, `Dec32<2>` | all `i32`, the three functions                      | no panic anywhere in the reduction, the kernel and the rounding; never negative; zero gives one; `MIN` gives zero or one step; `MAX` gives `None`. **Value not proved** |
+
 ### Conversions
 
 | Harness                  | Formats                   | Inputs                   | Property                                                                     |
@@ -133,16 +143,18 @@ that takes a mode.
 
 ## Where the proofs stop
 
-| Not proved                                                                              | Established by                                                            |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Value of a quotient with a run-time divisor                                             | unit, oracle, grid and exhaustive tests                                   |
-| Rounding definition of `div_round` beyond 8 bits                                        | exhaustive test on 16-bit by 8-bit, oracle tests at 64 bits               |
-| Value of a square root beyond the proved families                                       | oracle, grid and exhaustive tests, checked by squaring in 128 bits        |
-| Value of a table lookup, and of a lerp beyond 8-bit ends or weight denominators above 8 | oracle, grid and exhaustive tests against a 128-bit reference             |
-| A hypotenuse with two free 32-bit legs                                                  | oracle, grid and exhaustive tests; the unit tests at the top of the range |
-| Any format without a harness                                                            | grid tests over every `D` and every `F`                                   |
-| The parser on texts longer than 4 bytes                                                 | exhaustive test on 299,593 short texts, oracle tests                      |
-| The round trip for formats other than the working pair                                  | grid tests on all 310 pairs, both directions                              |
+| Not proved                                                                                                   | Established by                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Value of a quotient with a run-time divisor                                                                  | unit, oracle, grid and exhaustive tests                                                                             |
+| Rounding definition of `div_round` beyond 8 bits                                                             | exhaustive test on 16-bit by 8-bit, oracle tests at 64 bits                                                         |
+| Value of a square root beyond the proved families                                                            | oracle, grid and exhaustive tests, checked by squaring in 128 bits                                                  |
+| Value of a table lookup, and of a lerp beyond 8-bit ends or weight denominators above 8                      | oracle, grid and exhaustive tests against a 128-bit reference                                                       |
+| A hypotenuse with two free 32-bit legs                                                                       | oracle, grid and exhaustive tests; the unit tests at the top of the range                                           |
+| Value of an exponential of a fractional argument (a bound against a real number, through nine wide products) | constants recomputed by the reference, measured error asserted against its bound, oracle, grid and exhaustive tests |
+| The wide product for operands wider than 8 bits                                                              | unit test on carry patterns, and every exponential test                                                             |
+| Any format without a harness                                                                                 | grid tests over every `D` and every `F`                                                                             |
+| The parser on texts longer than 4 bytes                                                                      | exhaustive test on 299,593 short texts, oracle tests                                                                |
+| The round trip for formats other than the working pair                                                       | grid tests on all 310 pairs, both directions                                                                        |
 
 ## What no layer covers
 

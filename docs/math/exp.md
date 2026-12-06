@@ -204,8 +204,10 @@ Monotonicity is not claimed for these functions.
   the exact points; the six results of one argument checked against each other.
 - Exhaustive test `exp_whole_window`: every argument whose result is neither
   zero nor out of range, in four small formats.
-- Kani harnesses `wide_matches_u128`, `wide_mul_exact_16`, `wide_shr_round_spec`
-  and `exp_total`.
+- Kani harnesses `wide_matches_u128`, `wide_mul_exact_8`, `wide_shr_round_spec`
+  (the two-limb arithmetic), `exp_exact_points` (integer arguments) and
+  `exp_total` (no panic for any 32-bit argument). The value for a fractional
+  argument is not proved: see [Proofs and their limits](../guide/proofs.md).
 
 The reference (`tests/common/big.rs`) shares nothing with the implementation: it
 computes \\( \ln 2 \\) and \\( \ln 10 \\) from `atanh` series and the
