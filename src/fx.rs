@@ -2491,6 +2491,12 @@ mod log_tests {
         assert_eq!(log2(1_004_547_412, Ceil), Some(-103_188_187));
         assert_eq!(log2(1_004_547_412, Trunc), Some(-103_188_187));
         assert_eq!(log2(1_004_547_412, NearestTiesEven), Some(-103_188_188));
+        // Faithful, not correctly rounded: 553 760 355.500 000 000 6 steps
+        // of ln, beside a tie, goes to the lower neighbour.
+        let ln = |raw, m| Fx32::<30>::from_raw(raw).checked_ln(m).map(|x| x.raw());
+        for m in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(ln(1_798_367_124, m), Some(553_760_355));
+        }
     }
 
     /// Values computed with an arbitrary-precision library (mpmath), one

@@ -494,6 +494,8 @@ mod tests {
             check(a.max(1) >> (x % 31) as u32 | 1);
         }
         check(i32::MAX as u32);
+        // The worst argument of an exhaustive scan.
+        check(1_963_066_029);
         // The measured worst case recorded in the book is 1.06: the
         // truncation to 2^-59 alone comes close to 1.
         assert!(worst.cmp(&Big::real(105).div_u64(100)) == Ordering::Greater);
@@ -526,6 +528,8 @@ mod tests {
                         0 => 1,
                         1 => i32::MAX as u32,
                         2 => 3,
+                        // The worst argument of an exhaustive scan.
+                        3 => 1_977_465_101,
                         _ => ((x >> 33) as u32 >> (x % 31) as u32) | 1,
                     };
                     let (neg, wide) = log_wide(log2_int(a), LOG2_POW10[d], mant);
@@ -546,9 +550,9 @@ mod tests {
                 }
             }
         }
-        // The measured worst case recorded in the book: 1.67.
-        assert!(worst.cmp(&Big::real(166).div_u64(100)) == Ordering::Greater);
-        assert!(worst.cmp(&Big::real(168).div_u64(100)) == Ordering::Less);
+        // The measured worst case recorded in the book: 1.79.
+        assert!(worst.cmp(&Big::real(178).div_u64(100)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(180).div_u64(100)) == Ordering::Less);
     }
 
     #[test]

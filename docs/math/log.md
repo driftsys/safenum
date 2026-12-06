@@ -172,10 +172,20 @@ derived bound):
 | Quantity                                | Derived bound | Measured worst case | Sample                                                                         |
 | --------------------------------------- | ------------- | ------------------- | ------------------------------------------------------------------------------ |
 | Kernel \\( \log_2 a \\)                 | 1.25 units    | 1.06 units          | every integer up to 4096, the ends of the 32 table intervals, 20 000 random    |
-| Value before rounding, offset and scale | 2.75 units    | 1.67 units          | 12 000 arguments: every decimal scale, the three bases, small and large values |
+| Value before rounding, offset and scale | 2.75 units    | 1.79 units          | 12 000 arguments: every decimal scale, the three bases, small and large values |
 
-A unit is \\( 2^{-59} \\) of the base-2 logarithm. An error of 1.67 units is \\(
-2^{-28.3} \\) of a step in the finest format.
+A unit is \\( 2^{-59} \\) of the base-2 logarithm. An error of 1.79 units is \\(
+2^{-28.2} \\) of a step in the finest format. Both samples include the worst
+argument of a one-off scan of all \\( 2^{31} - 1 \\) raw values (every format
+and base for the second line), so these are the true maxima: 1.06 at the raw
+value 1 963 066 029, and 1.79 for `checked_log10` in `Dec32<2>` at 1 977 465
+101.
+
+In the finest formats a nearest mode is therefore not always the correctly
+rounded one: when the true result is within about one unit of a tie, the other
+neighbour may be returned. In `Fx32<30>`, \\( \ln x \\) for the raw argument 1
+798 367 124 is 553 760 355.500 000 000 6 steps, and the nearest modes return 553
+760 355. The error is \\( \tfrac{1}{2} + 6 \cdot 10^{-10} \\), inside the bound.
 
 ## Cost
 
