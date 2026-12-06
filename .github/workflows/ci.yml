@@ -129,7 +129,8 @@ jobs:
   mutants:
     name: mutation testing
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # About 500 mutants at four jobs; the run takes close to 50 minutes.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: install the pinned toolchain
