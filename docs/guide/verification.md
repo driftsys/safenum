@@ -50,6 +50,9 @@ Proved for all inputs:
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
+- The 64-bit types: the shift kernel for every dividend of up to 126 bits; the
+  division kernel, products, quotients and conversions on small operands; the
+  exact operations and the absence of panic for every pair of 64-bit values.
 - The square root is correctly rounded in every mode for every 16-bit raw value
   (`Fx32<8>` and `Dec32<2>`: the non-negative ones, and `None` for the negative
   ones). Its kernel satisfies the definition of the integer root on 16-bit
@@ -85,6 +88,9 @@ Not proved, tested only:
   `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`). A
   symbolic 64-bit division is beyond the solver. Kani proves these functions
   cannot panic; their results are established by the three test layers.
+- The **value** of a product, a quotient or a conversion of the 64-bit types on
+  full 64-bit operands: a symbolic 128-bit multiplication or division is beyond
+  the solver. The tests reach every format and both ends of the range.
 - The **value** of a square root for every 32-bit input. The proof squares the
   result, and a fully symbolic 64-bit square did not finish in the time a CI job
   allows. Inputs outside the proved families are established by the tests, which

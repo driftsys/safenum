@@ -1,9 +1,12 @@
 //! Exact fixed-point and decimal arithmetic for safety-critical systems.
 //!
-//! Two types, no implicit change of base:
+//! Two kinds of number, no implicit change of base:
 //!
 //! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`, `D <= 9`.
 //! * [`Fx32<F>`]: binary, `value = raw * 2^-F`, `F <= 30`.
+//!
+//! and their 64-bit companions [`Dec64<D>`] (`D <= 18`) and [`Fx64<F>`]
+//! (`F <= 62`), for quantities that need more range or more resolution.
 //!
 //! Every crossing is a named function ([`Dec32::saturating_to_fx`],
 //! [`Fx32::saturating_to_dec`] and their `checked_` forms) with a documented
@@ -100,5 +103,6 @@ mod big;
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
+#[doc = include_str!("../docs/math/wide.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

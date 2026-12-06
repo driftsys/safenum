@@ -1384,3 +1384,36 @@ proptest! {
         prop_assert_eq!(exact_round_wide(n as i128, d as i128, m), exact_round(n as i128, d as i128, m));
     }
 }
+
+macro_rules! roundtrip64 {
+    ($name:ident, $d:literal, $f:literal, $directed:literal) => {
+        proptest! {
+            /// The round-trip theorem on 64 bits: back to the same decimal
+            /// with a nearest mode, whenever the binary value is in range
+            /// and the formats satisfy the condition of the way there.
+            #[test]
+            fn $name(a in raw64(), there in mode(), back in mode()) {
+                let x = Dec64::<$d>::from_raw(a);
+                let nearest = |m: Rounding| !matches!(m, Rounding::Floor | Rounding::Ceil | Rounding::Trunc);
+                if let Some(y) = x.checked_to_fx::<$f>(there) {
+                    let z = y.checked_to_dec::<$d>(back).map(|v| v.raw() as i128);
+                    if nearest(back) && (nearest(there) || $directed) {
+                        prop_assert_eq!(z, Some(a as i128));
+                    } else {
+                        // A directed way back is at most one step off.
+                        let off = z.map(|v| (v - a as i128).abs());
+                        prop_assert!(off.is_none() || off <= Some(1), "{:?}", z);
+                    }
+                }
+            }
+        }
+    };
+}
+
+// 10^3 < 2^32 and 2 * 10^3 <= 2^32; 10^9 < 2^30 but 2 * 10^9 > 2^30;
+// 2 * 10^18 <= 2^62; no digit at all.
+roundtrip64!(roundtrip64_3_32, 3u32, 32u32, true);
+roundtrip64!(roundtrip64_9_30, 9u32, 30u32, false);
+roundtrip64!(roundtrip64_18_62, 18u32, 62u32, true);
+roundtrip64!(roundtrip64_18_60, 18u32, 60u32, false);
+roundtrip64!(roundtrip64_0_0, 0u32, 0u32, true);

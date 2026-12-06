@@ -12,6 +12,7 @@
 - [Conversions between decimal and binary](math/conversions.md)
 - [The round trip](math/round-trip.md)
 - [Error propagation](math/errors.md)
+- [The 64-bit types](math/wide.md)
 - [Mathematical functions: the precision contract](math/functions.md)
   - [The square root](math/sqrt.md)
   - [Linear interpolation](math/interpolation.md)
@@ -34,3 +35,4 @@
   - [Fx32](reference/fx.md)
   - [Decimal to binary](reference/to_fx.md)
   - [Binary to decimal](reference/to_dec.md)
+  - [Dec64 and Fx64](reference/wide.md)

@@ -6,8 +6,11 @@ use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec,
 };
-use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
-use safenum::{Dec32, Fx32, div_round};
+use common::{
+    MODES, exact_round, fit, is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt,
+    parse_ref, sat,
+};
+use safenum::{Dec32, Dec64, Fx32, Fx64, div_round};
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
 /// 8-bit divisor: the algorithm is enumerated in full on small widths. (The
@@ -727,4 +730,98 @@ fn pow_small_arguments() {
     fx::<5>();
     dec::<1>();
     dec::<2>();
+}
+
+/// The 64-bit types on every pair of small raw values: products, quotients
+/// and both conversions satisfy the definition of each mode, read on the
+/// remainder, and agree with the 64-bit definition of the 32-bit tests.
+#[test]
+fn wide_types_small_values() {
+    for a in -70i64..=70 {
+        for b in -70i64..=70 {
+            for mode in MODES {
+                let (wa, wb) = (a as i128, b as i128);
+                // Fx64<3>: eighths. Dec64<1>: tenths.
+                let p = Fx64::<3>::from_raw(a)
+                    .checked_mul(Fx64::from_raw(b), mode)
+                    .unwrap()
+                    .raw();
+                assert!(
+                    is_rounded_quotient_wide(wa * wb, 8, mode, p as i128),
+                    "{a} {b} {mode:?}"
+                );
+                assert!(is_rounded_quotient(wa * wb, 8, mode, p as i128));
+                let p = Dec64::<1>::from_raw(a)
+                    .checked_mul(Dec64::from_raw(b), mode)
+                    .unwrap()
+                    .raw();
+                assert!(
+                    is_rounded_quotient_wide(wa * wb, 10, mode, p as i128),
+                    "{a} {b} {mode:?}"
+                );
+                assert!(is_rounded_quotient(wa * wb, 10, mode, p as i128));
+                let q = Fx64::<3>::from_raw(a).checked_div(Fx64::from_raw(b), mode);
+                let r = Dec64::<1>::from_raw(a).checked_div(Dec64::from_raw(b), mode);
+                if b == 0 {
+                    assert!(q.is_none() && r.is_none());
+                } else {
+                    let (q, r) = (q.unwrap().raw() as i128, r.unwrap().raw() as i128);
+                    assert!(is_rounded_quotient(wa * 8, wb, mode, q), "{a} {b} {mode:?}");
+                    assert!(
+                        is_rounded_quotient(wa * 10, wb, mode, r),
+                        "{a} {b} {mode:?}"
+                    );
+                    // The remainder form needs a positive divisor.
+                    let s = wb.signum();
+                    assert!(is_rounded_quotient_wide(s * wa * 8, s * wb, mode, q));
+                    assert!(is_rounded_quotient_wide(s * wa * 10, s * wb, mode, r));
+                }
+            }
+        }
+    }
+    for a in -3000i64..=3000 {
+        for mode in MODES {
+            let wa = a as i128;
+            let x = Dec64::<2>::from_raw(a)
+                .checked_to_fx::<5>(mode)
+                .unwrap()
+                .raw();
+            assert!(
+                is_rounded_quotient_wide(wa * 32, 100, mode, x as i128),
+                "{a} {mode:?}"
+            );
+            let y = Fx64::<5>::from_raw(a)
+                .checked_to_dec::<2>(mode)
+                .unwrap()
+                .raw();
+            assert!(
+                is_rounded_quotient_wide(wa * 100, 32, mode, y as i128),
+                "{a} {mode:?}"
+            );
+            let i = Fx64::<5>::from_raw(a).round_to_int(mode);
+            assert!(is_rounded_quotient_wide(wa, 32, mode, i as i128));
+            let i = Dec64::<2>::from_raw(a).round_to_int(mode);
+            assert!(is_rounded_quotient_wide(wa, 100, mode, i as i128));
+        }
+    }
+}
+
+/// Every text of up to four characters over the alphabet of a decimal:
+/// `Dec64` reads exactly what `Dec32` reads.
+#[test]
+fn dec64_parses_as_dec32() {
+    let alphabet = ["", "-", ".", "0", "1", "9", "+", " "];
+    for a in alphabet {
+        for b in alphabet {
+            for c in alphabet {
+                for d in alphabet {
+                    let text = format!("{a}{b}{c}{d}");
+                    let wide = Dec64::<2>::parse(&text).map(|x| x.raw());
+                    let narrow = Dec32::<2>::parse(&text).map(|x| x.raw() as i64);
+                    assert_eq!(wide, narrow, "{text:?}");
+                    assert_eq!(wide.map(|x| x as i128), parse_ref(&text, 2), "{text:?}");
+                }
+            }
+        }
+    }
 }

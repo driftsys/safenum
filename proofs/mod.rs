@@ -7,10 +7,11 @@
 
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
+use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
 use crate::log::{log_round, log2_int};
 use crate::pow::{exponent, log2_wide, pow_u64, root};
 use crate::wide::U128;
-use crate::{Dec32, Fx32, Rounding, div_round};
+use crate::{Dec32, Dec64, Fx32, Fx64, Rounding, div_round};
 
 fn any_mode() -> Rounding {
     match kani::any::<u8>() % 6 {
@@ -1377,5 +1378,195 @@ fn pow_of_zero_dec() {
         assert!(zero.is_none());
     } else {
         assert!(zero.unwrap().raw() == 100);
+    }
+}
+
+/// Is `q` the rounding of `n / d` per `mode`, for `d > 0`? The definition
+/// of each mode, read on the remainder `n - q d`.
+fn is_rounded_wide(n: i128, d: i128, mode: Rounding, q: i128) -> bool {
+    let r = n - q * d;
+    let mag = if r < 0 { -r } else { r };
+    match mode {
+        Rounding::Floor => 0 <= r && r < d,
+        Rounding::Ceil => -d < r && r <= 0,
+        Rounding::Trunc => mag < d && (r == 0 || (r < 0) == (n < 0)),
+        _ if mag > d - mag => false,
+        _ if mag < d - mag => true,
+        Rounding::NearestTiesAway => (r < 0) != (n < 0),
+        Rounding::NearestTiesUp => r < 0,
+        _ => q % 2 == 0,
+    }
+}
+
+/// The 128-bit division kernel on small operands, every 16-bit dividend by
+/// every divisor from 1 to 255: the result is the rounding the mode defines.
+#[kani::proof]
+fn wide_div_round_small() {
+    let n = kani::any::<i16>() as i128;
+    let d = kani::any::<u8>() as i128;
+    kani::assume(d > 0);
+    let mode = any_mode();
+    assert!(is_rounded_wide(n, d, mode, div_round_wide(n, d, mode)));
+}
+
+/// The 128-bit shift kernel for every dividend of up to 126 bits and every
+/// shift: the result is the rounding the mode defines for `n / 2^k`.
+#[kani::proof]
+fn wide_shr_round_definition() {
+    let n: i128 = kani::any();
+    kani::assume(-(1i128 << 126) <= n && n <= 1i128 << 126);
+    let k: u32 = kani::any();
+    kani::assume(k <= 126);
+    let mode = any_mode();
+    let q = shr_round_wide(n, k, mode);
+    // The remainder n - q 2^k, without a multiplication.
+    let r = n - (q << k);
+    let d = 1i128 << k;
+    let mag = if r < 0 { -r } else { r };
+    let ok = match mode {
+        Rounding::Floor => 0 <= r && r < d,
+        Rounding::Ceil => -d < r && r <= 0,
+        Rounding::Trunc => mag < d && (r == 0 || (r < 0) == (n < 0)),
+        _ if mag > d - mag => false,
+        _ if mag < d - mag => true,
+        Rounding::NearestTiesAway => (r < 0) != (n < 0),
+        Rounding::NearestTiesUp => r < 0,
+        _ => q & 1 == 0,
+    };
+    assert!(ok);
+}
+
+/// The two range functions, for every `i128`.
+#[kani::proof]
+fn wide_fit_and_sat() {
+    let x: i128 = kani::any();
+    let inside = i64::MIN as i128 <= x && x <= i64::MAX as i128;
+    match fit_i64(x) {
+        Some(v) => assert!(inside && v as i128 == x && sat_i64(x) == v),
+        None => assert!(!inside && sat_i64(x) == if x < 0 { i64::MIN } else { i64::MAX }),
+    }
+}
+
+/// The exact operations of the 64-bit types, for every pair of `i64`: no
+/// panic, the checked forms are `None` exactly when the saturating forms
+/// clamp, and the passage to and from 32 bits keeps the raw value.
+#[kani::proof]
+fn wide_exact_ops_total() {
+    let (a, b): (i64, i64) = (kani::any(), kani::any());
+    let (x, y) = (Fx64::<32>::from_raw(a), Fx64::<32>::from_raw(b));
+    match x.checked_add(y) {
+        Some(v) => assert!(v.raw() == x.saturating_add(y).raw()),
+        None => assert!(x.saturating_add(y).raw() == if b > 0 { i64::MAX } else { i64::MIN }),
+    }
+    let (x, y) = (Dec64::<9>::from_raw(a), Dec64::<9>::from_raw(b));
+    match x.checked_sub(y) {
+        Some(v) => assert!(v.raw() == x.saturating_sub(y).raw()),
+        None => assert!(x.saturating_sub(y).raw() == if b < 0 { i64::MAX } else { i64::MIN }),
+    }
+    assert!(x.checked_neg().is_none() == (a == i64::MIN));
+    assert!(x.checked_abs().is_none() == (a == i64::MIN));
+    let narrow = x.checked_to_dec32();
+    assert!(narrow.is_some() == (i32::MIN as i64 <= a && a <= i32::MAX as i64));
+    if let Some(v) = narrow {
+        assert!(v.to_dec64().raw() == a);
+    }
+    let narrow = Fx64::<30>::from_raw(a).checked_to_fx32();
+    if let Some(v) = narrow {
+        assert!(v.to_fx64().raw() == a);
+    }
+    let _ = x.checked_mul_int(b);
+    let _ = x.checked_div_int(b, any_mode());
+    let _ = Dec64::<18>::from_raw(a).round_to_int(any_mode());
+    let _ = Fx64::<62>::from_raw(a).round_to_int(any_mode());
+}
+
+/// The product of two `Fx64<32>`, for every pair of `i64`: no panic, and
+/// the checked form is `None` exactly when the saturating one clamps.
+#[kani::proof]
+fn fx64_mul_total() {
+    let (a, b): (i64, i64) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Fx64::<32>::from_raw(a), Fx64::<32>::from_raw(b));
+    let clamped = x.saturating_mul(y, mode).raw();
+    match x.checked_mul(y, mode) {
+        Some(v) => assert!(v.raw() == clamped),
+        None => assert!(
+            clamped
+                == if (a < 0) == (b < 0) {
+                    i64::MAX
+                } else {
+                    i64::MIN
+                }
+        ),
+    }
+}
+
+/// Products and quotients of the 64-bit types on 8-bit raw values, in
+/// eighths (`Fx64<3>`) and in tenths (`Dec64<1>`): the rounding the mode
+/// defines, and `None` exactly for a zero divisor.
+#[kani::proof]
+fn wide_mul_div_small() {
+    let (a, b): (i8, i8) = (kani::any(), kani::any());
+    let (wa, wb) = (a as i128, b as i128);
+    let mode = any_mode();
+    let (x, y) = (Fx64::<3>::from_raw(a as i64), Fx64::<3>::from_raw(b as i64));
+    let Some(p) = x.checked_mul(y, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(wa * wb, 8, mode, p.raw() as i128));
+    let (u, v) = (
+        Dec64::<1>::from_raw(a as i64),
+        Dec64::<1>::from_raw(b as i64),
+    );
+    let Some(p) = u.checked_mul(v, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(wa * wb, 10, mode, p.raw() as i128));
+    let s = if b < 0 { -1 } else { 1 };
+    match (x.checked_div(y, mode), u.checked_div(v, mode)) {
+        (Some(q), Some(r)) => {
+            assert!(b != 0);
+            assert!(is_rounded_wide(s * wa * 8, s * wb, mode, q.raw() as i128));
+            assert!(is_rounded_wide(s * wa * 10, s * wb, mode, r.raw() as i128));
+        }
+        (None, None) => assert!(b == 0),
+        _ => unreachable!(),
+    }
+}
+
+/// Both conversions between `Dec64<2>` and `Fx64<5>` on 16-bit raw values:
+/// the rounding the mode defines, never out of range.
+#[kani::proof]
+fn wide_conversions_small() {
+    let a = kani::any::<i16>() as i64;
+    let mode = any_mode();
+    let Some(x) = Dec64::<2>::from_raw(a).checked_to_fx::<5>(mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(a as i128 * 32, 100, mode, x.raw() as i128));
+    assert!(Dec64::<2>::from_raw(a).saturating_to_fx::<5>(mode).raw() == x.raw());
+    let Some(y) = Fx64::<5>::from_raw(a).checked_to_dec::<2>(mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(a as i128 * 100, 32, mode, y.raw() as i128));
+    assert!(Fx64::<5>::from_raw(a).saturating_to_dec::<2>(mode).raw() == y.raw());
+}
+
+/// Parsing a `Dec64` never panics and never reads out of bounds, for every
+/// text of up to four bytes, and reads what `Dec32` reads.
+#[kani::proof]
+#[kani::unwind(6)]
+fn dec64_parse_total() {
+    let bytes: [u8; 4] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= 4);
+    if let Some(head) = bytes.get(..len) {
+        if let Ok(text) = core::str::from_utf8(head) {
+            match (Dec64::<2>::parse(text), Dec32::<2>::parse(text)) {
+                (Ok(wide), Ok(narrow)) => assert!(wide.raw() == narrow.raw() as i64),
+                (Err(_), Err(_)) => {}
+                _ => unreachable!(),
+            }
+        }
     }
 }

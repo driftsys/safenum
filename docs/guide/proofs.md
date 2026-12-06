@@ -1,6 +1,6 @@
 # Proofs and their limits
 
-The library carries sixty-seven proof harnesses, run by the Kani model checker
+The library carries seventy-five proof harnesses, run by the Kani model checker
 on every change. This page says what such a proof is, what it rests on, and
 where each one stops. The previous page places the proofs among the other means
 of checking.
@@ -156,6 +156,19 @@ that takes a mode.
 | `dec2_fx24_roundtrip`    | `Dec32<2>` and `Fx32<24>` | raw from -12800 to 12799 | identity when the way back is nearest, one step otherwise; all 36 mode pairs |
 | `fx0_to_dec9_saturates`  | `Fx32<0>` to `Dec32<9>`   | all `i32`                | exact for -2 to 2, clamped by sign outside                                   |
 | `fx0_checked_to_dec9`    | `Fx32<0>` to `Dec32<9>`   | all `i32`                | `Some` exactly for -2 to 2                                                   |
+
+### The 64-bit types
+
+| Harness                     | Formats                            | Inputs                                                  | Property                                                                                                               |
+| --------------------------- | ---------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `wide_div_round_small`      | the 128-bit division kernel        | every 16-bit dividend, divisors 1 to 255                | the rounding each mode defines, read on the remainder                                                                  |
+| `wide_shr_round_definition` | the 128-bit shift kernel           | every dividend of up to 126 bits, every shift up to 126 | the rounding each mode defines for a division by a power of two                                                        |
+| `wide_fit_and_sat`          | the two range functions            | all `i128`                                              | `Some` exactly inside the `i64` range; clamped to the end on the side of the sign                                      |
+| `wide_exact_ops_total`      | `Fx64<32>`, `Dec64<9>`, `Fx64<30>` | all `i64` pairs                                         | no panic; a checked sum is `None` exactly where the saturating one clamps; narrowing then widening keeps the raw value |
+| `fx64_mul_total`            | `Fx64<32>`                         | all `i64` pairs                                         | no panic; `None` exactly where the saturating product clamps, on the side of the sign                                  |
+| `wide_mul_div_small`        | `Fx64<3>`, `Dec64<1>`              | all 8-bit pairs                                         | product and quotient are the rounding each mode defines; `None` exactly for a zero divisor                             |
+| `wide_conversions_small`    | `Dec64<2>` and `Fx64<5>`           | all 16-bit raw values                                   | both conversions are the rounding each mode defines; checked and saturating forms agree                                |
+| `dec64_parse_total`         | `Dec64<2>`                         | every text of up to four bytes                          | no panic; the reading of `Dec32<2>`                                                                                    |
 
 ## Where the proofs stop
 
