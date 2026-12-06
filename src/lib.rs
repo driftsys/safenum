@@ -49,6 +49,7 @@
     clippy::indexing_slicing
 )]
 
+mod atan;
 mod convert;
 mod dec;
 mod exp;
@@ -56,6 +57,7 @@ mod fx;
 mod log;
 mod pow;
 mod rounding;
+mod trig;
 mod wide;
 
 pub use convert::div_round;
@@ -96,5 +98,7 @@ mod big;
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
+#[doc = include_str!("../docs/math/trig.md")]
+#[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

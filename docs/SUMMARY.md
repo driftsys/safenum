@@ -19,6 +19,8 @@
   - [The exponentials](math/exp.md)
   - [The logarithms](math/log.md)
   - [Powers](math/pow.md)
+  - [Sine and cosine](math/trig.md)
+  - [The arctangent](math/atan.md)
 
 # Using the library
 
