@@ -886,17 +886,11 @@ fn fx_lerp_chk<const F: u32, const T: u32>() {
     for m in MODES {
         let (a, b) = (Fx32::<F>::from_raw(1), Fx32::<F>::from_raw(2));
         assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(-1), m), None);
-        if one < i32::MAX as i64 {
-            assert_eq!(
-                a.checked_lerp(b, Fx32::<T>::from_raw(one as i32 + 1), m),
-                None
-            );
-        }
         assert_eq!(
-            a.checked_lerp(b, Fx32::<T>::from_raw(i32::MAX), m)
-                .is_some(),
-            one >= i32::MAX as i64
+            a.checked_lerp(b, Fx32::<T>::from_raw(one as i32 + 1), m),
+            None
         );
+        assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(i32::MAX), m), None);
         assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(i32::MIN), m), None);
     }
 }
@@ -964,65 +958,100 @@ fn grid_lerp() {
     cross2!(dec_lerp_chk, [0, 2, 9], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
 
-/// Table lookup on tables built from the grid: every point of the table
-/// returns its value, every abscissa inside matches the reference found by
-/// a linear scan, everything outside is `None`.
-fn interp_chk<const F: u32, const G: u32, const D: u32, const D2: u32>() {
-    let mut xs = small_grid();
-    xs.sort_unstable();
-    xs.dedup();
-    let ys = singles(F as u64 * 31 + G as u64 + 7);
-    for n in [1usize, 2, 3, 4, 7, xs.len().min(ys.len())] {
-        // Spread n points over the grid so that segments are wide and narrow.
-        let mut px: Vec<i32> = (0..n)
-            .map(|i| xs[i * (xs.len() - 1) / (n - 1).max(1)])
-            .collect();
-        px.dedup();
-        let n = px.len();
-        let py: Vec<i32> = ys[..n].to_vec();
-        let fx: Vec<Fx32<F>> = px.iter().map(|&r| Fx32::from_raw(r)).collect();
-        let fy: Vec<Fx32<G>> = py.iter().map(|&r| Fx32::from_raw(r)).collect();
-        let dx: Vec<Dec32<D>> = px.iter().map(|&r| Dec32::from_raw(r)).collect();
-        let dy: Vec<Dec32<D2>> = py.iter().map(|&r| Dec32::from_raw(r)).collect();
-        let mut probes = xs.clone();
-        for w in px.windows(2) {
-            let mid = ((w[0] as i64 + w[1] as i64) / 2) as i32;
-            probes.extend([w[0].saturating_add(1), mid, w[1].saturating_sub(1)]);
-        }
-        for &x in &probes {
-            for m in MODES {
-                let want = if x < px[0] || x > px[n - 1] {
-                    None
-                } else {
-                    let i = px.iter().rposition(|&p| p <= x).unwrap();
-                    if px[i] == x {
-                        Some(py[i] as i128)
-                    } else {
-                        let den = px[i + 1] as i128 - px[i] as i128;
-                        let num = py[i] as i128 * den
-                            + (py[i + 1] as i128 - py[i] as i128) * (x as i128 - px[i] as i128);
-                        Some(rnd(num, den, m))
+/// Table lookup on pseudo-random tables of many lengths (powers of two and
+/// their neighbours included). Points are distinct or, for `dups`, repeated;
+/// they span the whole range or a narrow window; values are wide or within a
+/// few steps, so that slopes rise and fall and ties occur. Every point, its
+/// two neighbours, every midpoint and both sides outside are read in every
+/// mode, against a linear scan for the last point not above the abscissa.
+fn interp_chk<const F: u32, const G: u32, const D: u32, const D2: u32>(seed: u64) {
+    let mut r = Rng(seed | 1);
+    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 64, 300] {
+        for variant in 0..6 {
+            let (narrow, small_y, dups) =
+                (variant & 1 == 1, (2..4).contains(&variant), variant >= 4);
+            let mut px: Vec<i32> = (0..n)
+                .map(|_| if narrow { r.i32() >> 20 } else { r.i32() })
+                .collect();
+            px.sort_unstable();
+            if dups {
+                // Repeat some points: a non-decreasing table.
+                for k in 1..n {
+                    if r.next().is_multiple_of(3) {
+                        px[k] = px[k - 1];
                     }
-                };
-                let got = Fx32::<F>::from_raw(x).checked_interp(&fx, &fy, m);
-                assert_eq!(got.map(|v| v.raw() as i128), want, "n={n} x={x} {m:?}");
-                let got = Dec32::<D>::from_raw(x).checked_interp(&dx, &dy, m);
-                assert_eq!(got.map(|v| v.raw() as i128), want, "n={n} x={x} {m:?}");
+                }
+                px.sort_unstable();
+            } else {
+                px.dedup();
             }
+            let n = px.len();
+            let py: Vec<i32> = (0..n)
+                .map(|_| {
+                    if small_y {
+                        (r.next() % 7) as i32 - 3
+                    } else {
+                        r.i32()
+                    }
+                })
+                .collect();
+            let fx: Vec<Fx32<F>> = px.iter().map(|&v| Fx32::from_raw(v)).collect();
+            let fy: Vec<Fx32<G>> = py.iter().map(|&v| Fx32::from_raw(v)).collect();
+            let dx: Vec<Dec32<D>> = px.iter().map(|&v| Dec32::from_raw(v)).collect();
+            let dy: Vec<Dec32<D2>> = py.iter().map(|&v| Dec32::from_raw(v)).collect();
+            let mut probes = vec![i32::MIN, i32::MAX, 0];
+            for &p in &px {
+                probes.extend([p.saturating_sub(1), p, p.saturating_add(1)]);
+            }
+            for w in px.windows(2) {
+                probes.push(((w[0] as i64 + w[1] as i64) / 2) as i32);
+                probes.push(((w[0] as i64 + w[1] as i64 + 1) / 2) as i32);
+            }
+            for &x in &probes {
+                for m in MODES {
+                    let want = if x < px[0] || x > px[n - 1] {
+                        None
+                    } else {
+                        let i = px.iter().rposition(|&p| p <= x).unwrap();
+                        if px[i] == x {
+                            Some(py[i] as i128)
+                        } else {
+                            let den = px[i + 1] as i128 - px[i] as i128;
+                            let num = py[i] as i128 * den
+                                + (py[i + 1] as i128 - py[i] as i128) * (x as i128 - px[i] as i128);
+                            Some(rnd(num, den, m))
+                        }
+                    };
+                    let got = Fx32::<F>::from_raw(x).checked_interp(&fx, &fy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                    let got = Dec32::<D>::from_raw(x).checked_interp(&dx, &dy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                }
+            }
+            // Mismatched lengths and the empty table.
+            assert_eq!(fx[0].checked_interp(&fx, &fy[..n - 1], Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..n - 1], &fy, Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..0], &fy[..0], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx, &dy[..n - 1], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..n - 1], &dy, Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..0], &dy[..0], Floor), None);
         }
-        // Mismatched lengths and the empty table.
-        assert_eq!(fx[0].checked_interp(&fx, &fy[..n - 1], Floor), None);
-        assert_eq!(fx[0].checked_interp(&fx[..0], &fy[..0], Floor), None);
-        assert_eq!(dx[0].checked_interp(&dx, &dy[..n - 1], Floor), None);
-        assert_eq!(dx[0].checked_interp(&dx[..0], &dy[..0], Floor), None);
     }
 }
 #[test]
 fn grid_interp() {
-    interp_chk::<0, 0, 0, 0>();
-    interp_chk::<16, 24, 2, 4>();
-    interp_chk::<30, 0, 9, 0>();
-    interp_chk::<8, 30, 1, 9>();
+    interp_chk::<0, 0, 0, 0>(1);
+    interp_chk::<16, 24, 2, 4>(0x9E37_79B9);
+    interp_chk::<30, 0, 9, 0>(0xDEAD_BEEF_0001);
+    interp_chk::<8, 30, 1, 9>(77_777);
 }
 
 #[test]

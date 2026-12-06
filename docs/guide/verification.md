@@ -56,9 +56,10 @@ Proved for all inputs:
   radicands and on a 16-bit family of radicands reaching \\( 2^{61} \\). In
   `Fx32<30>` and `Dec32<9>` it cannot panic for any 32-bit raw value.
 
-- Interpolation meets the definition of each mode for 8-bit ends; with a weight
-  it cannot panic and stays between its ends for every 32-bit input; a table
-  lookup cannot panic or read out of bounds for any table of up to four entries.
+- Interpolation meets the definition of each mode for 8-bit ends and weight
+  denominators up to 8; with a weight it cannot panic and stays between its ends
+  for every 32-bit input; a table lookup cannot panic or read out of bounds for
+  any table of up to four entries of 8-bit contents.
 
 Not proved, tested only:
 

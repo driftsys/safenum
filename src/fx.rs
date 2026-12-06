@@ -363,8 +363,8 @@ impl<const F: u32> Fx32<F> {
     /// point of the table it is the table's value. The segment is found by
     /// bisection. If `xs` is not increasing the call still cannot panic, and
     /// returns an interpolation between two adjacent entries whose points
-    /// bracket `self`. With repeated points, the last of the equal points gives
-    /// the value at that abscissa.
+    /// bracket `self`. In a non-decreasing table with repeated points, the
+    /// last of the equal points gives the value at that abscissa.
     ///
     /// ```
     /// use safenum::{Fx32, Rounding};
@@ -645,7 +645,8 @@ mod tests {
             );
         }
         // First segment at x = 0.5: 1.5 steps. Second at x = 1 + 1/256:
-        // 3 - 6/768 steps = 2.992. Columns follow MODES.
+        // 3 - 6/768 steps = 2.992, and at x = 4 - 1/256: -2.992. Columns
+        // follow MODES.
         for (x, want) in [
             (128, [1, 2, 1, 2, 2, 2]),
             (257, [2, 3, 2, 3, 3, 3]),

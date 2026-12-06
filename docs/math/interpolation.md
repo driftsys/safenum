@@ -56,9 +56,8 @@ together, never from the step alone:
 - a nearest mode returns \\( B + 1 \\) when \\( 2 \rho > d \\) and \\( B \\)
   when \\( 2 \rho < d \\);
 - on a tie, \\( 2 \rho = d \\): away from zero is \\( B + 1 \\) when \\( B \ge 0
-  \\), to even is \\( B + 1 \\) when \\( B \\) is odd, and upwards is always \\(
-  B
-  - 1 \\).
+  \\), to even is \\( B + 1 \\) when \\( B \\) is odd, and upwards always takes
+  the upper neighbour.
 
 A tie can occur here, unlike for the square root.
 

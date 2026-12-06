@@ -236,30 +236,36 @@ lerp!(lerp_dec9_fx30, 9, 30, 9, 30);
 lerp!(lerp_dec4_fx16, 4, 16, 1, 8);
 lerp!(lerp_dec1_fx8, 1, 8, 9, 30);
 
-/// A table of up to eight strictly increasing points with arbitrary values,
-/// and an abscissa that is inside the table most of the time.
+/// A table of up to eight strictly increasing points and an abscissa. The
+/// values are arbitrary or within a few steps of each other (so that ties
+/// and exact interior values occur); the abscissa is inside the table, at a
+/// point, next to a point, at a midpoint, or anywhere.
 fn table() -> impl Strategy<Value = (Vec<i32>, Vec<i32>, i32)> {
     (
         proptest::collection::btree_set(raw(), 1..=8),
-        any::<u64>(),
         raw(),
+        any::<bool>(),
     )
-        .prop_flat_map(|(set, seed, any_x)| {
+        .prop_flat_map(|(set, any_x, small)| {
             let xs: Vec<i32> = set.into_iter().collect();
             let n = xs.len();
             let (lo, hi) = (xs[0], xs[n - 1]);
+            let mid = |i: usize| ((xs[i] as i64 + xs[(i + 1).min(n - 1)] as i64) / 2) as i32;
+            let near: Vec<i32> = (0..n)
+                .flat_map(|i| [xs[i].saturating_sub(1), xs[i].saturating_add(1), mid(i)])
+                .collect();
             let pick = prop_oneof![
-                4 => lo..=hi,
+                3 => lo..=hi,
                 2 => proptest::sample::select(xs.clone()),
+                3 => proptest::sample::select(near),
                 1 => Just(any_x),
             ];
-            (
-                Just(xs),
-                proptest::collection::vec(raw(), n),
-                pick,
-                Just(seed),
-            )
-                .prop_map(|(xs, ys, x, _)| (xs, ys, x))
+            let y = if small {
+                (-3..=3i32).boxed()
+            } else {
+                raw().boxed()
+            };
+            (Just(xs), proptest::collection::vec(y, n), pick)
         })
 }
 
@@ -300,7 +306,7 @@ proptest! {
     }
 
     /// Any slices at all, sorted or not, equal lengths or not: no panic, and
-    /// a result lies between two table values.
+    /// a result comes from entries that hold or bracket the abscissa.
     #[test]
     fn interp_never_panics(xs in proptest::collection::vec(raw(), 0..6), ys in proptest::collection::vec(raw(), 0..6), x in raw(), m in mode()) {
         let fx: Vec<Fx32<12>> = xs.iter().map(|&r| Fx32::from_raw(r)).collect();
@@ -309,8 +315,14 @@ proptest! {
         if xs.is_empty() || xs.len() != ys.len() {
             prop_assert_eq!(got, None);
         } else if let Some(v) = got {
-            let (lo, hi) = (*ys.iter().min().unwrap(), *ys.iter().max().unwrap());
-            prop_assert!(lo <= v.raw() && v.raw() <= hi);
+            // The value of an entry at x, or between the values of two
+            // adjacent entries whose points bracket x.
+            let r = v.raw();
+            let at_point = (0..xs.len()).any(|i| xs[i] == x && ys[i] == r);
+            let bracketed = (0..xs.len() - 1).any(|i| {
+                xs[i] <= x && x <= xs[i + 1] && ys[i].min(ys[i + 1]) <= r && r <= ys[i].max(ys[i + 1])
+            });
+            prop_assert!(at_point || bracketed);
         }
         let dx: Vec<Dec32<1>> = xs.iter().map(|&r| Dec32::from_raw(r)).collect();
         let dy: Vec<Dec32<3>> = ys.iter().map(|&r| Dec32::from_raw(r)).collect();

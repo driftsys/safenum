@@ -94,25 +94,25 @@ that takes a mode.
 
 ### Binary type
 
-| Harness                       | Format                                       | Inputs                                                  | Property                                                                                           |
-| ----------------------------- | -------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `fx_add_sub_total`            | `Fx32<24>`                                   | all `i32` pairs                                         | no panic; add, sub, neg, abs agree with each other                                                 |
-| `fx24_from_int_exact`         | `Fx32<24>`                                   | all `i32`                                               | `Some` exactly for -128 to 127, then exact                                                         |
-| `fx24_mul_int_exact`          | `Fx32<24>`                                   | all `i32` pairs                                         | `Some` exactly when the product fits                                                               |
-| `fx24_div_int_total`          | `Fx32<24>`                                   | all `i32` pairs                                         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound                                     |
-| `fx24_mul_total`              | `Fx32<24>`                                   | all `i32` pairs                                         | no panic; between the floor of the product and the next value, clamped                             |
-| `fx24_checked_mul_consistent` | `Fx32<24>`                                   | all `i32` pairs                                         | checked equals saturating where `Some`; `None` only where it clamps                                |
-| `fx24_div_total`              | `Fx32<24>`                                   | all `i32` pairs                                         | no panic; `None` on a zero divisor. **Value not proved**                                           |
-| `fx_div_to_total`             | `<0>`/`<30>`, `<24>`/`<16>`                  | all `i32` pairs                                         | no panic on either scaling path. **Value not proved**                                              |
-| `fx24_round_to_int_bound`     | `Fx32<24>`                                   | all `i32`                                               | error bound per mode                                                                               |
-| `fx_rescale_16_24`            | `Fx32<16>`, `<24>`                           | all `i32`                                               | exact when widening; error bound of the mode when narrowing                                        |
-| `fx_mul_to_16_24_16_total`    | `<16>` by `<24>` to `<16>`                   | all `i32` pairs                                         | no panic; between the floor of the product and the next value, clamped                             |
-| `fx_checked_mul_to_16_24_16`  | `<16>` by `<24>` to `<16>`                   | all `i32` pairs                                         | checked equals saturating where `Some`                                                             |
-| `fx_mul_to_0_0_24_exact`      | `<0>` by `<0>` to `<24>`                     | all `i32` pairs                                         | exact when it fits, clamped by sign otherwise                                                      |
-| `fx8_sqrt_correctly_rounded`  | `Fx32<8>`                                    | all `i16` raw values                                    | `None` for negatives; correctly rounded root otherwise                                             |
-| `sqrt_total`                  | `Fx32<30>`, `Dec32<9>`                       | all `i32`                                               | no panic; `None` exactly for negatives; result not negative                                        |
-| `lerp_total`                  | `Fx32<16>` with `Fx32<8>` weight, `Dec32<2>` | all `i32` triples                                       | no panic; `None` exactly outside `[0, 1]`; result between the ends                                 |
-| `interp_total`                | `Fx32<8>` to `Fx32<16>`                      | all tables of up to 4 entries of `i8` values, any order | no panic, no out-of-bounds read; result between two adjacent values whose points bracket the input |
+| Harness                       | Format                                                              | Inputs                                                  | Property                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `fx_add_sub_total`            | `Fx32<24>`                                                          | all `i32` pairs                                         | no panic; add, sub, neg, abs agree with each other                                                 |
+| `fx24_from_int_exact`         | `Fx32<24>`                                                          | all `i32`                                               | `Some` exactly for -128 to 127, then exact                                                         |
+| `fx24_mul_int_exact`          | `Fx32<24>`                                                          | all `i32` pairs                                         | `Some` exactly when the product fits                                                               |
+| `fx24_div_int_total`          | `Fx32<24>`                                                          | all `i32` pairs                                         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound                                     |
+| `fx24_mul_total`              | `Fx32<24>`                                                          | all `i32` pairs                                         | no panic; between the floor of the product and the next value, clamped                             |
+| `fx24_checked_mul_consistent` | `Fx32<24>`                                                          | all `i32` pairs                                         | checked equals saturating where `Some`; `None` only where it clamps                                |
+| `fx24_div_total`              | `Fx32<24>`                                                          | all `i32` pairs                                         | no panic; `None` on a zero divisor. **Value not proved**                                           |
+| `fx_div_to_total`             | `<0>`/`<30>`, `<24>`/`<16>`                                         | all `i32` pairs                                         | no panic on either scaling path. **Value not proved**                                              |
+| `fx24_round_to_int_bound`     | `Fx32<24>`                                                          | all `i32`                                               | error bound per mode                                                                               |
+| `fx_rescale_16_24`            | `Fx32<16>`, `<24>`                                                  | all `i32`                                               | exact when widening; error bound of the mode when narrowing                                        |
+| `fx_mul_to_16_24_16_total`    | `<16>` by `<24>` to `<16>`                                          | all `i32` pairs                                         | no panic; between the floor of the product and the next value, clamped                             |
+| `fx_checked_mul_to_16_24_16`  | `<16>` by `<24>` to `<16>`                                          | all `i32` pairs                                         | checked equals saturating where `Some`                                                             |
+| `fx_mul_to_0_0_24_exact`      | `<0>` by `<0>` to `<24>`                                            | all `i32` pairs                                         | exact when it fits, clamped by sign otherwise                                                      |
+| `fx8_sqrt_correctly_rounded`  | `Fx32<8>`                                                           | all `i16` raw values                                    | `None` for negatives; correctly rounded root otherwise                                             |
+| `sqrt_total`                  | `Fx32<30>`, `Dec32<9>`                                              | all `i32`                                               | no panic; `None` exactly for negatives; result not negative                                        |
+| `lerp_total`                  | `Fx32<16>` with `Fx32<8>` weight, `Dec32<2>` with `Dec32<2>` weight | all `i32` triples                                       | no panic; `None` exactly outside `[0, 1]`; result between the ends                                 |
+| `interp_total`                | `Fx32<8>` to `Fx32<16>`                                             | all tables of up to 4 entries of `i8` values, any order | no panic, no out-of-bounds read; result between two adjacent values whose points bracket the input |
 
 ### Conversions
 
@@ -130,15 +130,15 @@ that takes a mode.
 
 ## Where the proofs stop
 
-| Not proved                                               | Established by                                                     |
-| -------------------------------------------------------- | ------------------------------------------------------------------ |
-| Value of a quotient with a run-time divisor              | unit, oracle, grid and exhaustive tests                            |
-| Rounding definition of `div_round` beyond 8 bits         | exhaustive test on 16-bit by 8-bit, oracle tests at 64 bits        |
-| Value of a square root beyond the proved families        | oracle, grid and exhaustive tests, checked by squaring in 128 bits |
-| Value of a table lookup, and of a lerp beyond 8-bit ends | oracle, grid and exhaustive tests against a 128-bit reference      |
-| Any format without a harness                             | grid tests over every `D` and every `F`                            |
-| The parser on texts longer than 4 bytes                  | exhaustive test on 299,593 short texts, oracle tests               |
-| The round trip for formats other than the working pair   | grid tests on all 310 pairs, both directions                       |
+| Not proved                                                                              | Established by                                                     |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Value of a quotient with a run-time divisor                                             | unit, oracle, grid and exhaustive tests                            |
+| Rounding definition of `div_round` beyond 8 bits                                        | exhaustive test on 16-bit by 8-bit, oracle tests at 64 bits        |
+| Value of a square root beyond the proved families                                       | oracle, grid and exhaustive tests, checked by squaring in 128 bits |
+| Value of a table lookup, and of a lerp beyond 8-bit ends or weight denominators above 8 | oracle, grid and exhaustive tests against a 128-bit reference      |
+| Any format without a harness                                                            | grid tests over every `D` and every `F`                            |
+| The parser on texts longer than 4 bytes                                                 | exhaustive test on 299,593 short texts, oracle tests               |
+| The round trip for formats other than the working pair                                  | grid tests on all 310 pairs, both directions                       |
 
 ## What no layer covers
 

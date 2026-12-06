@@ -327,8 +327,8 @@ fn sqrt_top_of_range() {
 }
 
 /// Interpolation on a small window, in full: every pair of ends in -9..=9,
-/// every weight denominator the decimal weight formats allow up to 100 and
-/// the binary ones up to 64, every weight, every mode.
+/// every weight of four weight formats (denominators 8, 64, 10 and 100),
+/// every mode.
 #[test]
 fn lerp_small_window() {
     fn chk(a: i32, b: i32, t: i32, den: i32, got: Option<i32>, mode: safenum::Rounding) {
@@ -393,7 +393,8 @@ fn lerp_small_window() {
     }
 }
 
-/// Every three-point table with points in 0..=6 and values in -3..=3, read at
+/// Every three-point table with the first point at 0, the others in 1..=6
+/// and values in -3..=3, read at
 /// every abscissa from -1 to 7, every mode.
 #[test]
 fn interp_small_tables() {
