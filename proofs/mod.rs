@@ -864,14 +864,16 @@ fn hypot_correctly_rounded_8() {
     }
 }
 
-/// The hypotenuse never panics at full width: one leg is any i32 raw value
-/// and the other is one of the extremes and small values, in both types. The
-/// sum of squares cannot overflow; a result is not below the free leg; the
-/// most negative value never has a result.
+/// The hypotenuse never panics at the top of the range: one leg is
+/// `k * 2^16` for every 16-bit `k` (so it reaches `i32::MIN`), the other is
+/// one of the extremes and small values, in both types. The sum of squares
+/// cannot overflow; a result is not below the first leg; the most negative
+/// value never has a result. A fully free 32-bit leg is beyond the solver
+/// (its square feeds the 32 steps of the root); the tests cover it.
 #[kani::proof]
 #[kani::unwind(34)]
 fn hypot_total() {
-    let a: i32 = kani::any();
+    let a = (kani::any::<i16>() as i32) << 16;
     let b = match kani::any::<u8>() % 6 {
         0 => 0,
         1 => 1,

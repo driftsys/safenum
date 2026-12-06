@@ -111,6 +111,6 @@ multiplications, one addition and the 32 fixed steps of the integer root.
 - Exhaustive tests `recip_small_raws` and `hypot_small_raws`.
 - Kani harnesses `recip_total` (every 32-bit raw value: no panic, `None` exactly
   for zero or out of range, sign of the result), `hypot_correctly_rounded_8`
-  (8-bit legs, every mode, both types) and `hypot_total` (one leg any 32-bit raw
-  value, the other an extreme or small value, both types: no panic, result not
-  below the free leg).
+  (8-bit legs, every mode, both types) and `hypot_total` (one leg a multiple of
+  \( 2^{16} \) over the whole range, the other an extreme or small value, both
+  types: no panic, result not below the first leg).
