@@ -36,7 +36,8 @@
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
 //! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
-//! prints the value (`12.34`).
+//! prints the value (`12.34`). A binary value is printed through
+//! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -59,7 +60,7 @@ mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
-pub use fx::Fx32;
+pub use fx::{Fx32, FxDisplay};
 pub use rounding::Rounding;
 
 #[cfg(kani)]
