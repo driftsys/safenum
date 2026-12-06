@@ -50,8 +50,11 @@
 
 mod convert;
 mod dec;
+mod dec64;
 mod exp;
 mod fx;
+mod fx64;
+mod int128;
 mod log;
 mod pow;
 mod rounding;
@@ -59,7 +62,9 @@ mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
+pub use dec64::Dec64;
 pub use fx::Fx32;
+pub use fx64::Fx64;
 pub use rounding::Rounding;
 
 #[cfg(kani)]
