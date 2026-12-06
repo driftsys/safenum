@@ -39,6 +39,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
 | `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
+| `display::<DIGITS>(mode)`             | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay<DIGITS>` that implements `Display`                                                          | never; `DIGITS <= 9` at compile time                                                                               |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -62,6 +63,16 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   numerator leaves `i64`, or it is `i64::MIN / -1`) clamps by the sign of
   `a * b`, without computing anything wider. A result equal to `MIN` or `MAX`
   may stand for any quotient beyond it.
+- **`display`** rounds the value once to `DIGITS` decimal digits and returns it
+  as an `FxDisplay<DIGITS>`: `scaled()` gives the rounded integer (units of
+  `10^-DIGITS`, an `i64`), and `Display` writes the sign, the integer part and
+  exactly `DIGITS` fractional digits, ignoring every formatter flag. There is no
+  `Display` on `Fx32` itself: a decimal text of a binary value is a rounding,
+  and a rounding takes a mode. The text is exact when `DIGITS >= F`. It cannot
+  fail, since `|raw * 10^9| < 2^61`; a value that rounds to zero is written
+  without a sign. Error otherwise: directed modes less than `10^-DIGITS`,
+  nearest modes at most half of it. Cost: one multiplication and one shift, then
+  the divisions of the integer formatting.
 - **`checked_rescale`** to more bits multiplies by `2^(F2 - F)`, exactly, and
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
@@ -150,6 +161,12 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   unit, oracle, grid and exhaustive tests.
 - Unit tests in `src/fx.rs` (known values, ties, every edge of the range;
   `saturating_div_clamps` for the sign combinations on each way out of range).
+- `display`: harness `fx_display_bound` (every `i32`: error bound per mode into
+  nine digits, exact when the digits cover the bits), unit test
+  `display_rounds_once`, oracle tests `fx_display_*` (the rounded integer, the
+  shape of the text, and reading it back as a `Dec32`), grid test
+  `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
+  `compile_fail` doctest for `DIGITS = 10`.
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
   `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.

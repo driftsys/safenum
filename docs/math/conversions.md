@@ -132,6 +132,29 @@ assert_eq!(eighth.saturating_to_dec::<2>(Rounding::NearestTiesAway).raw(), 13);
 assert_eq!(eighth.checked_to_dec::<3>(Rounding::Floor), Some(Dec32::from_raw(125)));
 ```
 
+## Printing a binary value
+
+A decimal text of a binary value is the same conversion, and so the same
+rounding: \\( y = \rho(r \cdot 10^D / 2^F) \\) written with a point \\( D \\)
+digits from the end. For that reason `Fx32` has no `Display` of its own;
+`display` takes the number of digits and the mode. It differs from
+`checked_to_dec` in one respect: the rounded integer is kept on 64 bits, where
+\\( \lvert r \cdot 10^9 \rvert \lt 2^{61} \\) always fits, so it cannot leave a
+range. The text is exact when \\( D \ge F \\), because \\( 2^{-F} \\) has
+exactly \\( F \\) decimal digits.
+
+```rust
+use safenum::{Fx32, Rounding};
+
+let x = Fx32::<16>::from_raw(21_845); // 0.333328247...
+assert_eq!(x.display::<4>(Rounding::NearestTiesEven).to_string(), "0.3333");
+assert_eq!(x.display::<4>(Rounding::Ceil).to_string(), "0.3334");
+// Integers into nine digits: beyond what Dec32<9> holds, still printed.
+let big = Fx32::<0>::from_raw(1_000);
+assert_eq!(big.checked_to_dec::<9>(Rounding::Floor), None);
+assert_eq!(big.display::<9>(Rounding::Floor).to_string(), "1000.000000000");
+```
+
 ## Summary
 
 | Direction        | Raw computation                  | Error, directed     | Error, nearest                         | Exact when                    | Can leave the range                                   |
