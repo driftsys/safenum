@@ -91,7 +91,7 @@ pub(crate) const SIN_POLY: [u64; 9] = [
 const ZERO: U128 = U128 { hi: 0, lo: 0 };
 
 /// `a - b`, or zero when `b` is larger.
-const fn sat_sub(a: U128, b: U128) -> U128 {
+pub(crate) const fn sat_sub(a: U128, b: U128) -> U128 {
     if a.lt(b) { ZERO } else { a.sub(b) }
 }
 

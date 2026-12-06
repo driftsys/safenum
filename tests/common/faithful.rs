@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, pow_ref, powr_ref, sin_cos_ref};
+use super::big::{Big, FRAC, atan2_ref, pow_ref, powr_ref, sin_cos_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -450,4 +450,39 @@ pub fn check_trig(
     // The derived bound: 2^-57 of the scale.
     let eta = Big::real(den).shr(TRIG_ETA_LOG2);
     check_faithful_signed(Some(got), negative, &y, mode, &eta)
+}
+
+/// The bound of the arctangent: `eta = 2^-34`.
+pub const ATAN_ETA_LOG2: u32 = 34;
+
+/// Does `got` honour the contract of `checked_atan2` for the ordinate `y`
+/// and the abscissa `x`, two raw values of a format of scale `den`?
+///
+/// * `None` for `y = x = 0`;
+/// * zero, exactly, for `y = 0` and a positive `x`;
+/// * elsewhere the result is faithful, with `eta = 2^-34`, and `None` only
+///   when it does not fit.
+pub fn check_atan2(
+    got: Option<i32>,
+    y: i32,
+    x: i32,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    if y == 0 && x == 0 {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for the origin"))
+        };
+    }
+    if y == 0 && x > 0 {
+        return if got == Some(0) {
+            Ok(())
+        } else {
+            Err(format!("{got:?}, expected exactly 0"))
+        };
+    }
+    let (negative, v) = atan2_ref(y as i64, x as i64, den);
+    check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
 }

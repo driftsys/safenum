@@ -707,7 +707,7 @@ pub(crate) struct Scale {
 }
 
 /// The scale `2^f`.
-const fn fx_scale(f: u32) -> Scale {
+pub(crate) const fn fx_scale(f: u32) -> Scale {
     Scale {
         value: 1 << f,
         twos: f,
@@ -722,7 +722,7 @@ const fn fx_scale(f: u32) -> Scale {
 }
 
 /// The scale `10^d`, for `d` in `0..=9`.
-const fn dec_scale(d: usize) -> Option<Scale> {
+pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
     let (Some(value), Some(log), Some(bits), Some(recip)) = (
         at(&POW10, d),
         at(&WIDE_LOG2_POW10, d),

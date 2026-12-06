@@ -48,6 +48,7 @@
     clippy::indexing_slicing
 )]
 
+mod atan;
 mod convert;
 mod dec;
 mod exp;

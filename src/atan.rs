@@ -1,0 +1,561 @@
+//! The arctangent of a quotient: the two arguments are brought to the
+//! first octant, the quotient is rotated by a tabulated angle to within
+//! 1/128, and the rest is a short series whose leading term is an exact
+//! division. See `docs/math/atan.md` for the derivation of the bound.
+
+use crate::Rounding;
+use crate::convert::{at, fits_i32};
+use crate::pow::{Scale, dec_scale, fx_scale};
+use crate::trig::{poly, sat_sub};
+use crate::wide::U128;
+
+/// `atan(i / 64) * 2^64`, rounded, for `i` in `0..=64`.
+const ATAN_TABLE: [u64; 65] = [
+    0x0000000000000000,
+    0x03ffeaab776e5357,
+    0x07ff556eea5d892a,
+    0x0bfdc0c2186d14fd,
+    0x0ffaaddb967ef4e3,
+    0x13f59f0e7c559d6b,
+    0x17ee182602f10e8c,
+    0x1be39ebe6f07c37e,
+    0x1fd5ba9aac2f6dc6,
+    0x23c3f5f6086e4dc9,
+    0x27adddd18cc4d8b1,
+    0x2b93023c7d84d3bf,
+    0x2f72f6979cb6044d,
+    0x334d51d2d90c4c3a,
+    0x3721aea524c14409,
+    0x3aefabbe40ae6ce3,
+    0x3eb6ebf25901bac5,
+    0x4277165f618d8963,
+    0x462fd68c2fc5e098,
+    0x49e0dc815fbd16f9,
+    0x4d89dcdc1faf2f35,
+    0x512a90db0abc26a3,
+    0x54c2b6654735276d,
+    0x5852100c273f8659,
+    0x5bd86507937bc23a,
+    0x5f55812d8ecfdd6a,
+    0x62c934e5286c95b7,
+    0x6633551535ac619e,
+    0x6993bb0f308ff2db,
+    0x6cea44769971b1ae,
+    0x7036d3253b27be34,
+    0x73794d0cb04d425d,
+    0x76b19c1586ed3da3,
+    0x79dfadfc5d68d10e,
+    0x7d03742d50505f2e,
+    0x801ce39e0d205c9a,
+    0x832bf4a6d9867e2a,
+    0x8630a2dada1ed066,
+    0x892aecdfde9547b5,
+    0x8c1ad445f3e09b8c,
+    0x8f005d5ef7f59f9b,
+    0x91db8f1664f350e2,
+    0x94ac72c9847186f6,
+    0x97731420365e538c,
+    0x9a2f80e671bdda20,
+    0x9ce1c8e6a0b8cdba,
+    0x9f89fdc4f4b7a1ed,
+    0xa22832dbcadaae09,
+    0xa4bc7d1934f70924,
+    0xa746f2ddb7602294,
+    0xa9c7abdc4830f5c9,
+    0xac3ec0fb997dd6a2,
+    0xaeac4c38b4d8c080,
+    0xb110688aebdc6f6a,
+    0xb36b31c91f043691,
+    0xb5bcc49059ecc4b0,
+    0xb8053e2bc2319e74,
+    0xba44bc7dd470782f,
+    0xbc7b5deae98af281,
+    0xbea94144fd049aac,
+    0xc0ce85b8ac526641,
+    0xc2eb4abb661628b6,
+    0xc4ffaffabf8fbd55,
+    0xc70bd54ce602ee14,
+    0xc90fdaa22168c235,
+];
+/// `2^64 / (2k + 3)`, rounded, for `k` in `0..=3`: the coefficients of
+/// `(1 - atan(u) / u) / u^2` in `u^2`, with alternating signs.
+const ATAN_POLY: [u64; 4] = [
+    0x5555555555555555,
+    0x3333333333333333,
+    0x2492492492492492,
+    0x1c71c71c71c71c72,
+];
+/// `pi / 2 * 2^126`, rounded down.
+const HALF_PI: U128 = U128 {
+    hi: 0x6487ed5110b4611a,
+    lo: 0x62633145c06e0e68,
+};
+
+const ZERO: U128 = U128 { hi: 0, lo: 0 };
+
+const fn wide(lo: u64) -> U128 {
+    U128 { hi: 0, lo }
+}
+
+/// `scale * atan(n / dn)` as an interval in units of 2^-62 of a step, for
+/// `n / dn <= 1/128`, `scale * n <= 2^60` and `0 < dn <= 2^38`.
+pub(crate) const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
+    // The leading term scale * n / dn: its integer part, then 52
+    // fractional bits by long division.
+    let p = scale.value as u64 * n;
+    let q0 = p / dn;
+    let r0 = p - q0 * dn;
+    let q1 = (r0 << 26) / dn;
+    let r1 = (r0 << 26) - q1 * dn;
+    let q2 = (r1 << 26) / dn;
+    let r2 = (r1 << 26) - q2 * dn;
+    // The two parts have no bit in common.
+    let w = wide(q0).shl(62).add(wide((q1 << 26) + q2).shl(10));
+    let top = if r2 != 0 { w.add(wide(1 << 10)) } else { w };
+    // u = n / dn in units of 2^-64, from the leading term: w * 2^bits /
+    // scale is u in units of 2^-(62 + bits).
+    let u = w.mul_shr(scale.recip, 127).shl(2).shr(scale.bits).lo;
+    // atan(u) = u (1 - z P(z)) with z = u^2: the correction is positive.
+    let z = U128::mul(u, u).hi;
+    let t = U128::mul(z, poly(&ATAN_POLY, z)).hi;
+    let delta = w.mul_shr(wide(t), 64);
+    let err = wide(w.shr(62).lo + 2);
+    (
+        sat_sub(w, delta.add(err)),
+        sat_sub(top, sat_sub(delta, err)),
+    )
+}
+
+/// `scale * atan2(lo, hi)`, the angle of the point `(hi, lo)` moved to its
+/// octant, as an interval in units of 2^-62 of a step: `lo <= hi`, `hi` in
+/// `1..=2^31`. With `swap` the point is `(lo, hi)`; with `flip` its
+/// abscissa is negative.
+pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale) -> (U128, U128) {
+    let s = scale.value as u64;
+    // i = round(64 lo / hi), and the rest of the rotation by atan(i / 64):
+    // tan = (64 lo - i hi) / (64 hi + i lo), at most 1/128 in magnitude,
+    // negative when the doubled quotient is odd.
+    let twice = (lo << 7) / hi;
+    let i = (twice + 1) >> 1;
+    let n = (lo << 6).abs_diff(i * hi);
+    let (rest_low, rest_high) = small(n, (hi << 6) + i * lo, scale);
+    // The tabulated angle, rounded to 2^-64: within scale / 8 units.
+    let (table_low, table_high) = match at(&ATAN_TABLE, i as usize) {
+        Some(a) if i != 0 => {
+            let t = U128::mul(s, a).shr(2);
+            let err = wide((s >> 3) + 1);
+            (sat_sub(t, err), t.add(err))
+        }
+        _ => (ZERO, ZERO),
+    };
+    let (low, high) = if twice & 1 == 1 {
+        (sat_sub(table_low, rest_high), sat_sub(table_high, rest_low))
+    } else {
+        (table_low.add(rest_low), table_high.add(rest_high))
+    };
+    // The octant: the angle itself, pi/2 minus it, pi/2 plus it, or pi
+    // minus it. pi/2 is rounded down, to less than two units.
+    let quarter = HALF_PI.mul_shr(wide(s), 64);
+    let turns = flip as u32 + (flip ^ swap) as u32;
+    let base = match turns {
+        0 => ZERO,
+        1 => quarter,
+        _ => quarter.shl(1),
+    };
+    let base_high = base.add(wide(2 * turns as u64));
+    if flip ^ swap {
+        (sat_sub(base, high), sat_sub(base_high, low))
+    } else {
+        (base.add(low), base_high.add(high))
+    }
+}
+
+/// `atan2(y, x)` in steps of the format: `None` for `y = x = 0` and when
+/// the result does not fit.
+const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
+    let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
+    let swap = ay > ax;
+    let (lo, hi) = if swap { (ax, ay) } else { (ay, ax) };
+    if hi == 0 {
+        return None;
+    }
+    if y == 0 && x.is_positive() {
+        return Some(0);
+    }
+    let (low, high) = angle(lo, hi, swap, x.is_negative(), scale);
+    let negative = y.is_negative();
+    // The magnitude, rounded the other way for a negative result.
+    let mode = match (negative, mode) {
+        (true, Rounding::Floor) => Rounding::Ceil,
+        (true, Rounding::Ceil) => Rounding::Floor,
+        (_, m) => m,
+    };
+    let wide = match mode {
+        Rounding::Floor | Rounding::Trunc => low,
+        Rounding::Ceil => high,
+        _ => low.add(high).shr(1),
+    };
+    // At most pi * 2^30 steps.
+    let r = wide.shr_round(62, mode).lo as i64;
+    let r = if negative { -r } else { r };
+    if fits_i32(r) { Some(r as i32) } else { None }
+}
+
+/// `atan2(y, x)` for two raw values of `Fx32<F>`, as a raw value of the
+/// same format.
+pub(crate) const fn fx_atan2(y: i32, x: i32, f: u32, mode: Rounding) -> Option<i32> {
+    atan2(y, x, fx_scale(f), mode)
+}
+
+/// `atan2(y, x)` for two raw values of `Dec32<D>`.
+pub(crate) const fn dec_atan2(y: i32, x: i32, d: usize, mode: Rounding) -> Option<i32> {
+    match dec_scale(d) {
+        Some(scale) => atan2(y, x, scale, mode),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::big::{Big, FRAC, atan_ratio, atan2_ref, pi, round_at};
+    use std::cmp::Ordering;
+
+    const MODES: [Rounding; 6] = [
+        Rounding::Floor,
+        Rounding::Ceil,
+        Rounding::Trunc,
+        Rounding::NearestTiesAway,
+        Rounding::NearestTiesEven,
+        Rounding::NearestTiesUp,
+    ];
+
+    fn big(v: U128) -> Big {
+        Big(std::vec![v.lo, v.hi])
+    }
+
+    /// Fx32<F> for `fx`, Dec32<D> otherwise.
+    fn format(fx: bool, n: u32) -> Scale {
+        if fx {
+            fx_scale(n)
+        } else {
+            match dec_scale(n as usize) {
+                Some(s) => s,
+                None => fx_scale(0),
+            }
+        }
+    }
+
+    /// Every constant is the documented value, recomputed by the reference.
+    #[test]
+    fn tables_are_the_documented_values() {
+        for i in 0..=64u64 {
+            assert_eq!(
+                ATAN_TABLE[i as usize] as u128,
+                round_at(&atan_ratio(i, 64), 64),
+                "{i}"
+            );
+        }
+        for k in 0..4u64 {
+            let want = round_at(&Big::real(1).div_u64(2 * k + 3), 64);
+            assert_eq!(ATAN_POLY[k as usize] as u128, want, "{k}");
+        }
+        let half_pi = pi().shr(1).shr(FRAC - 126).low_u128();
+        assert_eq!((HALF_PI.hi as u128) << 64 | HALF_PI.lo as u128, half_pi);
+    }
+
+    #[test]
+    fn small_starts_from_the_exact_quotient() {
+        let unit = |steps: u64| wide(steps).shl(62);
+        for (fx, n) in [(true, 16), (true, 30), (false, 4), (false, 9)] {
+            let scale = format(fx, n);
+            // A zero rest is zero, exactly.
+            assert_eq!(small(0, 64, scale), (ZERO, ZERO));
+            assert_eq!(small(0, 1 << 38, scale), (ZERO, ZERO));
+        }
+        // 2^16 / 256 = 256 steps exactly, less a correction of 256 / (3 *
+        // 2^16) = 0.0013 step: strictly between 255 and 256.
+        let (low, high) = small(1, 256, format(true, 16));
+        assert!(unit(255).lt(low) && low.lt(high) && high.lt(unit(256)));
+        // The correction is 0.001302 step, that is 1 398 088 units of 2^-30.
+        let delta = unit(256).sub(high).shr(32).lo as u128;
+        assert!(delta > 1_398_000 && delta < 1_398_200, "{delta}");
+        // 10^4 / 400 = 25 steps exactly; the correction is 25 / (3 * 400^2).
+        let (low, high) = small(1, 400, format(false, 4));
+        assert!(unit(24).lt(low) && low.lt(high) && high.lt(unit(25)));
+        // An inexact quotient: 10^4 / 300 = 33.33 steps.
+        let (low, high) = small(1, 300, format(false, 4));
+        assert!(unit(33).lt(low) && low.lt(high) && high.lt(unit(34)));
+        // One raw step over the largest divisor, at the scale one: 2^-38
+        // step, that is 2^24 units, exact; the correction is below a unit.
+        let (low, high) = small(1, 1 << 38, format(true, 0));
+        assert_eq!((low, high), (wide((1 << 24) - 2), wide(1 << 24)));
+        // An inexact quotient adds a unit of its last bit, 2^10.
+        let (low, high) = small(1, 3 << 36, format(true, 0));
+        let third = (1u64 << 26) / 3;
+        assert_eq!(low, wide(((third >> 10) << 10) - 2));
+        assert_eq!(high, wide(((third >> 10) << 10) + (1 << 10)));
+    }
+
+    /// The error of the middle of the interval against the reference, in
+    /// units of 2^-62 of a step, and the allowed half-width; the true
+    /// value must lie in the interval.
+    fn kernel_error(fx: bool, n: u32, y: i32, x: i32) -> (u128, u128) {
+        let scale = format(fx, n);
+        let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
+        let swap = ay > ax;
+        let (lo, hi) = if swap { (ax, ay) } else { (ay, ax) };
+        let (low, high) = angle(lo, hi, swap, x < 0, scale);
+        let (_, want) = atan2_ref(y as i64, x as i64, scale.value as u64);
+        let what = std::format!("{fx} {n} {y} {x}");
+        let at = |v: U128| big(v).shl(FRAC - 62);
+        assert!(at(low).cmp(&want) != Ordering::Greater, "low {what}");
+        assert!(at(high).cmp(&want) != Ordering::Less, "high {what}");
+        // Derived in docs/math/atan.md: scale / 8 for the table, scale /
+        // 128 for the correction, 2^9 for the 52 bits of the quotient and
+        // a few units, on each side.
+        let s = scale.value as u128;
+        let allowed = s / 8 + s / 128 + 520;
+        let width = high.sub(low);
+        assert!(
+            width.hi == 0 && width.lo as u128 <= 2 * allowed,
+            "width {what}"
+        );
+        let mid = low.add(high).shr(1);
+        (at(mid).abs_diff(&want).shr(FRAC - 62).low_u128(), allowed)
+    }
+
+    #[test]
+    fn kernel_contains_the_true_value() {
+        // The worst error, in 65536ths of the allowance: in the formats
+        // with a scale below 2^20, where the 52 bits of the quotient
+        // dominate, and in the others, where the table does.
+        let mut worst = [0u128; 2];
+        let mut check = |fx: bool, n: u32, y: i32, x: i32| {
+            if y != 0 || x != 0 {
+                let (err, allowed) = kernel_error(fx, n, y, x);
+                let fine = (format(fx, n).value >> 20 != 0) as usize;
+                worst[fine] = worst[fine].max((err << 16) / allowed);
+            }
+        };
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        for fx in [true, false] {
+            for n in 0..if fx { 31 } else { 10 } {
+                let one = format(fx, n).value as i32;
+                let mut pairs = std::vec![
+                    (1, 1),
+                    (0, -1),
+                    (1, 0),
+                    (-1, 0),
+                    (1, -1),
+                    (-1, -1),
+                    (1, i32::MAX),
+                    (i32::MAX, 1),
+                    (i32::MIN, i32::MIN),
+                    (i32::MIN, 1),
+                    (1, i32::MIN),
+                    (i32::MAX, i32::MIN),
+                    (i32::MAX, i32::MAX - 1),
+                    (1, one),
+                    (2, one),
+                    (one, 1),
+                    (one, one),
+                    (-one, 3),
+                ];
+                // The ends of the intervals of the table: odd multiples of
+                // 1/128, and the points just beside them.
+                for i in 0..64 {
+                    pairs.push((2 * i + 1, 128));
+                    pairs.push(((2 * i + 1) << 20, (128 << 20) + 1));
+                    pairs.push((((2 * i + 1) << 20) + 1, 128 << 20));
+                    pairs.push((i << 24, 1 << 30));
+                }
+                for _ in 0..60 {
+                    s ^= s << 13;
+                    s ^= s >> 7;
+                    s ^= s << 17;
+                    let (a, b) = (s as i32, (s >> 32) as i32);
+                    pairs.push((a, b));
+                    pairs.push((a >> (s % 31), b));
+                    pairs.push((a, b >> (s % 29)));
+                }
+                for (y, x) in pairs {
+                    check(fx, n, y, x);
+                }
+            }
+        }
+        // Recorded in the book.
+        assert!(worst[0] < 1 << 16 && worst[1] < 1 << 16, "{worst:?}");
+        // 98.5 % and 93.5 % of the allowance.
+        assert!(worst[0] > 64_000 && worst[1] > 60_000, "{worst:?}");
+        assert!(worst[1] < 62_500, "{worst:?}");
+    }
+
+    #[test]
+    fn fixed_cases() {
+        for mode in MODES {
+            for f in 0..=30 {
+                assert_eq!(fx_atan2(0, 0, f, mode), None);
+                assert_eq!(fx_atan2(0, 1, f, mode), Some(0));
+                assert_eq!(fx_atan2(0, i32::MAX, f, mode), Some(0));
+            }
+            for d in 0..=9 {
+                assert_eq!(dec_atan2(0, 0, d, mode), None);
+                assert_eq!(dec_atan2(0, 1, d, mode), Some(0));
+                assert_eq!(dec_atan2(0, i32::MAX, d, mode), Some(0));
+            }
+            assert_eq!(dec_atan2(1, 1, 10, mode), None);
+        }
+    }
+
+    #[test]
+    fn rounds_once_in_every_mode() {
+        // Fx32<16>, in steps: pi / 4 = 51471.85; 3 pi / 4 = 154415.56;
+        // pi / 2 = 102943.71; pi = 205887.42; atan(3 / 4) = 42172.49;
+        // atan2(-4, 3) = -60771.22; atan2(4, -3) = 145116.20; atan(1 / 100)
+        // = 655.34; atan2(-7, -2) = -121182.35.
+        let cases = [
+            (1, 1, [51_471, 51_472, 51_471, 51_472, 51_472, 51_472]),
+            (
+                -1,
+                1,
+                [-51_472, -51_471, -51_471, -51_472, -51_472, -51_472],
+            ),
+            (
+                1,
+                -1,
+                [154_415, 154_416, 154_415, 154_416, 154_416, 154_416],
+            ),
+            (
+                -1,
+                -1,
+                [-154_416, -154_415, -154_415, -154_416, -154_416, -154_416],
+            ),
+            (1, 0, [102_943, 102_944, 102_943, 102_944, 102_944, 102_944]),
+            (
+                -1,
+                0,
+                [-102_944, -102_943, -102_943, -102_944, -102_944, -102_944],
+            ),
+            (
+                0,
+                -1,
+                [205_887, 205_888, 205_887, 205_887, 205_887, 205_887],
+            ),
+            (3, 4, [42_172, 42_173, 42_172, 42_172, 42_172, 42_172]),
+            (
+                -4,
+                3,
+                [-60_772, -60_771, -60_771, -60_771, -60_771, -60_771],
+            ),
+            (
+                4,
+                -3,
+                [145_116, 145_117, 145_116, 145_116, 145_116, 145_116],
+            ),
+            (1, 100, [655, 656, 655, 655, 655, 655]),
+            (
+                -7,
+                -2,
+                [-121_183, -121_182, -121_182, -121_182, -121_182, -121_182],
+            ),
+        ];
+        for (y, x, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(fx_atan2(y, x, 16, mode), Some(w), "{y} {x} {mode:?}");
+                // The angle depends on the quotient only.
+                assert_eq!(
+                    fx_atan2(y * 4_096, x * 4_096, 16, mode),
+                    Some(w),
+                    "{y} {x} {mode:?}"
+                );
+            }
+        }
+        // Dec32<4>: pi / 4 = 7853.98; pi = 31415.93; atan2(-4, 3) =
+        // -9272.95.
+        let cases = [
+            (1, 1, [7_853, 7_854, 7_853, 7_854, 7_854, 7_854]),
+            (0, -1, [31_415, 31_416, 31_415, 31_416, 31_416, 31_416]),
+            (-4, 3, [-9_273, -9_272, -9_272, -9_273, -9_273, -9_273]),
+        ];
+        for (y, x, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(dec_atan2(y, x, 4, mode), Some(w), "{y} {x} {mode:?}");
+            }
+        }
+    }
+
+    /// Beside zero the leading term is the exact quotient: the arctangent
+    /// of `k` raw steps is `k` steps less a correction far below one step.
+    #[test]
+    fn beside_zero_the_results_are_correctly_rounded() {
+        for (fx, n) in [(true, 30), (true, 29), (true, 16), (false, 9), (false, 4)] {
+            let scale = format(fx, n);
+            let one = scale.value as i32;
+            for k in [1i32, 2, 3, 7, 30] {
+                for (mode, w) in MODES.into_iter().zip([k - 1, k, k - 1, k, k, k]) {
+                    assert_eq!(atan2(k, one, scale, mode), Some(w), "{fx} {n} {k}");
+                    assert_eq!(atan2(-k, one, scale, mode), {
+                        let m = match mode {
+                            Rounding::Floor => -k,
+                            Rounding::Ceil | Rounding::Trunc => 1 - k,
+                            _ => -k,
+                        };
+                        Some(m)
+                    });
+                }
+            }
+        }
+    }
+
+    /// The result is `None` exactly when the value selected by the mode
+    /// is outside the format, at both ends.
+    #[test]
+    fn the_range_ends_at_the_last_value() {
+        let (max, min) = (Some(i32::MAX), Some(i32::MIN));
+        let next = Some(i32::MIN + 1);
+        // Fx32<30>, in steps: 2147483647.05, -2147483647.05, -2147483648.52
+        // and 2147483646.05.
+        let fx = [
+            (17_264, -7_901, [max, None, max, max, max, max]),
+            (-17_264, -7_901, [min, next, next, next, next, next]),
+            (-35_083, -16_056, [None, min, min, None, None, None]),
+            (
+                51_237,
+                -23_449,
+                [
+                    Some(i32::MAX - 1),
+                    max,
+                    Some(i32::MAX - 1),
+                    Some(i32::MAX - 1),
+                    Some(i32::MAX - 1),
+                    Some(i32::MAX - 1),
+                ],
+            ),
+        ];
+        for (y, x, want) in fx {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(fx_atan2(y, x, 30, mode), w, "{y} {x} {mode:?}");
+            }
+        }
+        // Dec32<9>: -2147483648.97, 2147483647.95 and -2147483647.95.
+        let dec = [
+            (-72_964, -47_459, [None, min, min, None, None, None]),
+            (103_929, -67_600, [max, None, max, None, None, None]),
+            (-103_929, -67_600, [min, next, next, min, min, min]),
+        ];
+        for (y, x, want) in dec {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(dec_atan2(y, x, 9, mode), w, "{y} {x} {mode:?}");
+            }
+        }
+        // pi fits up to Fx32<29> and Dec32<8>.
+        for mode in MODES {
+            assert!(fx_atan2(0, -1, 29, mode).is_some());
+            assert!(dec_atan2(0, -1, 8, mode).is_some());
+            assert_eq!(fx_atan2(0, -1, 30, mode), None);
+            assert_eq!(dec_atan2(0, -1, 9, mode), None);
+        }
+    }
+}

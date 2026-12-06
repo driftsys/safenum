@@ -413,3 +413,68 @@ pub fn sin_cos_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) 
     let negative = (quarter >= 2) != (!cosine && raw < 0);
     (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
 }
+
+/// `atan(u)` for a fixed-point real `u` below one, from the alternating
+/// series `sum (-1)^k u^(2k + 1) / (2k + 1)`.
+fn atan_series(u: &Big) -> Big {
+    let square = u.mul_real(u);
+    let mut power = u.clone();
+    let (mut plus, mut minus) = (Big::zero(), Big::zero());
+    let mut k = 0u64;
+    while !power.is_zero() {
+        let term = power.div_u64(2 * k + 1);
+        if k.is_multiple_of(2) {
+            plus = plus.add(&term);
+        } else {
+            minus = minus.add(&term);
+        }
+        power = power.mul_real(&square);
+        k += 1;
+    }
+    plus.sub(&minus)
+}
+
+/// `atan(i / 8)` for `i` in `0..=8`.
+fn atan_eighths() -> Vec<Big> {
+    static TABLE: OnceLock<Vec<Big>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let mut t: Vec<Big> = (0..8u64)
+                .map(|i| atan_series(&Big::real(i).div_u64(8)))
+                .collect();
+            t.push(pi().shr(2));
+            t
+        })
+        .clone()
+}
+
+/// `atan(n / d)` for `n <= d`, `d` in `1..=2^35`: a rotation by the nearest
+/// `atan(i / 8)`, then the series for a rest of at most 1/16.
+pub fn atan_ratio(n: u64, d: u64) -> Big {
+    assert!(n <= d && d != 0);
+    let i = (n as u128 * 16 / d as u128).div_ceil(2) as u64;
+    let (a, b) = (8 * n as u128, i as u128 * d as u128);
+    let den = (8 * d as u128 + i as u128 * n as u128) as u64;
+    let rest = atan_series(&Big::real(a.abs_diff(b) as u64).div_u64(den));
+    let table = atan_eighths();
+    if a < b {
+        table[i as usize].sub(&rest)
+    } else {
+        table[i as usize].add(&rest)
+    }
+}
+
+/// `atan2(y, x) * scale`: whether it is negative, and its magnitude as a
+/// fixed-point real. Not both zero.
+pub fn atan2_ref(y: i64, x: i64, scale: u64) -> (bool, Big) {
+    let (ay, ax) = (y.unsigned_abs(), x.unsigned_abs());
+    assert!(ay != 0 || ax != 0);
+    // The angle of (|x|, |y|), in [0, pi / 2].
+    let first = if ay <= ax {
+        atan_ratio(ay, ax)
+    } else {
+        pi().shr(1).sub(&atan_ratio(ax, ay))
+    };
+    let angle = if x < 0 { pi().sub(&first) } else { first };
+    (y < 0, angle.mul_u64(scale))
+}
