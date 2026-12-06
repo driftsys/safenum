@@ -70,7 +70,7 @@ pub fn check_faithful(got: Option<i32>, y: &Big, mode: Rounding) -> Result<(), S
         return Err(format!("negative result {r}"));
     }
     if r == 0 && mode == Rounding::Ceil {
-        return Err(format!("Ceil returned zero for a positive value"));
+        return Err(String::from("Ceil returned zero for a positive value"));
     }
     let r_real = Big::real(r as u64);
     let dist = r_real.abs_diff(y);

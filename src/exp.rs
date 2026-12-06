@@ -297,6 +297,7 @@ pub(crate) const fn dec_exp10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
 }
 
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::big::{self, Base, Big, FRAC, exp_ref, ln2, ln10};
