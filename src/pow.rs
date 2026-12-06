@@ -659,7 +659,7 @@ pub(crate) struct Scale {
 pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     // The lowest set bit of v, capped at the power of two of the scale.
     let capped = v | (1u64 << scale.twos);
-    let mut g = capped & capped.wrapping_neg();
+    let mut g = 1u64 << capped.trailing_zeros();
     let mut rest = v;
     let mut k = scale.fives;
     while k > 0 {
