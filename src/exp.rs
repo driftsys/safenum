@@ -184,7 +184,7 @@ pub(crate) const fn exp2_round(
 /// does not fit in 64 bits (the caller checks the range).
 /// `scale` is below 2^31. With `exact`, the exponent is the true one and
 /// `frac` is zero: the result is correctly rounded. Otherwise the exponent
-/// is within 2^-57 of the true one, and the result is faithful: the
+/// is within 66 * 2^-64 of the true one, and the result is faithful: the
 /// directed modes round the lower or the upper end of the error interval.
 pub(crate) const fn exp2_magnitude(
     k: i64,

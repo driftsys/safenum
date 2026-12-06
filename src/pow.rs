@@ -1,6 +1,6 @@
 //! Integer powers: an exact path when the result is a fraction of two
 //! 63-bit integers, and otherwise `2^(n log2 x)` with a base-2 logarithm
-//! accurate to 2^-100, through the kernel of the exponentials. See
+//! accurate to 2^-110, through the kernel of the exponentials. See
 //! `docs/math/pow.md` for the derivation of the bound.
 
 use crate::Rounding;
@@ -1059,6 +1059,8 @@ mod tests {
         assert_eq!(powi_exact(1, 3, 39, true, s, floor), Some(Some(-1)));
         assert_eq!(powi_exact(1, 3, 40, false, s, floor), None);
         assert_eq!(powi_exact(1, 3, 41, false, s, floor), None);
+        // Both at once (not in lowest terms: the function does not ask).
+        assert_eq!(powi_exact(3, 3, 40, false, s, floor), None);
     }
 
     #[test]

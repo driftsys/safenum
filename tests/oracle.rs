@@ -877,14 +877,17 @@ log!(log_dec7_fx27, 7, 27);
 /// exponent large enough to move the result across the whole range.
 fn powi_arg(den: u64) -> impl Strategy<Value = (i32, i32)> {
     let one = den as i64;
-    let beside_one = (-3000i64..=3000, any::<u32>(), any::<bool>()).prop_map(move |(k, u, neg)| {
-        let k = if k == 0 { 1 } else { k };
-        // |n ln x| up to about 22: n up to 22 * den / |k|.
-        let span = (22 * one / k.abs()).clamp(1, i32::MAX as i64);
-        let n = (u as i64 % (span + 1)) as i32;
-        let raw = (one + k).clamp(1, i32::MAX as i64) as i32;
-        (raw, if neg { -n } else { n })
-    });
+    let beside_one = (-3000i64..=3000, any::<u32>(), any::<bool>(), any::<bool>()).prop_map(
+        move |(k, u, neg, minus)| {
+            let k = if k == 0 { 1 } else { k };
+            // |n ln x| up to about 22: n up to 22 * den / |k|.
+            let span = (22 * one / k.abs()).clamp(1, i32::MAX as i64);
+            let n = (u as i64 % (span + 1)) as i32;
+            let raw = (one + k).clamp(1, i32::MAX as i64) as i32;
+            // Beside minus one as well: the directed modes are mirrored.
+            (if minus { -raw } else { raw }, if neg { -n } else { n })
+        },
+    );
     prop_oneof![
         2 => (raw(), -12i32..=12),
         2 => (-300i32..=300, -70i32..=70),
