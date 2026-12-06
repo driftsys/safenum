@@ -13,8 +13,8 @@ bounded conversions between them. Every rounding operation takes a `Rounding`
 mode and goes through the rounding kernels of `src/convert.rs` (`div_round`,
 `div_round_pos`, `shr_round`, `sqrt_round` for the square root, `interp_round`
 for interpolation). The faithful functions (`src/exp.rs`, `src/log.rs`,
-`src/pow.rs`, `src/trig.rs`) round through the wide shift of `src/wide.rs`, with
-the error bound of their kernel.
+`src/pow.rs`, `src/trig.rs`, `src/atan.rs`) round through the wide shift of
+`src/wide.rs`, with the error bound of their kernel.
 
 Rules that hold for every change:
 

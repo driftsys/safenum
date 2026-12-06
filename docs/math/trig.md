@@ -199,9 +199,11 @@ neighbour: the cosine of the raw argument 2 030 272 424 is -337 806 298.500 000
 **Not beside the fixed values.** The interval is relative to the correction and
 to the leading term, not to one. Beside zero the leading term of the sine is
 exact, and the results are correctly rounded. Beside a multiple of \\( \pi / 2
-\\) the result that is close to zero is known to a relative \\( 2^{-57} \\), and
-the result that is close to one stays strictly below one: `Ceil` returns one,
-`Floor` one step less.
+\\) the result that is close to zero is known to \\( 2^{-58} \\) of the reduced
+argument plus four units of the kernel, far below one step of the result (a
+relative \\( 2^{-48} \\) at the closest approach in `Fx32<24>`), and the result
+that is close to one stays strictly below one: `Ceil` returns one, `Floor` one
+step less.
 
 ## Measured worst case
 

@@ -119,4 +119,8 @@ resolved by the mode you chose.
   of \\( \tfrac{1}{2} \cdot 10^{-D} \\). Each additional bit halves it.
 - A directed bound survives a chain only if every step rounds in a compatible
   direction. With non-negative quantities, `Floor` at every step gives a result
-  that is never above the true value.
+  that is never above the true value as long as the steps are sums and products,
+  which do not decrease when an operand grows. A quantity that is subtracted or
+  that divides must be rounded the other way (`Ceil`): 1.00 / 3.00 floors to
+  0.33 in `Dec32<2>`, and 1.00 / 0.33 then floors to 3.03, above the true
+  value 3.

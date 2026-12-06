@@ -4,7 +4,8 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_faithful, check_faithful_signed, check_pow, check_powi, check_trig, exp_window, log_eta,
+    check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
+    exp_window, log_eta,
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
@@ -1170,3 +1171,107 @@ trig!(trig_dec9_fx30, 9, 30);
 trig!(trig_dec4_fx16, 4, 16);
 trig!(trig_dec1_fx1, 1, 1);
 trig!(trig_dec7_fx27, 7, 27);
+
+/// Arguments for the arctangent: any raw value, the small ones, and the
+/// multiples of a common factor, whose quotients repeat.
+fn atan_arg() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        3 => raw(),
+        2 => -200i32..=200,
+        2 => (-130i32..=130, 0u32..24).prop_map(|(k, s)| k << s),
+        1 => (-130i32..=130, 0u32..24, -1i32..=1).prop_map(|(k, s, e)| (k << s) + e),
+    ]
+}
+
+fn mirror(m: Rounding) -> Rounding {
+    match m {
+        Rounding::Floor => Rounding::Ceil,
+        Rounding::Ceil => Rounding::Floor,
+        other => other,
+    }
+}
+
+macro_rules! atan {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_atan2(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                    prop_assert_eq!(check_atan2(got.map(|v| v.raw()), y, x, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_atan2(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                    prop_assert_eq!(check_atan2(got.map(|v| v.raw()), y, x, DEC, m), Ok(()));
+                }
+
+                /// `atan(x)` is `atan2(x, 1)`, always fits, and is never
+                /// larger than its argument.
+                #[test]
+                fn atan_of_one_argument(r in atan_arg(), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    let got = x.atan(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2(Fx32::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= r.unsigned_abs());
+                    prop_assert_eq!(check_atan2(Some(got.raw()), r, FX as i32, FX, m), Ok(()));
+                    let x = Dec32::<$d>::from_raw(r);
+                    let got = x.atan(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2(Dec32::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= r.unsigned_abs());
+                    prop_assert_eq!(check_atan2(Some(got.raw()), r, DEC as i32, DEC, m), Ok(()));
+                }
+
+                /// The opposite ordinate gives the opposite angle, with
+                /// the directed modes exchanged; where one of the two is
+                /// at the end of the range, both fit or the magnitude is
+                /// the last one.
+                #[test]
+                fn symmetry(y in atan_arg(), x in atan_arg(), m in mode()) {
+                    // -2^31 has no opposite; the angle of the negative
+                    // axis is pi on both sides.
+                    let y = y.max(-i32::MAX);
+                    if y != 0 {
+                        let a = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                        let b = Fx32::<$f>::from_raw(-y).checked_atan2(Fx32::from_raw(x), mirror(m));
+                        match (a, b) {
+                            (Some(a), Some(b)) => prop_assert_eq!(a.raw(), -b.raw()),
+                            (Some(a), None) => prop_assert_eq!(a.raw(), i32::MIN),
+                            (None, Some(b)) => prop_assert_eq!(b.raw(), i32::MIN),
+                            (None, None) => {}
+                        }
+                        let a = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                        let b = Dec32::<$d>::from_raw(-y).checked_atan2(Dec32::from_raw(x), mirror(m));
+                        match (a, b) {
+                            (Some(a), Some(b)) => prop_assert_eq!(a.raw(), -b.raw()),
+                            (Some(a), None) => prop_assert_eq!(a.raw(), i32::MIN),
+                            (None, Some(b)) => prop_assert_eq!(b.raw(), i32::MIN),
+                            (None, None) => {}
+                        }
+                    }
+                }
+
+                /// The angle depends on the quotient only.
+                #[test]
+                fn common_factor(y in -30_000i32..=30_000, x in -30_000i32..=30_000, k in 1i32..=60_000, m in mode()) {
+                    let a = Fx32::<$f>::from_raw(y).checked_atan2(Fx32::from_raw(x), m);
+                    let b = Fx32::<$f>::from_raw(y * k).checked_atan2(Fx32::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                    let a = Dec32::<$d>::from_raw(y).checked_atan2(Dec32::from_raw(x), m);
+                    let b = Dec32::<$d>::from_raw(y * k).checked_atan2(Dec32::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                }
+            }
+        }
+    };
+}
+atan!(atan_dec2_fx24, 2, 24);
+atan!(atan_dec0_fx0, 0, 0);
+atan!(atan_dec9_fx30, 9, 30);
+atan!(atan_dec4_fx16, 4, 16);
+atan!(atan_dec1_fx1, 1, 1);
+atan!(atan_dec8_fx29, 8, 29);

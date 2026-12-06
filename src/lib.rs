@@ -48,6 +48,7 @@
     clippy::indexing_slicing
 )]
 
+mod atan;
 mod convert;
 mod dec;
 mod exp;
@@ -97,5 +98,6 @@ mod big;
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
 #[doc = include_str!("../docs/math/trig.md")]
+#[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

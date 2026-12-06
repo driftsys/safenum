@@ -31,6 +31,8 @@ prints the raw integer (`Dec32(1234)`).
 | `checked_powi(n, mode)`            | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
 | `checked_pow(exp, mode)`           | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
 | `sin(mode)`, `cos(mode)`           | `sin(x) * 10^D` and `cos(x) * 10^D` for an angle in radians, faithful; `sin(0) = 0` and `cos(0) = 1` exactly; never above one in magnitude         | never: the result always fits                                                                                      |
+| `checked_atan2(x, mode)`           | the angle of the point `(x, self)` in radians, in `(-pi, pi]`, times `10^D`, faithful; zero exactly on the positive `x` axis                       | `None` for `x = self = 0`, and if the result does not fit (only in `Dec32<9>`)                                     |
+| `atan(mode)`                       | `atan(x) * 10^D`, faithful; `atan(0) = 0` exactly; never above its argument in magnitude                                                           | never: the result always fits                                                                                      |
 | `checked_lerp(to, t, mode)`        | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>`                                                                                            | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`   | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`               | `round(raw / 10^D, mode)` as `i32`                                                                                                                 | never: the magnitude cannot exceed that of `raw`                                                                   |
@@ -141,6 +143,21 @@ more digits are exact: there is no rounding inside them.
   can return the next value outward when the true result is within the error
   allowance of a representable value. Derivation in
   [Sine and cosine](../math/trig.md).
+- **`checked_atan2`** is called on the ordinate with the abscissa as argument,
+  as `atan2(y, x)`, and returns the angle of the point `(x, y)` in `(-pi, pi]`,
+  with the sign of `y`; on the negative `x` axis it is `pi`. It is `None` for
+  the origin, and when the value selected by the mode is outside the format:
+  beyond 2.147483647 radians in `Dec32<9>`, the only format that does not hold
+  `pi` besides its counterpart of the other type. On the positive `x` axis the
+  result is zero in every mode; no other result is representable. Elsewhere it
+  is faithful: a nearest mode within `1/2 + 2^-25` of a step, `Floor` never
+  above the true value and `Ceil` never below it, within `1 + 2^-24` of a step
+  (the derived bound is `2^-34`). The result depends on the quotient and the
+  quadrant only: a common factor of the two coordinates does not change it.
+  **`atan`** is the angle of the point `(1, self)`; it always fits, and its
+  magnitude is never above that of `self`. The arctangent of a few raw steps `k`
+  is correctly rounded: `k`, or `k - 1` in the modes that round toward zero.
+  Derivation in [The arctangent](../math/atan.md).
 
 ## Checked by
 
@@ -197,3 +214,6 @@ more digits are exact: there is no rounding inside them.
   `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
   `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
   test `grid_trig`; exhaustive test `trig_small_arguments`.
+- `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`;
+  unit tests `atan2_known_values` and those of `src/atan.rs`; oracle tests
+  `atan_*`; grid test `grid_atan`; exhaustive test `atan2_small_arguments`.

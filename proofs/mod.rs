@@ -5,10 +5,11 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
+use crate::atan::angle;
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
-use crate::pow::{exponent, log2_wide, pow_u64, root};
+use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
@@ -1482,4 +1483,44 @@ fn trig_small_total() {
         dec_sin_cos(raw, 0, cosine, mode)
     };
     assert!(r >= -1 && r <= 1);
+}
+
+/// The fixed cases of the arctangent, in the working formats and every
+/// mode: `None` at the origin, and zero for every point of the positive
+/// `x` axis.
+#[kani::proof]
+fn atan2_fixed_cases() {
+    let mode = any_mode();
+    let x: i32 = kani::any();
+    kani::assume(x > 0);
+    let zero = Fx32::<24>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Fx32::from_raw(x), mode) == Some(zero));
+    let zero = Dec32::<2>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Dec32::from_raw(x), mode) == Some(zero));
+}
+
+/// The kernel of the arctangent never panics, for every pair of 4-bit
+/// coordinates in every octant, at the scales of the working formats: the
+/// interval is ordered and stays within `pi`.
+#[kani::proof]
+#[kani::unwind(6)]
+fn atan_angle_small() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
+    // A step is 2^62 units, so the high word of pi steps is pi / 4 times
+    // the scale: 13176794.6 for 2^24 and 78.5 for 100.
+    let (scale, top) = if kani::any() {
+        (fx_scale(24), 13_176_795)
+    } else {
+        match dec_scale(2) {
+            Some(s) => (s, 79),
+            None => return,
+        }
+    };
+    let (low, high) = angle(lo, hi, kani::any(), kani::any(), scale);
+    assert!(!high.lt(low));
+    assert!(high.hi < top);
 }
