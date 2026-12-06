@@ -1451,7 +1451,19 @@ fn trig_zero() {
     assert!(fx_sin_cos(0, f, false, mode) == 0);
     assert!(fx_sin_cos(0, f, true, mode) == 1 << f);
     assert!(dec_sin_cos(0, d, false, mode) == 0);
-    assert!(dec_sin_cos(0, d, true, mode) == 10i32.pow(d as u32));
+    let ones = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+    ];
+    assert!(Some(&dec_sin_cos(0, d, true, mode)) == ones.get(d));
     assert!(Dec32::<2>::ZERO.cos(mode).raw() == 100);
     assert!(Fx32::<24>::ZERO.cos(mode).raw() == 1 << 24);
 }
