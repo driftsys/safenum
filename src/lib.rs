@@ -51,6 +51,7 @@
 mod convert;
 mod dec;
 mod exp;
+mod filter;
 mod fx;
 mod log;
 mod pow;
@@ -59,6 +60,7 @@ mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
+pub use filter::{Integrator, LowPass, MovingAverage};
 pub use fx::Fx32;
 pub use rounding::Rounding;
 
