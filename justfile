@@ -124,16 +124,49 @@ release *ARGS: toolchain-check
     [ -z "$(git status --porcelain)" ] || { echo "release: the working tree is not clean" >&2; exit 1; }
     git fetch origin main --quiet
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "release: main is not equal to origin/main" >&2; exit 1; }
-    ci="$(gh run list --workflow ci --commit "$(git rev-parse HEAD)" \
-        --json status,conclusion --jq '.[0] | if . == null then "no run" elif .status != "completed" then .status else .conclusion end')"
-    [ "$ci" = success ] || { echo "release: ci has not passed on HEAD ($ci)" >&2; exit 1; }
+    just ci-passed "$(git rev-parse HEAD)"
     git std bump {{ ARGS }}
     cargo metadata --locked --format-version 1 >/dev/null
     echo "release: review the commit and tag, then run 'just release-push'"
 
+# Fail unless the `ci` run of the push to main passed on this commit.
+ci-passed commit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ci="$(gh run list --workflow ci --branch main --event push --commit "{{ commit }}" \
+        --json status,conclusion --jq '.[0] | if . == null then "no run" elif .status != "completed" then .status else .conclusion end')"
+    [ "$ci" = success ] || { echo "ci-passed: ci has not passed on main for {{ commit }} ($ci)" >&2; exit 1; }
+
 # Push the release commit and its tag.
 release-push:
     git push --follow-tags origin main
+
+# Print the commit that set the version now in Cargo.toml.
+release-commit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    [ -n "$version" ] || { echo "release-commit: no version in Cargo.toml" >&2; exit 1; }
+    commit="$(git log --first-parent --format=%H -S"version = \"$version\"" -- Cargo.toml | tail -n 1)"
+    [ -n "$commit" ] || { echo "release-commit: no commit sets version $version" >&2; exit 1; }
+    echo "$commit"
+
+# Tag the commit that set the current version and push the tag: repairs a
+# release whose commit reached main without its tag. Like `release`, it
+# requires that ci passed on main for that commit.
+release-tag-current:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    commit="$(just release-commit)"
+    just ci-passed "$commit"
+    git fetch origin --tags --quiet
+    if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+        echo "release-tag-current: v$version already exists" >&2; exit 1
+    fi
+    git tag -a "v$version" -m "v$version" "$commit"
+    git push origin "v$version"
+    echo "release-tag-current: tagged $commit as v$version"
 
 # Set up a fresh clone.
 install:
