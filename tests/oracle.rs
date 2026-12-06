@@ -962,7 +962,9 @@ fn pow_arg(den: u64) -> impl Strategy<Value = (i32, i32)> {
     let beside_one = (-3000i64..=3000, any::<u32>(), any::<bool>()).prop_map(move |(k, u, neg)| {
         let k = if k == 0 { 1 } else { k };
         // |y ln x| up to about 22: y up to 22 * den / |k|.
-        let span = (22 * one / k.abs() * one).clamp(1, i32::MAX as i64);
+        let span = (22 * one / k.abs())
+            .saturating_mul(one)
+            .clamp(1, i32::MAX as i64);
         let exp = (u as i64 % (span + 1)) as i32;
         (fit((one + k).max(1)), if neg { -exp } else { exp })
     });

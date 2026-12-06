@@ -1299,3 +1299,19 @@ fn pow_of_zero() {
         assert!(zero.unwrap().raw() == 1 << 16);
     }
 }
+
+/// The same in decimal, for 8-bit exponents: the reduction of the exponent
+/// against a decimal scale.
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow_of_zero_dec() {
+    let exp = kani::any::<i8>() as i32;
+    let zero = Dec32::<2>::ZERO.checked_pow(Dec32::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 100);
+    }
+}

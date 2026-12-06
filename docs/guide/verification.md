@@ -77,8 +77,7 @@ Proved for all inputs:
   multiplication on the exact path for exponents up to 5, and cannot panic on
   the approximate path: its logarithm for any magnitude, its exponent for any
   multiplier, its rounding at the largest scales. The power with a fractional
-  exponent returns its fixed cases for a zero base, and its exact root is a root
-  for small arguments.
+  exponent returns its fixed cases for a zero base.
 
 Not proved, tested only:
 

@@ -227,14 +227,13 @@ Otherwise: \\( 0^y = 0 \\) for \\( y > 0 \\) and `None` for \\( y < 0 \\); a
 negative \\( x \\) gives `None`; \\( 1^y = 1 \\).
 
 **Correctly rounded cases.** Write \\( y = n / b \\) in lowest terms, with \\( b
-
-> 1 \\). The result is rational exactly when \\( x = (s / t)^b \\) for a
-> fraction \\( s / t \\) in lowest terms, and it is then \\( (s / t)^n \\). In
-> that case the result is the exact value rounded once when \\( s^{\lvert n
-> \rvert} \\) and \\( t^{\lvert n \rvert} \\) are below \\( 2^{33} \\), and
-> whenever it is a value of the format or lies halfway between two. So \\(
-> 4^{1/2} = 2 \\), \\( 0.25^{-3/2} = 8 \\) and \\( 32^{1/5} = 2 \\) are exact in
-> every mode.
+\ge 2 \\). The result is rational exactly when \\( x = (s / t)^b \\) for a
+fraction \\( s / t \\) in lowest terms, and it is then \\( (s / t)^n \\). In
+that case the result is the exact value rounded once when \\( s^{\lvert n
+\rvert} \\) and \\( t^{\lvert n \rvert} \\) are below \\( 2^{33} \\), and
+whenever it is a value of the format or lies halfway between two. So \\( 4^{1/2}
+= 2 \\), \\( 0.25^{-3/2} = 8 \\) and \\( 32^{1/5} = 2 \\) are exact in every
+mode.
 
 **Faithful cases.** Everywhere else the bound is that of the integer power, with
 the same \\( \eta \\) and the same rule for `None`. The result is positive, so
@@ -266,11 +265,12 @@ approximation.
 \\).
 
 1. **Logarithm.** The same as for the integer power.
-2. **Division by the scale.** In binary it is a shift. In decimal the logarithm
-   is multiplied by a 128-bit inverse of \\( 10^D \\), rounded down, and the
-   product truncated: no division. With \\( 2^\beta \le S < 2^{\beta + 1} \\),
-   the quotient is kept in units of \\( 2^{-120 - \beta} \\), so it has the
-   relative precision of the logarithm.
+2. **Division by the scale.** In binary the inverse is \\( 2^{127} \\) and the
+   product is the logarithm itself; the division is the position of the binary
+   point. In decimal the logarithm is multiplied by a 128-bit inverse of \\(
+   10^D \\), rounded down, and the product truncated: no division. With \\(
+   2^\beta \le S < 2^{\beta + 1} \\), the quotient is kept in units of \\(
+   2^{-120 - \beta} \\), so it has the relative precision of the logarithm.
 3. **Exponent.** The quotient is multiplied by \\( \lvert c \rvert \\), shifted
    left by \\( 30 - \beta \\) bits so that the product is in units of \\(
    2^{-150} \\) in every format. The integer power uses the same routine, with
@@ -290,6 +290,15 @@ less than \\( 2^{-88} \\). The fraction is truncated and complemented as before:
 the exponent error stays below \\( 2.01 \cdot 2^{-64} \\), and the result
 inherits the bound of the exponentials.
 
+### Measured worst case
+
+| Quantity                             | Derived bound | Measured worst case | Sample                                                                                        |
+| ------------------------------------ | ------------- | ------------------- | --------------------------------------------------------------------------------------------- |
+| Logarithm divided by a decimal scale | 762 units     | 635 units           | every `D` from 1 to 9; the worst argument of the logarithm, the values beside one, 300 random |
+
+A unit is \\( 2^{-120 - \beta} \\). In binary the division is exact, and the
+measurement is that of the logarithm above.
+
 ### Directed modes near a representable value
 
 An irrational result can lie within \\( 2\eta \\) of a representable value, and
@@ -300,15 +309,20 @@ square roots of values beside one in the finest formats:
 
 lies just below the integer \\( S + k \\). In `Fx32<30>` with \\( k = 1 \\), the
 distance is \\( 2^{-31} \\): `Ceil` returns \\( S + 2 \\), `Floor` and the
-nearest modes are right. A test pins these cases. `checked_sqrt` is correctly
-rounded and has no such case: prefer it for a square root.
+nearest modes are right. The same happens for the exponent of one raw step
+beside one, \\( (1 \pm 1/S)^{\pm 1/S} S = S \pm 1/S + \dots \\), from `Fx32<19>`
+and `Dec32<6>` up. A nearest mode can also apply its tie rule to a result that
+is within \\( \eta \\) of a tie without being one: the three nearest modes may
+then differ, each within its bound. A test pins these cases. `checked_sqrt` is
+correctly rounded and has no such case: prefer it for a square root.
 
 ### Cost
 
-One or two root searches (at most 16 integer powers each, usually one), then
-either the exact path of the integer power, or its approximate path with one
-more 128-bit product for the division by the scale. The constants add ten
-128-bit inverses: 160 bytes.
+Two root searches (\\( \lfloor 31 / b \rfloor + 2 \\) integer powers each: 17
+for a square root, 2 from \\( b = 32 \\) on), then either the exact path of the
+integer power, or its approximate path with one more 128-bit product for the
+division by the scale. The constants add ten 128-bit inverses and their ten bit
+counts: 200 bytes.
 
 ## Checked by
 
@@ -336,15 +350,15 @@ more 128-bit product for the division by the scale. The constants add ten
 - Exhaustive test `powi_small_arguments`: every raw value from -120 to 120 with
   every exponent from -24 to 24, in four small formats.
 - For the fractional exponent: unit tests `exact_roots`,
-  `scales_are_consistent`, `fractional_power_fixed_cases`,
-  `fractional_power_of_exact_roots_rounds_once` (one column per mode) and
-  `square_roots_beside_one_step_outward` in `src/pow.rs`; `pow_known_values`
-  (`src/fx.rs`, `src/dec.rs`), from an independent computation with 600 bits;
-  oracle tests `pow_*` (any pair, bases beside one with exponents that reach the
-  whole range, exact powers, and the agreement with `checked_powi` on integers);
-  grid test `grid_pow` (every `F` and `D`, every mode); exhaustive test
-  `pow_small_arguments` (every raw base from -8 to 130 with every raw exponent
-  from -70 to 70, in four small formats).
+  `scales_are_consistent`, `scaled_logarithm_is_within_its_derived_bound`,
+  `fractional_power_fixed_cases`, `fractional_power_of_exact_roots_rounds_once`
+  (one column per mode) and `square_roots_beside_one_step_outward` in
+  `src/pow.rs`; `pow_known_values` (`src/fx.rs`, `src/dec.rs`), from an
+  independent computation with 600 bits; oracle tests `pow_*` (any pair, bases
+  beside one with exponents that reach the whole range, exact powers, and the
+  agreement with `checked_powi` on integers); grid test `grid_pow` (every `F`
+  and `D`, every mode); exhaustive test `pow_small_arguments` (every raw base
+  from -8 to 130 with every raw exponent from -70 to 70, in four small formats).
 - Kani harnesses: see [Proofs and their limits](../guide/proofs.md).
 
 The reference (`tests/common/big.rs`) shares nothing with the implementation: it

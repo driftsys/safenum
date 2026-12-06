@@ -1092,6 +1092,53 @@ mod tests {
         assert!(worst.cmp(&Big::real(758)) == Ordering::Less);
     }
 
+    /// The logarithm divided by a decimal scale keeps the precision of the
+    /// logarithm: within 762 units of 2^-(120 + bits) of the true
+    /// quotient (760.5 for the logarithm, one for the truncation, a quarter
+    /// for the inverse).
+    #[test]
+    fn scaled_logarithm_is_within_its_derived_bound() {
+        let mut worst = Big::zero();
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for d in 1..=9usize {
+            let s = dec_scale(d);
+            let log_scale = ln_int(s.value as u64).mul_real(&inv_ln(Base::Two));
+            let mut raws = std::vec![
+                1u32,
+                2,
+                3,
+                s.value - 1,
+                s.value + 1,
+                1_073_745_918,
+                i32::MAX as u32
+            ];
+            for _ in 0..300 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                raws.push((x >> 33) as u32 >> (x % 31) as u32 | 1);
+            }
+            for a in raws {
+                let (ratio, _) = log2_ratio(a, s);
+                let l = ratio.mul_shr(s.recip, 127);
+                let got = Big(std::vec![l.lo, l.hi]).shl(FRAC - 120);
+                let want = log2_real(a as u64)
+                    .abs_diff(&log_scale)
+                    .shl(s.bits)
+                    .div_u64(s.value as u64);
+                let err = got.abs_diff(&want).shl(120);
+                assert!(err.cmp(&Big::real(762)) == Ordering::Less, "{d} {a}");
+                if err.cmp(&worst) == Ordering::Greater {
+                    worst = err;
+                }
+            }
+        }
+        // The measured worst case recorded in the book.
+        // The measured worst case recorded in the book: 635 units.
+        assert!(worst.cmp(&Big::real(630)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(640)) == Ordering::Less);
+    }
+
     #[test]
     fn kernel_is_exact_on_powers_of_two() {
         for e in 0..=31u32 {
@@ -1325,7 +1372,7 @@ mod tests {
             ((400, 250), [3_200; 6]),
             ((25, -150), [800; 6]),
             ((1, 50), [10; 6]),
-            // 32^0.2 = 2, 0.00032 is not a value; 1024^0.1 = 2,
+            // 32^0.2 = 2; 1024^0.1 = 2,
             // 1024^0.3 = 8, 10.24^0.5 = 3.2.
             ((3_200, 20), [200; 6]),
             ((102_400, 10), [200; 6]),
@@ -1338,7 +1385,7 @@ mod tests {
             // 0.25^2.5 = 0.03125: 3.125; 2.25^1.5 = 3.375: a tie, 337.5.
             ((25, 250), [3, 4, 3, 3, 3, 3]),
             ((225, 150), [337, 338, 337, 338, 338, 338]),
-            // 0.0625^0.25 = 0.5 and 0.0625^-0.75 = 8; 6.25^0.5 = 2.5.
+            // 6.25^0.5 = 2.5.
             ((625, 50), [250; 6]),
         ];
         let s = dec_scale(2);

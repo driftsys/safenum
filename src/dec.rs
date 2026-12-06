@@ -2966,12 +2966,11 @@ mod powi_tests {
         Rounding::NearestTiesUp,
     ];
 
-    /// Values computed with exact rational arithmetic, or with an
-    /// arbitrary-precision library (mpmath) for the exponents above 3000,
-    /// one per mode in the order of `MODES`. The rows are `(raw, n)`.
-    /// Values from an independent computation with 600 bits: no result
-    /// here is a value of the format or close to one, so each is the
-    /// correctly rounded one. (Exact results are in `src/pow.rs`.)
+    /// Values from an independent computation with 600 bits, one per mode
+    /// in the order of `MODES`: no result here is within 10^-6 of a value
+    /// of the format or of a tie, zero excepted, so each is the correctly
+    /// rounded one. The rows are `(raw, raw exponent)`. (Exact results are
+    /// in `src/pow.rs`.)
     #[test]
     fn pow_known_values() {
         macro_rules! table {
@@ -3369,6 +3368,9 @@ mod powi_tests {
         );
     }
 
+    /// Values computed with exact rational arithmetic, or with an
+    /// arbitrary-precision library (mpmath) for the exponents above 3000,
+    /// one per mode in the order of `MODES`. The rows are `(raw, n)`.
     #[test]
     fn powi_known_values() {
         macro_rules! table {

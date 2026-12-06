@@ -169,7 +169,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
   `powi_known_values` and those of `src/pow.rs`; oracle tests `powi_*`; grid
   test `grid_powi`; exhaustive test `powi_small_arguments`.
-- `checked_pow`: harnesses `pow_of_zero`, `pow_root_small`,
+- `checked_pow`: harnesses `pow_of_zero`, `pow_of_zero_dec`, `pow_root_small`,
   `wide_mul_shr_total`, and those of `checked_powi` for the shared stages; unit
   tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
   test `grid_pow`; exhaustive test `pow_small_arguments`.
