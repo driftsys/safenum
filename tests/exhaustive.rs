@@ -2,8 +2,8 @@
 //! every sign combination and every tie, before trusting it on 64 bits.
 
 mod common;
-use common::big::{Base, exp_ref};
-use common::faithful::{check_faithful, exp_window};
+use common::big::{Base, exp_ref, log_ref};
+use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
@@ -563,6 +563,55 @@ fn exp_whole_window() {
                 }
                 .map(|r| r.raw());
                 if let Err(e) = check_faithful(got, &y, mode) {
+                    panic!("Dec32<{D}> {base:?} {raw} {mode:?}: {e}");
+                }
+            }
+        }
+    }
+    for base in [Base::Two, Base::E, Base::Ten] {
+        fx::<0>(base);
+        fx::<7>(base);
+        dec::<0>(base);
+        dec::<2>(base);
+    }
+}
+
+/// The three logarithms on every raw value up to 12 000, in four small
+/// formats and every mode.
+#[test]
+fn log_small_arguments() {
+    const TOP: i32 = 12_000;
+    fn fx<const F: u32>(base: Base) {
+        let den = 1u64 << F;
+        for raw in 1..=TOP {
+            let (neg, y) = log_ref(base, raw as u64, den, den);
+            let x = Fx32::<F>::from_raw(raw);
+            for mode in MODES {
+                let got = match base {
+                    Base::Two => x.checked_log2(mode),
+                    Base::E => x.checked_ln(mode),
+                    Base::Ten => x.checked_log10(mode),
+                }
+                .map(|r| r.raw());
+                if let Err(e) = check_faithful_signed(got, neg, &y, mode, &log_eta(den)) {
+                    panic!("Fx32<{F}> {base:?} {raw} {mode:?}: {e}");
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>(base: Base) {
+        let den = 10u64.pow(D);
+        for raw in 1..=TOP {
+            let (neg, y) = log_ref(base, raw as u64, den, den);
+            let x = Dec32::<D>::from_raw(raw);
+            for mode in MODES {
+                let got = match base {
+                    Base::Two => x.checked_log2(mode),
+                    Base::E => x.checked_ln(mode),
+                    Base::Ten => x.checked_log10(mode),
+                }
+                .map(|r| r.raw());
+                if let Err(e) = check_faithful_signed(got, neg, &y, mode, &log_eta(den)) {
                     panic!("Dec32<{D}> {base:?} {raw} {mode:?}: {e}");
                 }
             }

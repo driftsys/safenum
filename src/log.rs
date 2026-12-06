@@ -1,0 +1,801 @@
+//! Logarithms in base 2, e and 10: the base-2 logarithm of the raw integer
+//! from a table and a polynomial, the scale removed by a subtraction, and
+//! one product by a constant that changes the base and applies the scale of
+//! the result. See `docs/math/log.md` for the derivation of the bound.
+
+use crate::Rounding;
+use crate::convert::{at, fits_i32};
+use crate::wide::U128;
+
+/// `round(2^32 / (1 + (2i + 1) / 64))` for `i` in `0..32`.
+const LOG2_INV: [u32; 32] = [
+    0xfc0fc0fc, 0xf4898d60, 0xed7303b6, 0xe6c2b448, 0xe070381c, 0xda740da7, 0xd4c77b03, 0xcf6474a9,
+    0xca4587e7, 0xc565c87b, 0xc0c0c0c1, 0xbc52640c, 0xb81702e0, 0xb40b40b4, 0xb02c0b03, 0xac769184,
+    0xa8e83f57, 0xa57eb503, 0xa237c32b, 0x9f1165e7, 0x9c09c09c, 0x991f1a51, 0x964fda6c, 0x939a85c4,
+    0x90fdbc09, 0x8e78356d, 0x8c08c08c, 0x89ae408a, 0x8767ab5f, 0x85340853, 0x83126e98, 0x81020408,
+];
+/// `round(-log2(LOG2_INV[i] / 2^32) * 2^62)`.
+const LOG2_TABLE: [u64; 32] = [
+    0x016e796861f27472,
+    0x043ace27ba7d57e3,
+    0x06f2109017385020,
+    0x099574f147e1b0c2,
+    0x0c2615e81d472b58,
+    0x0ea4f7263495fcad,
+    0x111307daf71cb559,
+    0x137124ce6c8a0ed3,
+    0x15c01a39daa7f0fe,
+    0x1800a56342d58e87,
+    0x1a33760a611462e9,
+    0x1c592fad0c80bd40,
+    0x1e726aa2157f60d7,
+    0x207fb51734f85040,
+    0x228193f5229bf09b,
+    0x247883a85414e1e9,
+    0x2664f8d5763545ba,
+    0x284760fcf5aecbdb,
+    0x2a20230e1e4de9e5,
+    0x2bef9fe851b75060,
+    0x2db632d4f1f7e58c,
+    0x2f7431f29f66fd2e,
+    0x3129ee9613a4685a,
+    0x32d7b5a55f313db9,
+    0x347dcfe726498cdd,
+    0x361c824d868ccfd8,
+    0x37b40e3992c22d43,
+    0x3944b1b91b93a2dc,
+    0x3acea7c089e55d8b,
+    0x3c52285c48bbba94,
+    0x3dcf68e316882719,
+    0x3f469c22fb0f0a78,
+];
+/// `round((-1)^(n+1) / (n ln 2) * 2^62)` for `n` in `1..=10`.
+const LOG2_POLY: [i64; 10] = [
+    0x5c551d94ae0bf85e,
+    -0x2e2a8eca5705fc2f,
+    0x1ec709dc3a03fd75,
+    -0x171547652b82fe17,
+    0x12776c50ef9bfe79,
+    -0x0f6384ee1d01feba,
+    0x0d30bb153d6f6ca0,
+    -0x0b8aa3b295c17f0c,
+    0x0a42589ebe01547c,
+    -0x093bb62877cdff3d,
+];
+/// `round(d * log2(10) * 2^59)` for `d` in `0..=9`.
+const LOG2_POW10: [u64; 10] = [
+    0x0000000000000000,
+    0x1a934f0979a37160,
+    0x35269e12f346e2c0,
+    0x4fb9ed1c6cea541f,
+    0x6a4d3c25e68dc57f,
+    0x84e08b2f603136df,
+    0x9f73da38d9d4a83f,
+    0xba0729425378199f,
+    0xd49a784bcd1b8afe,
+    0xef2dc75546befc5e,
+];
+/// `10^d` as `(mantissa, shift)`: the value is `mantissa / 2^shift`.
+const POW10_SCALE: [(u64, u32); 10] = [
+    (0x8000000000000000, 63),
+    (0xa000000000000000, 60),
+    (0xc800000000000000, 57),
+    (0xfa00000000000000, 54),
+    (0x9c40000000000000, 50),
+    (0xc350000000000000, 47),
+    (0xf424000000000000, 44),
+    (0x9896800000000000, 40),
+    (0xbebc200000000000, 37),
+    (0xee6b280000000000, 34),
+];
+/// `ln(2) * 10^d` as `(mantissa, shift)`: the value is `mantissa / 2^shift`.
+const LN_2_POW10: [(u64, u32); 10] = [
+    (0xb17217f7d1cf79ac, 64),
+    (0xddce9df5c6435817, 61),
+    (0x8aa122b99bea170e, 57),
+    (0xad496b6802e49cd2, 54),
+    (0xd89bc642039dc406, 51),
+    (0x87615be942429a84, 47),
+    (0xa939b2e392d34125, 44),
+    (0xd3881f9c7788116e, 41),
+    (0x843513c1cab50ae5, 37),
+    (0xa54258b23d624d9e, 34),
+];
+/// `log10(2) * 10^d` as `(mantissa, shift)`: the value is `mantissa / 2^shift`.
+const LOG10_2_POW10: [(u64, u32); 10] = [
+    (0x9a209a84fbcff799, 65),
+    (0xc0a8c1263ac3f57f, 62),
+    (0xf0d2f16fc974f2de, 59),
+    (0x9683d6e5dde917cb, 55),
+    (0xbc24cc9f55635dbe, 52),
+    (0xeb2dffc72abc352d, 49),
+    (0x92fcbfdc7ab5a13c, 45),
+    (0xb7bbefd39963098b, 42),
+    (0xe5aaebc87fbbcbee, 39),
+    (0x8f8ad35d4fd55f75, 35),
+];
+
+/// `10^n` for `n` in `0..=9`.
+const POW10: [u32; 10] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+];
+
+/// Bound on the error of the wide value handed to the final rounding, in
+/// units of the reduction constant (that is, in units of 2^-59 of the
+/// base-2 logarithm). Derived: 1.25 for the logarithm, 0.5 for the offset
+/// and 1 for the rounding of the constant, 2.75 in all.
+const LOG_ERR: u64 = 5;
+
+/// `a * b / 2^62`, truncated towards zero.
+const fn mul62(a: i64, b: i64) -> i64 {
+    // |a| < 2^63 and |b| <= 2^56 at every call: the quotient fits.
+    let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs()).shr(62).lo as i64;
+    if (a < 0) != (b < 0) { -mag } else { mag }
+}
+
+/// `log2(a) * 2^59` for `a` in `1..2^31`: within 1.25 of the true value,
+/// and exact when `a` is a power of two.
+const fn log2_int(a: u32) -> u64 {
+    // a = 2^e * m with m in [1, 2).
+    let e = a.ilog2();
+    if a.is_power_of_two() {
+        return (e as u64) << 59;
+    }
+    // m * 2^30, and the five bits after its leading one.
+    let m = a << (30 - e);
+    let i = ((m >> 25) & 31) as usize;
+    let (Some(inv), Some(table)) = (at(&LOG2_INV, i), at(&LOG2_TABLE, i)) else {
+        return 0;
+    };
+    // m * inv = 1 + r exactly, with |r| < 1/64: r * 2^62.
+    let r = (m as u64 * inv as u64) as i64 - (1 << 62);
+    // log2(1 + r) = r * (q1 + r * (q2 + ...)), by Horner's rule.
+    let mut h = 0i64;
+    let mut n = LOG2_POLY.len();
+    while n > 0 {
+        n -= 1;
+        let Some(q) = at(&LOG2_POLY, n) else {
+            return 0;
+        };
+        h = q + mul62(h, r);
+    }
+    // log2(m) = -log2(inv) + log2(1 + r), in (0, 1): never negative, since
+    // m >= 1 + 2^-30 here.
+    let frac = (table as i64 + mul62(h, r)) as u64;
+    ((e as u64) << 59) + (frac >> 3)
+}
+
+/// `(log2(a) - off) * mant` as a sign (`true` for negative) and a
+/// magnitude, where `off` is a multiple of 2^-59 and the product is in
+/// units of 2^-59 of the constant: within `LOG_ERR * mant` of the true
+/// value.
+const fn log_wide(a: u32, off: u64, mant: u64) -> (bool, U128) {
+    let log = log2_int(a);
+    let neg = log < off;
+    let mag = if neg { off - log } else { log - off };
+    (neg, U128::mul(mag, mant))
+}
+
+/// `(log2(a) - off) * mant / 2^shift` rounded per `mode`: the result of a
+/// logarithm in steps of its format. Faithful: the directed modes round
+/// the lower or the upper end of the error interval. `None` if the result
+/// does not fit.
+const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> Option<i32> {
+    let (neg, wide) = log_wide(a, off, mant);
+    let err = U128::mul(LOG_ERR, mant);
+    let n = 59 + shift;
+    // The lower end of the interval, as a sign and a magnitude.
+    let low = if neg {
+        (true, wide.add(err))
+    } else if wide.lt(err) {
+        (true, err.sub(wide))
+    } else {
+        (false, wide.sub(err))
+    };
+    let high = if !neg {
+        (false, wide.add(err))
+    } else if wide.lt(err) {
+        (false, err.sub(wide))
+    } else {
+        (true, wide.sub(err))
+    };
+    let (neg, mag) = match mode {
+        // Down: a negative value by raising its magnitude.
+        Rounding::Floor => (
+            low.0,
+            low.1.shr_round(
+                n,
+                if low.0 {
+                    Rounding::Ceil
+                } else {
+                    Rounding::Floor
+                },
+            ),
+        ),
+        Rounding::Ceil => (
+            high.0,
+            high.1.shr_round(
+                n,
+                if high.0 {
+                    Rounding::Floor
+                } else {
+                    Rounding::Ceil
+                },
+            ),
+        ),
+        // Towards zero: the end of the interval nearer to zero, or zero
+        // when the interval contains it.
+        Rounding::Trunc => {
+            if wide.lt(err) {
+                (false, U128 { hi: 0, lo: 0 })
+            } else {
+                (neg, wide.sub(err).shr_round(n, Rounding::Floor))
+            }
+        }
+        // A tie of a negative value towards +infinity lowers the magnitude:
+        // half-down of w is half-up of w - 1 (w is not zero here).
+        Rounding::NearestTiesUp if neg => (
+            neg,
+            wide.sub(U128::ONE).shr_round(n, Rounding::NearestTiesAway),
+        ),
+        _ => (neg, wide.shr_round(n, mode)),
+    };
+    if mag.hi != 0 || mag.lo > 1 << 31 {
+        return None;
+    }
+    exact(if neg { -(mag.lo as i64) } else { mag.lo as i64 })
+}
+
+/// An exact result, when it fits.
+const fn exact(v: i64) -> Option<i32> {
+    if fits_i32(v) { Some(v as i32) } else { None }
+}
+
+/// `log2(x)` for `x = raw / 2^f`, as a raw value of the same format.
+pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
+    if raw <= 0 {
+        return None;
+    }
+    let a = raw as u32;
+    if a.is_power_of_two() {
+        // 2^(e - f): the integer e - f.
+        return exact((a.ilog2() as i64 - f as i64) * (1 << f));
+    }
+    let (mant, shift) = POW10_SCALE[0];
+    log_scaled(a, (f as u64) << 59, mant, shift - f, mode)
+}
+
+/// `ln(x)` for `x = raw / 2^f`.
+pub(crate) const fn fx_ln(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
+    if raw <= 0 {
+        return None;
+    }
+    if raw == 1 << f {
+        return Some(0);
+    }
+    let (mant, shift) = LN_2_POW10[0];
+    log_scaled(raw as u32, (f as u64) << 59, mant, shift - f, mode)
+}
+
+/// `log10(x)` for `x = raw / 2^f`.
+pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
+    if raw <= 0 {
+        return None;
+    }
+    if raw & ((1 << f) - 1) == 0 {
+        // An integer: exact when it is a power of ten.
+        let mut k = 0;
+        while k < POW10.len() {
+            if let Some(p) = at(&POW10, k)
+                && p == (raw >> f) as u32
+            {
+                return exact((k as i64) << f);
+            }
+            k += 1;
+        }
+    }
+    let (mant, shift) = LOG10_2_POW10[0];
+    log_scaled(raw as u32, (f as u64) << 59, mant, shift - f, mode)
+}
+
+/// `log2(x)` for `x = raw / 10^d`.
+pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
+    let (Some(scale), Some(off), Some((mant, shift))) =
+        (at(&POW10, d), at(&LOG2_POW10, d), at(&POW10_SCALE, d))
+    else {
+        return None;
+    };
+    if raw <= 0 {
+        return None;
+    }
+    let a = raw as u32;
+    // x = 2^k: exact. Upward, raw = 2^k * 10^d.
+    if a.is_multiple_of(scale) && (a / scale).is_power_of_two() {
+        return exact((a / scale).ilog2() as i64 * scale as i64);
+    }
+    // Downward, raw * 2^k = 10^d, for k up to d.
+    let mut k = 1;
+    while k <= d as u32 {
+        if (a as u64) << k == scale as u64 {
+            return exact(-(k as i64) * scale as i64);
+        }
+        k += 1;
+    }
+    log_scaled(a, off, mant, shift, mode)
+}
+
+/// `ln(x)` for `x = raw / 10^d`.
+pub(crate) const fn dec_ln(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
+    let (Some(scale), Some(off), Some((mant, shift))) =
+        (at(&POW10, d), at(&LOG2_POW10, d), at(&LN_2_POW10, d))
+    else {
+        return None;
+    };
+    if raw <= 0 {
+        return None;
+    }
+    if raw as u32 == scale {
+        return Some(0);
+    }
+    log_scaled(raw as u32, off, mant, shift, mode)
+}
+
+/// `log10(x)` for `x = raw / 10^d`.
+pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
+    let (Some(scale), Some(off), Some((mant, shift))) =
+        (at(&POW10, d), at(&LOG2_POW10, d), at(&LOG10_2_POW10, d))
+    else {
+        return None;
+    };
+    if raw <= 0 {
+        return None;
+    }
+    // raw = 10^k: the integer k - d.
+    let mut k = 0;
+    while k < POW10.len() {
+        if let Some(p) = at(&POW10, k)
+            && p == raw as u32
+        {
+            return exact((k as i64 - d as i64) * scale as i64);
+        }
+        k += 1;
+    }
+    log_scaled(raw as u32, off, mant, shift, mode)
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::big::{Base, Big, FRAC, inv_ln, ln_int, ln2, ln10, round_at};
+    use std::cmp::Ordering;
+
+    const MODES: [Rounding; 6] = [
+        Rounding::Floor,
+        Rounding::Ceil,
+        Rounding::Trunc,
+        Rounding::NearestTiesAway,
+        Rounding::NearestTiesEven,
+        Rounding::NearestTiesUp,
+    ];
+
+    /// `log2(a)` as a fixed-point real.
+    fn log2_real(a: u64) -> Big {
+        ln_int(a).mul_real(&inv_ln(Base::Two))
+    }
+
+    #[test]
+    fn tables_are_the_documented_values() {
+        for i in 0..32u64 {
+            // round(2^38 / (65 + 2i)), from the integer quotient.
+            let den = 65 + 2 * i;
+            let inv = ((1u64 << 39) / den).div_ceil(2);
+            assert_eq!(LOG2_INV[i as usize] as u64, inv, "INV {i}");
+            // 32 - log2(inv), at 2^62.
+            let table = Big::real(32).sub(&log2_real(inv));
+            assert_eq!(
+                LOG2_TABLE[i as usize] as u128,
+                round_at(&table, 62),
+                "TABLE {i}"
+            );
+        }
+        for n in 1..=10u64 {
+            let q = round_at(&inv_ln(Base::Two).div_u64(n), 62) as i64;
+            let q = if n % 2 == 0 { -q } else { q };
+            assert_eq!(LOG2_POLY[n as usize - 1], q, "POLY {n}");
+        }
+        let log2_10 = ln10().mul_real(&inv_ln(Base::Two));
+        for d in 0..10u64 {
+            assert_eq!(
+                LOG2_POW10[d as usize] as u128,
+                round_at(&log2_10.mul_u64(d), 59),
+                "LOG2_POW10 {d}"
+            );
+            assert_eq!(POW10[d as usize] as u64, 10u64.pow(d as u32));
+        }
+    }
+
+    /// Each reduction constant is a normalised mantissa (top bit set) within
+    /// half a unit of its value.
+    #[test]
+    fn reduction_constants_are_the_documented_values() {
+        let log10_2 = ln2().mul_real(&inv_ln(Base::Ten));
+        for d in 0..10usize {
+            let scale = 10u64.pow(d as u32);
+            for (name, table, value) in [
+                ("POW10_SCALE", &POW10_SCALE, Big::real(scale)),
+                ("LN_2_POW10", &LN_2_POW10, ln2().mul_u64(scale)),
+                ("LOG10_2_POW10", &LOG10_2_POW10, log10_2.mul_u64(scale)),
+            ] {
+                let (mant, shift) = table[d];
+                assert!(mant >= 1 << 63, "{name}[{d}] is not normalised");
+                // The entry for d = 0 serves Fx32<F> with a shift of
+                // shift - F: it must not go below zero.
+                assert!(shift >= 30 && 59 + shift < 128, "{name}[{d}] shift");
+                assert_eq!(mant as u128, round_at(&value, shift), "{name}[{d}]");
+            }
+        }
+    }
+
+    /// The error of `log2_int`, in units of 2^-59, as a fixed-point real.
+    fn kernel_error(a: u32) -> Big {
+        let got = Big::from_u64(log2_int(a)).shl(FRAC - 59);
+        got.abs_diff(&log2_real(a as u64)).shl(59)
+    }
+
+    #[test]
+    fn kernel_is_within_its_derived_bound() {
+        // Derived in docs/math/log.md: below 1.25 units of 2^-59.
+        let bound = Big::real(5).shr(2);
+        let mut worst = Big::zero();
+        let mut check = |a: u32| {
+            let err = kernel_error(a);
+            assert!(err.cmp(&bound) == Ordering::Less, "log2_int({a})");
+            if err.cmp(&worst) == Ordering::Greater {
+                worst = err;
+            }
+        };
+        for a in 1..=4096 {
+            check(a);
+        }
+        // Both ends of each table interval, at several exponents.
+        for e in [6, 7, 12, 20, 29, 30] {
+            for i in 0..32u32 {
+                let lo = (32 + i) << (e - 5);
+                check(lo);
+                check(lo + 1);
+                check(lo + (1 << (e - 5)) - 1);
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..20_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = (x >> 33) as u32;
+            check(a.max(1) >> (x % 31) as u32 | 1);
+        }
+        check(i32::MAX as u32);
+        // The measured worst case, recorded in the book, is 1.06: the
+        // truncation to 2^-59 alone comes close to 1.
+        assert!(worst.cmp(&Big::real(1)) == Ordering::Greater);
+    }
+
+    /// The whole error before the final rounding, in units of the
+    /// constant: logarithm, offset and constant together.
+    #[test]
+    fn wide_value_is_within_its_derived_bound() {
+        // Derived in docs/math/log.md: below 2.75 units; the code allows 5.
+        let bound = Big::real(11).shr(2);
+        let mut worst = Big::zero();
+        let log10_2 = ln2().mul_real(&inv_ln(Base::Ten));
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for d in 0..10usize {
+            let scale = 10u64.pow(d as u32);
+            let off_true = ln10().mul_real(&inv_ln(Base::Two)).mul_u64(d as u64);
+            for (table, c) in [
+                (&POW10_SCALE, Big::real(scale)),
+                (&LN_2_POW10, ln2().mul_u64(scale)),
+                (&LOG10_2_POW10, log10_2.mul_u64(scale)),
+            ] {
+                let (mant, shift) = table[d];
+                for i in 0..400 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let a = match i {
+                        0 => 1,
+                        1 => i32::MAX as u32,
+                        2 => 3,
+                        _ => ((x >> 33) as u32 >> (x % 31) as u32) | 1,
+                    };
+                    let (neg, wide) = log_wide(a, LOG2_POW10[d], mant);
+                    // The true value of (log2(a) - d log2(10)) * c, and the
+                    // computed one, both in steps; then in units of the
+                    // constant, 2^-59 * c of a step.
+                    let log = log2_real(a as u64);
+                    assert_eq!(neg, log.cmp(&off_true) == Ordering::Less, "sign {a} {d}");
+                    let want = log.abs_diff(&off_true).mul_real(&c);
+                    let got = Big(std::vec![wide.lo, wide.hi]).shl(FRAC - 59 - shift);
+                    // err / (c * 2^-59) = err * 2^59 / c, with 1/c from the
+                    // mantissa (accurate enough for a measurement).
+                    let units = got.abs_diff(&want).shl(59 + shift).div_u64(mant);
+                    assert!(units.cmp(&bound) == Ordering::Less, "{a} D={d}");
+                    if units.cmp(&worst) == Ordering::Greater {
+                        worst = units;
+                    }
+                }
+            }
+        }
+        // The measured worst case, recorded in the book, is above 1.
+        assert!(worst.cmp(&Big::real(1)) == Ordering::Greater);
+        std::eprintln!(
+            "WORST {}",
+            worst.shr(FRAC - 60).low_u128() as f64 / 2f64.powi(60)
+        );
+    }
+
+    #[test]
+    fn kernel_is_exact_on_powers_of_two() {
+        for e in 0..31 {
+            assert_eq!(log2_int(1 << e), (e as u64) << 59);
+        }
+    }
+
+    #[test]
+    fn error_allowance_is_pinned() {
+        assert_eq!(LOG_ERR, 5);
+    }
+
+    /// `log_scaled` on a power of two with a chosen offset: the value is
+    /// `±mag * mant / 2^(59 + shift)` for any `mag` we like.
+    fn scaled(neg: bool, mag: u64, mant: u64, shift: u32, mode: Rounding) -> Option<i32> {
+        // log2_int(2^31 - ...) is not available exactly; use a = 2^30.
+        let log = 30u64 << 59;
+        let off = if neg { log + mag } else { log - mag };
+        log_scaled(1 << 30, off, mant, shift, mode)
+    }
+
+    #[test]
+    fn rounding_follows_the_mode() {
+        // mant = 2^63 and shift = 24: one step is 2^20 units of the
+        // logarithm, far more than the allowance. The value is ±eighths/8.
+        let v = |neg, eighths: u64, mode| scaled(neg, eighths << 17, 1 << 63, 24, mode);
+        // eighths, then the results for + and - in MODES order: Floor,
+        // Ceil, Trunc, TiesAway, TiesEven, TiesUp.
+        let cases: [(u64, [i32; 6], [i32; 6]); 5] = [
+            (20, [2, 3, 2, 3, 2, 3], [-3, -2, -2, -3, -2, -2]),
+            (28, [3, 4, 3, 4, 4, 4], [-4, -3, -3, -4, -4, -3]),
+            (19, [2, 3, 2, 2, 2, 2], [-3, -2, -2, -2, -2, -2]),
+            (21, [2, 3, 2, 3, 3, 3], [-3, -2, -2, -3, -3, -3]),
+            (3, [0, 1, 0, 0, 0, 0], [-1, 0, 0, 0, 0, 0]),
+        ];
+        for (eighths, pos, neg) in cases {
+            for (i, mode) in MODES.into_iter().enumerate() {
+                assert_eq!(
+                    v(false, eighths, mode),
+                    Some(pos[i]),
+                    "+{eighths}/8 {mode:?}"
+                );
+                assert_eq!(
+                    v(true, eighths, mode),
+                    Some(neg[i]),
+                    "-{eighths}/8 {mode:?}"
+                );
+            }
+        }
+        // One unit either side of a tie decides it, in every nearest mode.
+        let w = |neg, mag: u64, mode| scaled(neg, mag, 1 << 63, 24, mode);
+        for mode in [
+            Rounding::NearestTiesAway,
+            Rounding::NearestTiesEven,
+            Rounding::NearestTiesUp,
+        ] {
+            let tie = 5u64 << 19; // 2.5 steps
+            assert_eq!(w(false, tie - 1, mode), Some(2), "{mode:?}");
+            assert_eq!(w(false, tie + 1, mode), Some(3), "{mode:?}");
+            assert_eq!(w(true, tie - 1, mode), Some(-2), "{mode:?}");
+            assert_eq!(w(true, tie + 1, mode), Some(-3), "{mode:?}");
+        }
+    }
+
+    /// The directed modes round an end of the error interval, `LOG_ERR`
+    /// units wide on each side: a value closer than that to an integer is
+    /// rounded outward, one further is not.
+    #[test]
+    fn directed_modes_round_the_interval() {
+        use Rounding::*;
+        // mant = 2^63 and shift = 54: one step is 2^50 units.
+        let k = 7i64 << 50;
+        let v = |neg, mag, mode| scaled(neg, mag, 1 << 63, 54, mode);
+        for (j, floor, ceil) in [
+            (0i64, 6, 8),
+            (4, 6, 8),
+            (5, 7, 8),
+            (6, 7, 8),
+            (-4, 6, 8),
+            (-5, 6, 7),
+            (-6, 6, 7),
+        ] {
+            let mag = (k + j) as u64;
+            assert_eq!(v(false, mag, Floor), Some(floor), "floor +7 {j:+}");
+            assert_eq!(v(false, mag, Ceil), Some(ceil), "ceil +7 {j:+}");
+            assert_eq!(v(true, mag, Ceil), Some(-floor), "ceil -7 {j:+}");
+            assert_eq!(v(true, mag, Floor), Some(-ceil), "floor -7 {j:+}");
+            // Towards zero: the lower magnitude.
+            assert_eq!(v(false, mag, Trunc), Some(floor), "trunc +7 {j:+}");
+            assert_eq!(v(true, mag, Trunc), Some(-floor), "trunc -7 {j:+}");
+        }
+        // Around zero: the interval contains zero up to LOG_ERR units.
+        for (mag, floor, ceil) in [(1u64, -1, 1), (4, -1, 1), (5, 0, 1), (6, 0, 1)] {
+            assert_eq!(v(false, mag, Floor), Some(floor), "floor +{mag}");
+            assert_eq!(v(false, mag, Ceil), Some(ceil), "ceil +{mag}");
+            assert_eq!(v(false, mag, Trunc), Some(0), "trunc +{mag}");
+            assert_eq!(v(true, mag, Ceil), Some(-floor), "ceil -{mag}");
+            assert_eq!(v(true, mag, Floor), Some(-ceil), "floor -{mag}");
+            assert_eq!(v(true, mag, Trunc), Some(0), "trunc -{mag}");
+        }
+    }
+
+    #[test]
+    fn results_outside_i32_are_none() {
+        use Rounding::*;
+        // mant = 2^63 and shift = 32: one step is 2^28 units, and 2^59
+        // units are 2^31 steps.
+        let v = |neg, mag, mode| scaled(neg, mag, 1 << 63, 32, mode);
+        let top = 1u64 << 59;
+        for mode in MODES {
+            assert_eq!(v(false, top + (5 << 28), mode), None, "{mode:?}");
+            assert_eq!(v(true, top + (5 << 28), mode), None, "{mode:?}");
+        }
+        // 2^31 is not a value: only the modes that round below it answer.
+        assert_eq!(v(false, top, Floor), Some(i32::MAX));
+        assert_eq!(v(false, top, Trunc), Some(i32::MAX));
+        assert_eq!(v(false, top, Ceil), None);
+        assert_eq!(v(false, top, NearestTiesAway), None);
+        assert_eq!(v(false, top, NearestTiesEven), None);
+        assert_eq!(v(false, top, NearestTiesUp), None);
+        // -2^31 is one.
+        assert_eq!(v(true, top, NearestTiesAway), Some(i32::MIN));
+        assert_eq!(v(true, top, NearestTiesEven), Some(i32::MIN));
+        assert_eq!(v(true, top, NearestTiesUp), Some(i32::MIN));
+        assert_eq!(v(true, top, Ceil), Some(i32::MIN + 1));
+        assert_eq!(v(true, top, Trunc), Some(i32::MIN + 1));
+        assert_eq!(v(true, top, Floor), None);
+        assert_eq!(v(true, top - 6, Floor), Some(i32::MIN));
+        // Half a step below 2^31.
+        let half = top - (1 << 27);
+        assert_eq!(v(false, half, Floor), Some(i32::MAX));
+        assert_eq!(v(false, half, NearestTiesAway), None);
+        assert_eq!(v(false, half - 1, NearestTiesAway), Some(i32::MAX));
+        assert_eq!(v(false, half, NearestTiesEven), None);
+        // Half a step below -2^31 in magnitude... above -2^31 - 1/2.
+        let past = top + (1 << 27);
+        assert_eq!(v(true, past, NearestTiesUp), Some(i32::MIN));
+        assert_eq!(v(true, past, NearestTiesAway), None);
+        assert_eq!(v(true, past - 1, NearestTiesAway), Some(i32::MIN));
+    }
+
+    #[test]
+    fn exact_points() {
+        for mode in MODES {
+            // log2 of powers of two, both formats, both directions.
+            for f in 0..=30u32 {
+                for e in 0..31u32 {
+                    let want = (e as i64 - f as i64) << f;
+                    assert_eq!(fx_log2(1 << e, f, mode), exact(want), "fx_log2 2^{e} F={f}");
+                }
+                assert_eq!(fx_ln(1 << f, f, mode), Some(0));
+                assert_eq!(fx_log10(1 << f, f, mode), Some(0));
+                for k in 0..10u32 {
+                    let Some(raw) = 10i32.pow(k).checked_mul(1 << f) else {
+                        continue;
+                    };
+                    if (raw >> f) as u32 != 10u32.pow(k) {
+                        continue;
+                    }
+                    assert_eq!(
+                        fx_log10(raw, f, mode),
+                        exact((k as i64) << f),
+                        "fx_log10 10^{k} F={f}"
+                    );
+                }
+            }
+            for d in 0..=9usize {
+                let scale = 10i64.pow(d as u32);
+                assert_eq!(dec_ln(scale as i32, d, mode), Some(0));
+                for k in 0..10u32 {
+                    let want = (k as i64 - d as i64) * scale;
+                    assert_eq!(
+                        dec_log10(10i32.pow(k), d, mode),
+                        exact(want),
+                        "dec_log10 10^{k} D={d}"
+                    );
+                }
+                for k in 0..31i64 {
+                    let raw = scale << k;
+                    if raw <= i32::MAX as i64 {
+                        assert_eq!(
+                            dec_log2(raw as i32, d, mode),
+                            exact(k * scale),
+                            "dec_log2 2^{k} D={d}"
+                        );
+                    }
+                }
+                for k in 1..=d as u32 {
+                    // 2^-k = 5^k * 10^(d - k) / 10^d.
+                    let raw = 5i64.pow(k) * 10i64.pow(d as u32 - k);
+                    assert_eq!(
+                        dec_log2(raw as i32, d, mode),
+                        exact(-(k as i64) * scale),
+                        "dec_log2 2^-{k} D={d}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Documented behaviour: `ln(1 + k * step)` is `k - k^2 * step / 2`
+    /// steps, closer to the integer `k` than the allowance for the smallest
+    /// `k` in the three finest formats. The directed modes then round
+    /// outward (still within the bound); everywhere else they are exact.
+    #[test]
+    fn ln_beside_one_steps_outward_in_the_finest_formats() {
+        use Rounding::*;
+        // (one, k range that steps outward, ln as a function of raw)
+        let fx = |f: u32| move |raw: i32, m| fx_ln(raw, f, m);
+        let dec = |d: usize| move |raw: i32, m| dec_ln(raw, d, m);
+        let check = |one: i32, outward: i32, ln: &dyn Fn(i32, Rounding) -> Option<i32>| {
+            for k in 1..=8 {
+                // True values: k - tiny and -k - tiny.
+                let (up, down) = (one + k, one - k);
+                for m in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+                    assert_eq!(ln(up, m), Some(k), "{one} +{k} {m:?}");
+                    assert_eq!(ln(down, m), Some(-k), "{one} -{k} {m:?}");
+                }
+                assert_eq!(ln(up, Floor), Some(k - 1), "{one} +{k}");
+                assert_eq!(ln(up, Trunc), Some(k - 1), "{one} +{k}");
+                assert_eq!(ln(down, Floor), Some(-k - 1), "{one} -{k}");
+                let step = (k <= outward) as i32;
+                assert_eq!(ln(up, Ceil), Some(k + step), "{one} +{k}");
+                assert_eq!(ln(down, Ceil), Some(-k + step), "{one} -{k}");
+                assert_eq!(ln(down, Trunc), Some(-k + step), "{one} -{k}");
+            }
+        };
+        check(1 << 30, 3, &fx(30));
+        check(1 << 29, 1, &fx(29));
+        check(1 << 28, 0, &fx(28));
+        check(1_000_000_000, 3, &dec(9));
+        check(100_000_000, 0, &dec(8));
+    }
+
+    #[test]
+    fn non_positive_arguments_have_no_logarithm() {
+        for mode in MODES {
+            for raw in [0, -1, -1000, i32::MIN] {
+                for f in [0, 16, 30] {
+                    assert_eq!(fx_ln(raw, f, mode), None);
+                    assert_eq!(fx_log2(raw, f, mode), None);
+                    assert_eq!(fx_log10(raw, f, mode), None);
+                }
+                for d in [0, 4, 9] {
+                    assert_eq!(dec_ln(raw, d, mode), None);
+                    assert_eq!(dec_log2(raw, d, mode), None);
+                    assert_eq!(dec_log10(raw, d, mode), None);
+                }
+            }
+            assert_eq!(dec_ln(5, 10, mode), None);
+            assert_eq!(dec_log2(5, 10, mode), None);
+            assert_eq!(dec_log10(5, 10, mode), None);
+        }
+    }
+}

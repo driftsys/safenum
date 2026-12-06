@@ -1,8 +1,9 @@
-//! A high-precision reference for the exponential functions, independent of
-//! the library: unsigned big integers used as fixed-point reals with
-//! [`FRAC`] fractional bits, logarithm constants from `atanh` series, and
-//! the exponential from its Taylor series. No table, no polynomial fit and
-//! no base-2 logarithm constant is shared with the implementation.
+//! A high-precision reference for the exponentials and the logarithms,
+//! independent of the library: unsigned big integers used as fixed-point
+//! reals with [`FRAC`] fractional bits, the exponential from its Taylor
+//! series, the logarithm from the `atanh` series, and a change of base by
+//! a reciprocal from Newton's iteration. No table, no polynomial fit and no
+//! constant is shared with the implementation.
 
 #![allow(dead_code)]
 
@@ -16,7 +17,7 @@ pub const FRAC: u32 = 256;
 
 /// An unsigned integer, little-endian 64-bit limbs, no leading zero limb.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Big(Vec<u64>);
+pub struct Big(pub Vec<u64>);
 
 impl Big {
     pub fn zero() -> Self {
@@ -254,4 +255,67 @@ pub fn exp_ref(base: Base, raw: i64, den: u64, scale: u64) -> Big {
     } else {
         v.shl(n.min(100) as u32)
     }
+}
+
+/// `ln(a)` for an integer `a >= 1`: with `a = 2^e * m`, `m` in `[1, 2)`,
+/// `ln(a) = e * ln 2 + 2 * atanh((m - 1) / (m + 1))`, the last term from
+/// its series in `z = (a - 2^e) / (a + 2^e) < 1/3`.
+pub fn ln_int(a: u64) -> Big {
+    assert!(a >= 1);
+    let e = a.ilog2();
+    let p = a as u128 - (1u128 << e);
+    let q = a as u128 + (1u128 << e);
+    assert!(q < 1 << 64, "argument too large for the reference");
+    let z = Big::real(p as u64).div_u64(q as u64);
+    let z2 = z.mul_real(&z);
+    let mut power = z.mul_u64(2);
+    let mut sum = Big::zero();
+    let mut k = 0u64;
+    while !power.is_zero() {
+        sum = sum.add(&power.div_u64(2 * k + 1));
+        power = power.mul_real(&z2);
+        k += 1;
+    }
+    ln2().mul_u64(e as u64).add(&sum)
+}
+
+/// `1 / x` for a fixed-point real `x` in `[1/2, 4]`, by Newton's iteration
+/// `y <- y * (2 - x * y)` from a 60-bit estimate.
+pub fn recip_real(x: &Big) -> Big {
+    // x * 2^60 is at most 2^62: the quotient 2^120 / it is 1/x * 2^60.
+    let top = x.shr(FRAC - 60).low_u128();
+    let mut y = Big::from_u64(((1u128 << 120) / top) as u64).shl(FRAC - 60);
+    for _ in 0..8 {
+        // The estimate may sit a hair above 1/x: x * y is then above 1 but
+        // far below 2.
+        y = y.mul_real(&Big::real(2).sub(&x.mul_real(&y)));
+    }
+    y
+}
+
+/// `1 / ln(base)`.
+pub fn inv_ln(base: Base) -> Big {
+    static INV: OnceLock<[Big; 2]> = OnceLock::new();
+    let [two, ten] = INV.get_or_init(|| [recip_real(&ln2()), recip_real(&ln10())]);
+    match base {
+        Base::Two => two.clone(),
+        Base::E => Big::real(1),
+        Base::Ten => ten.clone(),
+    }
+}
+
+/// `log_base(raw / den) * scale` as a sign (`true` for negative) and a
+/// fixed-point magnitude, for `raw`, `den` and `scale` positive.
+pub fn log_ref(base: Base, raw: u64, den: u64, scale: u64) -> (bool, Big) {
+    let (num, den) = (ln_int(raw), ln_int(den));
+    let neg = num.cmp(&den) == Ordering::Less;
+    let ln = num.abs_diff(&den);
+    (neg, ln.mul_real(&inv_ln(base)).mul_u64(scale))
+}
+
+/// `x * 2^bits` rounded to the nearest integer, for a fixed-point real.
+pub fn round_at(x: &Big, bits: u32) -> u128 {
+    x.add(&Big::from_u64(1).shl(FRAC - bits - 1))
+        .shr(FRAC - bits)
+        .low_u128()
 }

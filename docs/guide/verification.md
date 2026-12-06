@@ -70,7 +70,8 @@ Proved for all inputs:
   subtraction, comparison and shifts, and its rounded shift meets the definition
   of every mode, for every value. The exponentials return their exact points for
   every integer argument of the working formats, and cannot panic for any 32-bit
-  raw value.
+  raw value. The logarithms return their exact points, give `None` for every
+  value up to zero, and cannot panic for any 32-bit raw value.
 
 Not proved, tested only:
 
@@ -84,11 +85,12 @@ Not proved, tested only:
   check the definition in 128 bits.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
-- The **value** of an exponential for a fractional argument. Its claim is a
-  bound against a real number, not an integer identity, and its kernel chains
-  nine 64-bit products. The bound is derived in the text; the tests recompute
-  every constant, assert the measured error against the derived bound, and check
-  results against a 256-bit reference.
+- The **value** of an exponential for a fractional argument, and of a logarithm
+  outside its exact points. The claim is a bound against a real number, not an
+  integer identity, and the kernels chain nine and eleven 64-bit products. The
+  bound is derived in the text; the tests recompute every constant, assert the
+  measured error against the derived bound, and check results against a 256-bit
+  reference.
 
 ## What is outside the claims
 

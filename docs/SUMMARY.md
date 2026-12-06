@@ -17,6 +17,7 @@
   - [Linear interpolation](math/interpolation.md)
   - [Reciprocal and hypotenuse](math/recip-hypot.md)
   - [The exponentials](math/exp.md)
+  - [The logarithms](math/log.md)
 
 # Using the library
 
