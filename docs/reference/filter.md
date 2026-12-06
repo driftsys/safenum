@@ -9,54 +9,63 @@
 
 `Y += (x - Y) / 2^shift`, with the state `s = 2^shift * Y` kept exactly.
 
-| Function                    | Result                                              | Fails                   |
-| --------------------------- | --------------------------------------------------- | ----------------------- |
-| `new(shift, initial, mode)` | a filter whose output is `initial`                  | `None` for `shift > 30` |
-| `value()`                   | `round(s / 2^shift, mode)`                          | never                   |
-| `update(x)`                 | sets `s = s - value() + x`, returns the new value   | never                   |
-| `reset(value)`              | sets `s = value * 2^shift`; shift and mode are kept | never                   |
+| Function                            | Result                                              | Fails                   |
+| ----------------------------------- | --------------------------------------------------- | ----------------------- |
+| `checked_new(shift, initial, mode)` | a filter whose output is `initial`                  | `None` for `shift > 30` |
+| `value()`                           | `round(s / 2^shift, mode)`                          | never                   |
+| `saturating_update(x)`              | sets `s = s - value() + x`, returns the new value   | never                   |
+| `reset(value)`                      | sets `s = value * 2^shift`; shift and mode are kept | never                   |
 
 - **Range**: every output lies between the smallest and the largest of the
   initial value and the samples received. `|s| <= 2^61`.
-- **Error** against the filter computed without rounding: less than 2 steps in a
-  directed mode, at most 1 step in a nearest mode, at every sample.
+- **Error** against the filter computed without rounding, at every sample: at
+  most 1 step in a nearest mode, less than 1 step with `Floor` or `Ceil`, less
+  than 2 steps with `Trunc`.
 - **Constant input**: the output moves towards it, never back or beyond, equals
-  it after at most `47 * 2^shift` samples and stays.
+  it after at most `45 * 2^shift` samples and stays.
 - **Cost** per sample: two shifts with rounding, two additions.
+- The mode is given once, to `checked_new`, because the rounded output is fed
+  back into the state. Two filters compare equal when their states do.
 
 ## MovingAverage\<F, N\>
 
 The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 
-| Function              | Result                                                     |
-| --------------------- | ---------------------------------------------------------- |
-| `new()`, `default()`  | an empty window                                            |
-| `update(x)`           | replaces the oldest sample once the window is full         |
-| `len()`, `is_empty()` | the number of samples held, at most `N`                    |
-| `value(mode)`         | `round(sum / len, mode)`; `None` while the window is empty |
-| `reset()`             | empties the window                                         |
+| Function               | Result                                                     |
+| ---------------------- | ---------------------------------------------------------- |
+| `new()`, `default()`   | an empty window                                            |
+| `saturating_update(x)` | replaces the oldest sample once the window is full         |
+| `len()`, `is_empty()`  | the number of samples held, at most `N`                    |
+| `value(mode)`          | `round(sum / len, mode)`; `None` while the window is empty |
+| `reset()`              | empties the window, in constant time                       |
 
 - The sum is exact; the value is the correctly rounded mean of the samples held,
   between the smallest and the largest of them.
+- `value` returns `None` for an absence, not a failure: there is no `checked_`
+  form.
 - **Cost**: one subtraction and one addition per sample, one 64-bit division per
-  reading; the window takes `4 * N` bytes.
+  reading. The window is stored in the value, `4 * N` bytes: the type is `Clone`
+  but not `Copy`, and has no equality.
 
 ## Integrator\<F\>
 
 `dt * (x_1 + ... + x_n)`, with `dt` an `Fx32<G>` of raw value `T`.
 
-| Function            | Result                                                                       | Fails                                        |
-| ------------------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
-| `new(dt, min, max)` | an integrator at zero                                                        | `None` unless `dt > 0` and `min <= 0 <= max` |
-| `update(x)`         | adds `x` to the sum, clamped to `ceil(min * 2^G / T)..=floor(max * 2^G / T)` | never                                        |
-| `value(mode)`       | `round(sum * T / 2^G, mode)`                                                 | never                                        |
-| `is_saturated()`    | whether the sum is at one of its limits                                      | never                                        |
-| `reset()`           | sets the sum to zero                                                         | never                                        |
+| Function                    | Result                                                                       | Fails                                                       |
+| --------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `checked_new(dt, min, max)` | an integrator at zero                                                        | `None` unless `dt > 0`, `min <= 0 <= max` and one step fits |
+| `saturating_update(x)`      | adds `x` to the sum, clamped to `ceil(min * 2^G / T)..=floor(max * 2^G / T)` | never                                                       |
+| `value(mode)`               | `round(sum * T / 2^G, mode)`                                                 | never                                                       |
+| `is_saturated()`            | whether the sum is at one of its limits                                      | never                                                       |
+| `reset()`                   | sets the sum to zero                                                         | never                                                       |
 
 - The value is the exact integral rounded once, as long as no clamping has
   occurred; it is always within `min..=max`. `|sum * T| <= 2^61`.
-- With `min = 0` or `max = 0` the sum is at a limit from the start, and
-  `is_saturated()` is true.
+- "One step fits" means `max * 2^G >= T` or `min * 2^G <= -T`: otherwise both
+  limits of the sum are zero and the integrator could never move.
+- When one limit of the sum is zero (`min = 0`, `max = 0`, or a limit smaller
+  than one step) the sum is at that limit from the start and whenever it comes
+  back to zero, and `is_saturated()` is true there.
 - **Cost**: one addition and two comparisons per sample; one multiplication and
   one shift per reading; two 64-bit divisions in `new`.
 
@@ -64,14 +73,16 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 
 - Harnesses `low_pass_stays_between_its_inputs` (every shift, state, sample and
   mode: the output and the next state stay within the bounds),
-  `low_pass_approaches_a_constant_input` (every shift and state: the distance to
-  a constant input shrinks, never changes side, and an output equal to the input
-  stays), `moving_average_window_3` (five samples of any value in a window of
-  three: length and rounded mean at each sample), `integrator_within_limits`
-  (three steps, any limits, sum and sample: limits of the sum, range and
-  rounding of the value), `integrator_total` (any step, limits and sample: no
-  panic, `None` exactly in the stated cases).
-- Limit: the 47 · 2^shift bound, and the distance to the exact filter over many
+  `low_pass_approaches_a_constant_input` (shifts 0, 1, 4 and 30, every state:
+  the distance to a constant input shrinks, never changes side, and an output
+  equal to the input stays), `low_pass_new_total` (every shift, value and mode:
+  `None` exactly above 30, the initial state, `reset`),
+  `moving_average_window_3` (five samples of any value in a window of three:
+  length and the quotient of `div_round` at each sample),
+  `integrator_within_limits` (three steps, any limits, sum and sample: limits of
+  the sum, range of the value, the quotient of `div_round`), `integrator_total`
+  (any step, limits and sample: no panic, `None` exactly in the stated cases).
+- Limit: the 45 · 2^shift bound, and the distance to the exact filter over many
   samples, are established by the proofs of the book and by the tests, not by
   Kani.
 - Unit tests in `src/filter.rs`: `low_pass_shift_range`,

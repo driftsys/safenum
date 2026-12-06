@@ -20,10 +20,11 @@ The first-order low-pass filter with coefficient \\( 2^{-k} \\) is
 After a step of the input it covers \\( 1 - 1/e \\) of the distance in about \\(
 2^k \\) samples.
 
-The obvious integer form, `y += (x - y) >> k`, is wrong in a way that matters:
-as soon as \\( \lvert x - y \rvert \lt 2^k \\) the shifted difference is zero
-(or minus one for ever, on the other side) and the output stops up to \\( 2^k -
-1 \\) steps away from its input, or creeps past it.
+The obvious integer form, `y += (x - y) >> k`, is wrong in a way that matters.
+From below, as soon as \\( x - y \lt 2^k \\) the shifted difference is zero and
+the output stops up to \\( 2^k - 1 \\) steps short of its input, for ever. From
+above the shift rounds down to minus one and the output walks one step per
+sample until it arrives: the response depends on the direction.
 
 `LowPass` keeps instead the integer \\( s \\), which stands for \\( 2^k \\)
 times the filtered value:
@@ -38,7 +39,7 @@ back at the next sample.
 use safenum::{Fx32, LowPass, Rounding};
 
 // A quarter of the distance at each sample, from 0 towards 100.
-let mut filter = LowPass::<8>::new(2, Fx32::ZERO, Rounding::NearestTiesEven).unwrap();
+let mut filter = LowPass::<8>::checked_new(2, Fx32::ZERO, Rounding::NearestTiesEven).unwrap();
 let x = Fx32::<8>::from_raw(100);
 let out: Vec<i32> = (0..6).map(|_| filter.update(x).raw()).collect();
 assert_eq!(out, [25, 44, 58, 68, 76, 82]);
@@ -63,8 +64,9 @@ of \\( 2^{-k} \\), at most \\( 1 - 2^{-k} \\), so \\( s - y = (2^k - 1) j + 2^k
 \le (2^k - 1) M + M = 2^k M \\). The lower bound is symmetric. ∎
 
 **F2 (it follows the exact filter).** For every \\( n \\), \\( \lvert y_n - Y_n
-\rvert \lt 2 \\) steps in a directed mode and \\( \lvert y_n - Y_n \rvert \le 1
-\\) step in a nearest mode. The bound does not grow with \\( n \\).
+\rvert \\) is at most 1 step in a nearest mode, less than 1 step with `Floor` or
+`Ceil`, and less than 2 steps with `Trunc`. The bound does not grow with \\( n
+\\).
 
 _Proof._ Let \\( S_n = s_n / 2^k \\) and \\( \delta_n = S_n - y_n \\), the
 rounding error of the output: \\( \lvert \delta \rvert \lt 1 \\), or \\( \le 1/2
@@ -76,12 +78,16 @@ S_{n-1}}{2^k} + \frac{\delta_{n-1}}{2^k}, \\]
 so the difference \\( d_n = S_n - Y_n \\) satisfies \\( d_n = (1 - 2^{-k})
 d_{n-1} + 2^{-k} \delta_{n-1} \\), with \\( d_0 = 0 \\): a weighted mean of the
 previous difference and of a rounding error. By induction \\( \lvert d_n \rvert
-\\) is below 1, or at most 1/2. The output adds its own rounding: \\( \lvert y_n
-\- Y_n \rvert \le \lvert \delta_n \rvert + \lvert d_n \rvert \\). ∎
+\\) is below 1, or at most 1/2. The output adds its own rounding, \\( y_n - Y_n
+= d_n - \delta_n \\): at most \\( 1/2 + 1/2 \\) in a nearest mode, less than \\(
+1 + 1 \\) in general. With `Floor` every \\( \delta \\) is in \\( [0, 1) \\), so
+\\( d_n \\) is too, and the difference of two numbers of \\( [0, 1) \\) is below
+1 in magnitude; `Ceil` is the mirror case. With `Trunc` the sign of \\( \delta
+\\) follows the sign of the state and can change. ∎
 
 **F3 (a constant input is reached).** If \\( x_n = x \\) for every \\( n \\),
 the output moves towards \\( x \\) without ever moving back or passing it,
-equals \\( x \\) after at most \\( 47 \cdot 2^k \\) samples, and then stays.
+equals \\( x \\) after at most \\( 45 \cdot 2^k \\) samples, and then stays.
 
 _Proof._ Let \\( e = s - 2^k x \\), and suppose \\( e \gt 0 \\) (the other side
 is symmetric). Then \\( t = x + e / 2^k \\) and \\( x \le y \le x + \lceil e /
@@ -99,13 +105,13 @@ at least one per sample until \\( y = x \\): fewer than \\( 2^{k+1} \\) samples.
 
 The last step can be slow. The exact filter never reaches its input; a mode that
 rounds towards the input (`Floor` from above) shows \\( x \\) as soon as the
-exact value is within one step, and a mode that rounds away from it (`Ceil` from
-above) shows \\( x + 1 \\) for up to \\( 2^k \\) more samples. A nearest mode is
-in between. All of them respect F2.
+state \\( s / 2^k \\) is within one step of it, and a mode that rounds away from
+it (`Ceil` from above) shows \\( x + 1 \\) for up to \\( 2^k \\) more samples. A
+nearest mode is in between. All of them respect F2.
 
 The shift is at most 30, so that \\( s \\) fits 62 bits for every 32-bit sample;
-`LowPass::new` returns `None` beyond. A shift of zero is no filter: the output
-is the last sample.
+`LowPass::checked_new` returns `None` beyond. A shift of zero is no filter: the
+output is the last sample.
 
 ## The moving average
 
@@ -129,9 +135,9 @@ N \le 2^{30} \\), which is checked at compile time: the sum is exact in 64 bits.
 A mean lies between its extreme terms, which are integers, and a rounding is
 monotonic and leaves integers unchanged. ∎
 
-Before any sample there is no mean: `value` returns `None`. Until the window is
-full the divisor is the number of samples received, so the first values are true
-means and not means with zeros.
+Before any sample there is no mean: `value` returns `None`, which is an absence
+and not a failure. Until the window is full the divisor is the number of samples
+received, so the first values are true means and not means with zeros.
 
 ```rust
 use safenum::{Fx32, MovingAverage, Rounding};
@@ -169,32 +175,34 @@ use safenum::{Fx32, Integrator, Rounding};
 
 // A step of 1/1024 s, limits -50 and 50 (raw, any format).
 let dt = Fx32::<10>::from_raw(1);
-let mut integral = Integrator::<0>::new(dt, Fx32::from_raw(-50), Fx32::from_raw(50)).unwrap();
+let mut integral = Integrator::<0>::checked_new(dt, Fx32::from_raw(-50), Fx32::from_raw(50)).unwrap();
 // Each product 3 / 1024 would round to zero; the sum does not.
 for _ in 0..2048 {
-    integral.update(Fx32::from_raw(3));
+    integral.saturating_update(Fx32::from_raw(3));
 }
 assert_eq!(integral.value(Rounding::Floor).raw(), 6);
 // It stops at the limit, and leaves it at the first sample of the other sign.
 for _ in 0..100_000 {
-    integral.update(Fx32::from_raw(1000));
+    integral.saturating_update(Fx32::from_raw(1000));
 }
 assert_eq!(integral.value(Rounding::Floor).raw(), 50);
 assert!(integral.is_saturated());
-integral.update(Fx32::from_raw(-1024));
+integral.saturating_update(Fx32::from_raw(-1024));
 assert_eq!(integral.value(Rounding::Floor).raw(), 49);
 ```
 
 **The limits.** An integrator without limits overflows, and one that is clamped
 only when read keeps accumulating beyond the limit and takes as long to come
-back (wind-up). `Integrator::new` takes the limits \\( m \le 0 \le M \\) of the
-value and derives the limits of the sum,
+back (wind-up). `Integrator::checked_new` takes the limits \\( m \le 0 \le M \\)
+of the value and derives the limits of the sum,
 
 \\[ \sigma_{\min} = \left\lceil \frac{2^G m}{T} \right\rceil, \qquad
 \sigma_{\max} = \left\lfloor \frac{2^G M}{T} \right\rfloor, \\]
 
 the extreme sums whose integral is inside \\( [m, M] \\). Each update clamps the
-sum to them.
+sum to them, hence its name, `saturating_update`. If both are zero, no sample of
+one step fits on either side and the integrator could never leave zero:
+`checked_new` returns `None`.
 
 **F5 (the integral is exact up to one rounding, inside its limits).** As long as
 no clamping has occurred, the value read is \\( \rho(I_n) \\), the exact
@@ -208,8 +216,9 @@ the value between the integers \\( m \\) and \\( M \\). For the sizes: \\(
 \lvert \sigma T \rvert \le 2^G \cdot 2^{31} \le 2^{61} \\), \\( \lvert \sigma
 \rvert \le 2^{61} \\) since \\( T \ge 1 \\), and a sample adds at most \\(
 2^{31} \\) before the clamping. The limits of the sum are of opposite signs or
-zero because \\( m \le 0 \le M \\); `new` returns `None` otherwise, and for a
-step that is not positive. ∎
+zero because \\( m \le 0 \le M \\), and not both zero; `checked_new` returns
+`None` otherwise, and for a step that is not positive. A sum at one limit is
+therefore not at the other, and a sample of the opposite sign moves it. ∎
 
 The limits are those of the sum, so the value at a limit is the largest multiple
 of \\( \Delta t \\) inside it, rounded: with \\( \Delta t = 0.75 \\) and \\( M =
@@ -227,5 +236,6 @@ the same `Fx32<F>`.
   arithmetic; the library offers the types for `Fx32` only.
 - The low-pass coefficient is a power of two. Another coefficient needs a
   multiplication at each sample and a wider state.
-- The moving average stores its window: \\( 4N \\) bytes.
+- The moving average stores its window in the value itself, \\( 4N \\) bytes;
+  the type is not `Copy`.
 - F3 bounds the number of samples, not the time: nothing here is constant-time.

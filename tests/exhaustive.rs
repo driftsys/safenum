@@ -738,7 +738,8 @@ fn low_pass_small_steps() {
         for y0 in -40..=40 {
             for x in -40..=40 {
                 for mode in MODES {
-                    let mut filter = LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
+                    let mut filter =
+                        LowPass::<8>::checked_new(shift, Fx32::from_raw(y0), mode).unwrap();
                     let (mut last, mut steps) = (y0, 0u32);
                     while last != x {
                         let y = filter.update(Fx32::from_raw(x)).raw();
@@ -750,7 +751,7 @@ fn low_pass_small_steps() {
                         assert!(towards, "{y0} {x} {shift} {mode:?}");
                         last = y;
                         steps += 1;
-                        assert!(steps <= 47 << shift, "{y0} {x} {shift} {mode:?}");
+                        assert!(steps <= 45 << shift, "{y0} {x} {shift} {mode:?}");
                     }
                     assert_eq!(filter.update(Fx32::from_raw(x)).raw(), x);
                 }
@@ -771,7 +772,7 @@ fn low_pass_small_sequences() {
                     for b in values {
                         for c in values {
                             let mut filter =
-                                LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
+                                LowPass::<8>::checked_new(shift, Fx32::from_raw(y0), mode).unwrap();
                             let (mut lo, mut hi) = (y0, y0);
                             for x in [a, b, c] {
                                 let y = filter.update(Fx32::from_raw(x)).raw();
@@ -816,11 +817,11 @@ fn moving_average_small_windows() {
 #[test]
 fn integrator_small_cases() {
     for dt in 1..=6i32 {
-        for (min, max) in [(-9, 9), (0, 7), (-7, 0), (-1, 20), (0, 0)] {
+        for (min, max) in [(-9, 9), (0, 7), (-7, 0), (-6, 20)] {
             let mut built = Vec::new();
             built.push((
                 1i128,
-                Integrator::<8>::new(
+                Integrator::<8>::checked_new(
                     Fx32::<0>::from_raw(dt),
                     Fx32::from_raw(min),
                     Fx32::from_raw(max),
@@ -829,7 +830,7 @@ fn integrator_small_cases() {
             ));
             built.push((
                 4,
-                Integrator::<8>::new(
+                Integrator::<8>::checked_new(
                     Fx32::<2>::from_raw(dt),
                     Fx32::from_raw(min),
                     Fx32::from_raw(max),
@@ -842,7 +843,7 @@ fn integrator_small_cases() {
                         let mut integral = start;
                         let mut sum = 0i128;
                         for x in [a, b] {
-                            integral.update(Fx32::from_raw(x));
+                            integral.saturating_update(Fx32::from_raw(x));
                             let next = sum + x as i128;
                             // Held: the product would leave the limits.
                             let inside = |s: i128| {
@@ -870,5 +871,21 @@ fn integrator_small_cases() {
             }
         }
     }
-    assert!(Integrator::<8>::new(Fx32::<0>::from_raw(1), Fx32::ZERO, Fx32::ZERO).is_some());
+    // Limits that hold no whole step: refused.
+    for dt in 1..=6i32 {
+        for min in -7..=0 {
+            for max in 0..=7 {
+                let built = Integrator::<8>::checked_new(
+                    Fx32::<1>::from_raw(dt),
+                    Fx32::from_raw(min),
+                    Fx32::from_raw(max),
+                );
+                assert_eq!(
+                    built.is_some(),
+                    2 * max >= dt || 2 * min <= -dt,
+                    "{dt} {min} {max}"
+                );
+            }
+        }
+    }
 }

@@ -1951,7 +1951,7 @@ fn low_pass_chk(shift: u32) {
     let one = p2(shift);
     for (y0, x) in pairs(0xF117 + shift as u64) {
         for m in MODES {
-            let mut filter = LowPass::<20>::new(shift, Fx32::from_raw(y0), m).unwrap();
+            let mut filter = LowPass::<20>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
             let (lo, hi) = (y0.min(x), y0.max(x));
             let mut state = y0 as i128 * one;
             // The exact filter after n samples, times 2^(n shift).
@@ -1964,10 +1964,10 @@ fn low_pass_chk(shift: u32) {
                 exact = exact * (one - 1) + x as i128 * scale;
                 scale *= one;
                 let err = (got as i128 * scale - exact).abs();
-                if NEAREST.contains(&m) {
-                    assert!(err <= scale, "{y0} {x} {shift} {m:?}");
-                } else {
-                    assert!(err < 2 * scale, "{y0} {x} {shift} {m:?}");
+                match m {
+                    Trunc => assert!(err < 2 * scale, "{y0} {x} {shift} {m:?}"),
+                    Floor | Ceil => assert!(err < scale, "{y0} {x} {shift} {m:?}"),
+                    _ => assert!(err <= scale, "{y0} {x} {shift} {m:?}"),
                 }
             }
         }
@@ -1983,18 +1983,20 @@ fn integrator_chk<const G: u32>() {
     for (k, &(a, b)) in pairs(0x1A7E + G as u64).iter().enumerate().take(4000) {
         let dt = steps[k % steps.len()];
         let (min, max) = (a.min(0), b.max(0));
-        let mut integral = Integrator::<20>::new(
+        let lo = rnd(min as i128 * one, dt as i128, Ceil);
+        let hi = rnd(max as i128 * one, dt as i128, Floor);
+        let built = Integrator::<20>::checked_new(
             Fx32::<G>::from_raw(dt),
             Fx32::from_raw(min),
             Fx32::from_raw(max),
-        )
-        .unwrap();
-        let lo = rnd(min as i128 * one, dt as i128, Ceil);
-        let hi = rnd(max as i128 * one, dt as i128, Floor);
+        );
+        // Refused exactly when no whole step fits on either side.
+        assert_eq!(built.is_some(), lo < hi, "{dt} {min} {max}");
+        let Some(mut integral) = built else { continue };
         let mut sum = 0i128;
         for j in 0..4 {
             let x = [a, b, g[(k + j) % g.len()], g[(7 * k + j) % g.len()]][j];
-            integral.update(Fx32::from_raw(x));
+            integral.saturating_update(Fx32::from_raw(x));
             sum = (sum + x as i128).clamp(lo, hi);
             assert_eq!(integral.is_saturated(), sum == lo || sum == hi);
             for m in MODES {
@@ -2010,11 +2012,13 @@ fn integrator_chk<const G: u32>() {
     }
     // A step that is not positive, or limits that do not hold zero.
     for dt in [0, -1, i32::MIN] {
-        assert!(Integrator::<20>::new(Fx32::<G>::from_raw(dt), Fx32::MIN, Fx32::MAX).is_none());
+        assert!(
+            Integrator::<20>::checked_new(Fx32::<G>::from_raw(dt), Fx32::MIN, Fx32::MAX).is_none()
+        );
     }
     let dt = Fx32::<G>::from_raw(1);
-    assert!(Integrator::<20>::new(dt, Fx32::from_raw(1), Fx32::MAX).is_none());
-    assert!(Integrator::<20>::new(dt, Fx32::MIN, Fx32::from_raw(-1)).is_none());
+    assert!(Integrator::<20>::checked_new(dt, Fx32::from_raw(1), Fx32::MAX).is_none());
+    assert!(Integrator::<20>::checked_new(dt, Fx32::MIN, Fx32::from_raw(-1)).is_none());
 }
 
 /// The moving average over `N` samples, sliding along the grid.
@@ -2040,7 +2044,7 @@ fn grid_filters() {
     for shift in 0..=30 {
         low_pass_chk(shift);
     }
-    assert!(LowPass::<20>::new(31, Fx32::ZERO, Floor).is_none());
+    assert!(LowPass::<20>::checked_new(31, Fx32::ZERO, Floor).is_none());
     each!(
         integrator_chk,
         [

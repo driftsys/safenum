@@ -1111,7 +1111,7 @@ proptest! {
     /// rounded state, and the state moves by the sample minus the output.
     #[test]
     fn low_pass(shift in 0u32..=30, y0 in raw(), xs in samples(60), m in mode()) {
-        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
         let mut state = (y0 as i128) << shift;
         let (mut lo, mut hi) = (y0, y0);
         prop_assert_eq!(filter.value().raw(), y0);
@@ -1128,13 +1128,13 @@ proptest! {
     }
 
     /// Against the filter computed without rounding, y + (x - y) / 2^shift
-    /// as an exact fraction: less than two steps away, one for a nearest
-    /// mode.
+    /// as an exact fraction: less than two steps away for `Trunc`, less
+    /// than one for `Floor` and `Ceil`, at most one for a nearest mode.
     #[test]
     fn low_pass_follows_the_exact_filter(
         shift in 0u32..=4, y0 in raw(), xs in samples(20), m in mode(),
     ) {
-        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
         // The exact output is num / 2^bits.
         let (mut num, mut bits) = (y0 as i128, 0u32);
         for x in xs {
@@ -1143,11 +1143,12 @@ proptest! {
             bits += shift;
             let got = filter.update(Fx32::from_raw(x)).raw() as i128;
             let twice_err = 2 * ((got << bits) - num).abs();
-            let nearest = !matches!(m, Rounding::Floor | Rounding::Ceil | Rounding::Trunc);
-            if nearest {
-                prop_assert!(twice_err <= 2 << bits, "{got} {num} {bits}");
-            } else {
-                prop_assert!(twice_err < 4 << bits, "{got} {num} {bits}");
+            match m {
+                Rounding::Trunc => prop_assert!(twice_err < 4 << bits, "{got} {num} {bits}"),
+                Rounding::Floor | Rounding::Ceil => {
+                    prop_assert!(twice_err < 2 << bits, "{got} {num} {bits}")
+                }
+                _ => prop_assert!(twice_err <= 2 << bits, "{got} {num} {bits}"),
             }
         }
     }
@@ -1155,7 +1156,7 @@ proptest! {
     /// A constant input is reached exactly, without overshoot, and kept.
     #[test]
     fn low_pass_reaches_its_input(shift in 0u32..=8, y0 in raw(), x in raw(), m in mode()) {
-        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
         let (mut last, mut steps) = (y0, 0u32);
         while last != x {
             let y = filter.update(Fx32::from_raw(x)).raw();
@@ -1163,8 +1164,8 @@ proptest! {
             prop_assert!(towards);
             last = y;
             steps += 1;
-            // The bound of the book: 47 times 2^shift samples.
-            prop_assert!(steps <= 47 << shift, "{steps}");
+            // The bound of the book: 45 times 2^shift samples.
+            prop_assert!(steps <= 45 << shift, "{steps}");
         }
         for _ in 0..5 {
             prop_assert_eq!(filter.update(Fx32::from_raw(x)).raw(), x);
@@ -1190,8 +1191,17 @@ macro_rules! moving_average {
                     let (lo, hi) = (window.iter().min().unwrap(), window.iter().max().unwrap());
                     prop_assert!(*lo <= got && got <= *hi);
                 }
+                // After a reset it behaves as a new window.
                 mean.reset();
-                prop_assert_eq!(mean, MovingAverage::new());
+                prop_assert!(mean.is_empty());
+                prop_assert_eq!(mean.value(m), None);
+                let mut fresh = MovingAverage::<12, $n>::new();
+                for &x in xs.iter().rev() {
+                    mean.update(Fx32::from_raw(x));
+                    fresh.update(Fx32::from_raw(x));
+                    prop_assert_eq!(mean.len(), fresh.len());
+                    prop_assert_eq!(mean.value(m), fresh.value(m));
+                }
             }
         }
     };
@@ -1215,14 +1225,17 @@ macro_rules! integrator {
                 xs in samples(40), m in mode(),
             ) {
                 let (lo_raw, hi_raw) = (Fx32::<12>::from_raw(min), Fx32::<12>::from_raw(max));
-                let mut integral = Integrator::new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw).unwrap();
+                let built = Integrator::checked_new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw);
                 let one: i128 = 1 << $g;
                 let lo = exact_round(min as i128 * one, dt as i128, Rounding::Ceil);
                 let hi = exact_round(max as i128 * one, dt as i128, Rounding::Floor);
+                // Refused exactly when no whole step fits on either side.
+                prop_assert_eq!(built.is_some(), lo < hi);
+                let Some(mut integral) = built else { return Ok(()) };
                 let (mut sum, mut free, mut clamped) = (0i128, 0i128, false);
                 prop_assert_eq!(integral.value(m).raw(), 0);
                 for x in xs {
-                    integral.update(Fx32::from_raw(x));
+                    integral.saturating_update(Fx32::from_raw(x));
                     free += x as i128;
                     clamped |= sum + x as i128 != (sum + x as i128).clamp(lo, hi);
                     sum = (sum + x as i128).clamp(lo, hi);

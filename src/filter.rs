@@ -19,7 +19,7 @@ use crate::{
 /// ```
 /// use safenum::{Fx32, LowPass, Rounding};
 /// type Q16 = Fx32<16>;
-/// let mut filter = LowPass::new(3, Q16::ZERO, Rounding::NearestTiesEven).unwrap();
+/// let mut filter = LowPass::checked_new(3, Q16::ZERO, Rounding::NearestTiesEven).unwrap();
 /// let step = Q16::from_raw(100);
 /// assert_eq!(filter.update(step).raw(), 12); // 100 / 8, rounded
 /// assert_eq!(filter.update(step).raw(), 24); // 188 / 8 = 23.5, to even
@@ -28,6 +28,9 @@ use crate::{
 /// }
 /// assert_eq!(filter.value(), step); // reached exactly
 /// ```
+///
+/// Two filters are equal when their internal states are, which is more
+/// than showing the same output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LowPass<const F: u32> {
     /// The output times `2^shift`, with its remainder.
@@ -40,7 +43,10 @@ impl<const F: u32> LowPass<F> {
     /// A filter with the coefficient `2^-shift` that starts at `initial`
     /// and rounds its output per `mode`. `None` if `shift` is above 30.
     /// A shift of zero is no filter: the output is the input.
-    pub const fn new(shift: u32, initial: Fx32<F>, mode: Rounding) -> Option<Self> {
+    ///
+    /// The mode belongs to the filter, not to each reading, because the
+    /// rounded output is fed back into the state.
+    pub const fn checked_new(shift: u32, initial: Fx32<F>, mode: Rounding) -> Option<Self> {
         if shift > 30 {
             return None;
         }
@@ -104,7 +110,11 @@ impl<const F: u32> LowPass<F> {
 /// mean.update(Q8::from_raw(90)); // the first sample leaves the window
 /// assert_eq!(mean.value(Rounding::Floor), Some(Q8::from_raw(50))); // 200 / 4
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+///
+/// The window is stored in the value itself, `4 * N` bytes: the type is
+/// not `Copy`, and a large window belongs in a `static` or behind a
+/// reference.
+#[derive(Clone, Debug)]
 pub struct MovingAverage<const F: u32, const N: usize> {
     window: [i32; N],
     /// The exact sum of the samples in the window: below `N * 2^31`.
@@ -117,7 +127,7 @@ pub struct MovingAverage<const F: u32, const N: usize> {
 
 impl<const F: u32, const N: usize> MovingAverage<F, N> {
     const WINDOW_OK: () = assert!(
-        N >= 1 && N <= 1 << 30,
+        N >= 1 && (N as u64) <= 1 << 30,
         "MovingAverage<F, N>: N must be between 1 and 2^30"
     );
 
@@ -150,8 +160,10 @@ impl<const F: u32, const N: usize> MovingAverage<F, N> {
     /// Take one sample; the oldest leaves the window once it is full.
     pub fn update(&mut self, x: Fx32<F>) {
         if let Some(slot) = self.window.get_mut(self.next) {
-            // A slot of a window that is not full yet holds zero.
-            self.sum = self.sum - *slot as i64 + x.raw() as i64;
+            // Until the window is full no sample leaves it: what the slot
+            // holds then is left over from before a reset.
+            let leaving = if self.len < N { 0 } else { *slot };
+            self.sum = self.sum - leaving as i64 + x.raw() as i64;
             *slot = x.raw();
         }
         self.len = (self.len + 1).min(N);
@@ -169,9 +181,11 @@ impl<const F: u32, const N: usize> MovingAverage<F, N> {
         Some(Fx32::from_raw(sat_i32(mean)))
     }
 
-    /// Empty the window.
+    /// Empty the window, in constant time.
     pub const fn reset(&mut self) {
-        *self = Self::new();
+        self.sum = 0;
+        self.len = 0;
+        self.next = 0;
     }
 }
 
@@ -195,9 +209,9 @@ impl<const F: u32, const N: usize> Default for MovingAverage<F, N> {
 /// // A step of 0.01 s in Q2.30, limits of -1 and 2.
 /// let dt = Fx32::<30>::from_raw(10_737_418); // 0.0099999998
 /// let (min, max) = (Q16::from_raw(-1 << 16), Q16::from_raw(2 << 16));
-/// let mut integral = Integrator::new(dt, min, max).unwrap();
+/// let mut integral = Integrator::checked_new(dt, min, max).unwrap();
 /// for _ in 0..100 {
-///     integral.update(Q16::from_raw(3 << 15)); // 1.5 per second
+///     integral.saturating_update(Q16::from_raw(3 << 15)); // 1.5 per second
 /// }
 /// // 1.5 after one second, less the error of the step itself.
 /// assert_eq!(integral.value(Rounding::NearestTiesEven).raw(), 98_304);
@@ -215,8 +229,15 @@ pub struct Integrator<const F: u32> {
 
 impl<const F: u32> Integrator<F> {
     /// An integrator at zero with the step `dt` and the limits `min` and
-    /// `max`. `None` unless `dt > 0` and `min <= 0 <= max`.
-    pub const fn new<const G: u32>(dt: Fx32<G>, min: Fx32<F>, max: Fx32<F>) -> Option<Self> {
+    /// `max`. `None` unless `dt > 0`, `min <= 0 <= max`, and the limits
+    /// leave room for at least one sample of one step on one side
+    /// (`max >= dt` or `min <= -dt` in raw terms): an integrator that could
+    /// never leave zero is a mistake in the limits.
+    pub const fn checked_new<const G: u32>(
+        dt: Fx32<G>,
+        min: Fx32<F>,
+        max: Fx32<F>,
+    ) -> Option<Self> {
         if dt.raw() <= 0 || min.raw() > 0 || max.raw() < 0 {
             return None;
         }
@@ -225,6 +246,9 @@ impl<const F: u32> Integrator<F> {
         // at most 2^61, and lo <= 0 <= hi.
         let lo = div_round_pos((min.raw() as i64) << G, step, Rounding::Ceil);
         let hi = div_round_pos((max.raw() as i64) << G, step, Rounding::Floor);
+        if lo == hi {
+            return None;
+        }
         Some(Self {
             sum: 0,
             lo,
@@ -235,7 +259,7 @@ impl<const F: u32> Integrator<F> {
     }
 
     /// Take one sample: add it to the sum, which stops at the limits.
-    pub fn update(&mut self, x: Fx32<F>) {
+    pub fn saturating_update(&mut self, x: Fx32<F>) {
         // |sum| <= 2^61 and |x| <= 2^31: no overflow.
         self.sum = (self.sum + x.raw() as i64).min(self.hi).max(self.lo);
     }
@@ -293,7 +317,7 @@ mod tests {
     type Q16 = Fx32<16>;
 
     fn low_pass(shift: u32, initial: i32, mode: Rounding) -> LowPass<16> {
-        match LowPass::new(shift, Q16::from_raw(initial), mode) {
+        match LowPass::checked_new(shift, Q16::from_raw(initial), mode) {
             Some(filter) => filter,
             None => unreachable!("shift {shift}"),
         }
@@ -302,9 +326,9 @@ mod tests {
     #[test]
     fn low_pass_shift_range() {
         for mode in MODES {
-            assert!(LowPass::new(30, Q16::MAX, mode).is_some());
-            assert_eq!(LowPass::new(31, Q16::ZERO, mode), None);
-            assert_eq!(LowPass::new(u32::MAX, Q16::ZERO, mode), None);
+            assert!(LowPass::checked_new(30, Q16::MAX, mode).is_some());
+            assert_eq!(LowPass::checked_new(31, Q16::ZERO, mode), None);
+            assert_eq!(LowPass::checked_new(u32::MAX, Q16::ZERO, mode), None);
             // A shift of zero is no filter.
             let mut plain = low_pass(0, 7, mode);
             assert_eq!(plain.value().raw(), 7);
@@ -452,7 +476,7 @@ mod tests {
         let mut mean = MovingAverage::<16, 3>::new();
         assert!(mean.is_empty());
         assert_eq!(mean.len(), 0);
-        assert_eq!(mean, MovingAverage::default());
+        assert!(MovingAverage::<16, 3>::default().is_empty());
         for mode in MODES {
             assert_eq!(mean.value(mode), None);
         }
@@ -468,11 +492,22 @@ mod tests {
             assert!(!mean.is_empty());
             assert_eq!(mean.value(Floor), Some(Q16::from_raw(want)), "sample {k}");
         }
-        mean.reset();
-        assert_eq!(mean, MovingAverage::new());
-        assert_eq!(mean.value(Floor), None);
-        mean.update(Q16::from_raw(-9));
-        assert_eq!(mean.value(Floor), Some(Q16::from_raw(-9)));
+        // A reset forgets the samples, wherever the window was.
+        for used in 0..7 {
+            let mut mean = MovingAverage::<16, 3>::new();
+            for k in 0..used {
+                mean.update(Q16::from_raw(1000 + k));
+            }
+            mean.reset();
+            assert!(mean.is_empty());
+            assert_eq!(mean.len(), 0);
+            assert_eq!(mean.value(Floor), None);
+            for (k, (x, want)) in [-9, 3, 30, 60].into_iter().zip([-9, -3, 8, 31]).enumerate() {
+                mean.update(Q16::from_raw(x));
+                assert_eq!(mean.len(), (k + 1).min(3));
+                assert_eq!(mean.value(Floor), Some(Q16::from_raw(want)), "{used} {k}");
+            }
+        }
         // A window of one sample is the last sample.
         for mode in MODES {
             assert_eq!(mean_of::<1>(&[4, -8, 15], mode), Some(15));
@@ -497,7 +532,7 @@ mod tests {
     }
 
     fn integrator<const G: u32>(dt: i32, min: i32, max: i32) -> Integrator<16> {
-        match Integrator::new(
+        match Integrator::checked_new(
             Fx32::<G>::from_raw(dt),
             Q16::from_raw(min),
             Q16::from_raw(max),
@@ -510,7 +545,7 @@ mod tests {
     #[test]
     fn integrator_needs_a_step_and_limits_around_zero() {
         let new = |dt: i32, min: i32, max: i32| {
-            Integrator::new(
+            Integrator::checked_new(
                 Fx32::<8>::from_raw(dt),
                 Q16::from_raw(min),
                 Q16::from_raw(max),
@@ -524,7 +559,15 @@ mod tests {
         assert_eq!(new(1, 5, -5), None);
         assert!(new(1, 0, 5).is_some());
         assert!(new(1, -5, 0).is_some());
-        assert!(new(1, 0, 0).is_some());
+        // No room for one step on either side: it could never leave zero.
+        assert_eq!(new(1, 0, 0), None);
+        // A step of 10 (2560 / 2^8) against limits of 5 and 9, then 10.
+        assert_eq!(new(2560, -5, 5), None);
+        assert_eq!(new(2560, -9, 9), None);
+        assert!(new(2560, -9, 10).is_some());
+        assert!(new(2560, -10, 9).is_some());
+        assert!(new(2560, 0, 10).is_some());
+        assert!(new(2560, -10, 0).is_some());
         assert!(new(i32::MAX, i32::MIN, i32::MAX).is_some());
     }
 
@@ -540,7 +583,7 @@ mod tests {
         ] {
             for (mode, want) in MODES.into_iter().zip(want) {
                 let mut integral = integrator::<1>(1, -100, 100);
-                integral.update(Q16::from_raw(x));
+                integral.saturating_update(Q16::from_raw(x));
                 assert_eq!(integral.value(mode).raw(), want, "{x} {mode:?}");
             }
         }
@@ -548,12 +591,12 @@ mod tests {
         // give 1000/1024, not a thousand rounded steps.
         let mut integral = integrator::<10>(1, -100, 100);
         for _ in 0..1000 {
-            integral.update(Q16::from_raw(1));
+            integral.saturating_update(Q16::from_raw(1));
         }
         assert_eq!(integral.value(Floor).raw(), 0);
         assert_eq!(integral.value(Ceil).raw(), 1);
         for _ in 0..24 {
-            integral.update(Q16::from_raw(1));
+            integral.saturating_update(Q16::from_raw(1));
         }
         assert_eq!(integral.value(Floor).raw(), 1);
         assert_eq!(integral.value(Ceil).raw(), 1);
@@ -564,46 +607,46 @@ mod tests {
         // A step of one: the sum is the value.
         let mut integral = integrator::<0>(1, -10, 10);
         assert!(!integral.is_saturated());
-        integral.update(Q16::from_raw(7));
+        integral.saturating_update(Q16::from_raw(7));
         assert_eq!(integral.value(Floor).raw(), 7);
         assert!(!integral.is_saturated());
-        integral.update(Q16::from_raw(7));
+        integral.saturating_update(Q16::from_raw(7));
         assert_eq!(integral.value(Floor).raw(), 10);
         assert!(integral.is_saturated());
-        integral.update(Q16::MAX);
+        integral.saturating_update(Q16::MAX);
         assert_eq!(integral.value(Floor).raw(), 10);
         // It leaves the limit at once: nothing was wound up beyond it.
-        integral.update(Q16::from_raw(-1));
+        integral.saturating_update(Q16::from_raw(-1));
         assert_eq!(integral.value(Floor).raw(), 9);
         assert!(!integral.is_saturated());
-        integral.update(Q16::MIN);
+        integral.saturating_update(Q16::MIN);
         assert_eq!(integral.value(Floor).raw(), -10);
         assert!(integral.is_saturated());
-        integral.update(Q16::from_raw(3));
+        integral.saturating_update(Q16::from_raw(3));
         assert_eq!(integral.value(Floor).raw(), -7);
         integral.reset();
         assert_eq!(integral, integrator::<0>(1, -10, 10));
         assert_eq!(integral.value(Floor).raw(), 0);
         // A step of three: the largest sums within the limits are 3 and -3.
         let mut integral = integrator::<0>(3, -10, 10);
-        integral.update(Q16::from_raw(100));
+        integral.saturating_update(Q16::from_raw(100));
         assert_eq!(integral.value(Floor).raw(), 9);
-        integral.update(Q16::from_raw(-100));
+        integral.saturating_update(Q16::from_raw(-100));
         assert_eq!(integral.value(Floor).raw(), -9);
         // A step of 0.75: thirteen steps are 9.75, fourteen would be 10.5.
         let mut integral = integrator::<2>(3, -10, 10);
-        integral.update(Q16::from_raw(50));
+        integral.saturating_update(Q16::from_raw(50));
         assert_eq!(integral.value(Floor).raw(), 9);
         assert_eq!(integral.value(Ceil).raw(), 10);
-        integral.update(Q16::from_raw(-50));
+        integral.saturating_update(Q16::from_raw(-50));
         assert_eq!(integral.value(Floor).raw(), -10);
         assert_eq!(integral.value(Ceil).raw(), -9);
         // Limits at zero: nothing accumulates on that side.
         let mut integral = integrator::<0>(1, 0, 10);
         assert!(integral.is_saturated());
-        integral.update(Q16::from_raw(-5));
+        integral.saturating_update(Q16::from_raw(-5));
         assert_eq!(integral.value(Floor).raw(), 0);
-        integral.update(Q16::from_raw(5));
+        integral.saturating_update(Q16::from_raw(5));
         assert_eq!(integral.value(Floor).raw(), 5);
     }
 
@@ -614,15 +657,15 @@ mod tests {
             // The smallest step with the widest limits.
             let mut integral = integrator::<30>(1, i32::MIN, i32::MAX);
             for _ in 0..3 {
-                integral.update(Q16::MAX);
+                integral.saturating_update(Q16::MAX);
             }
             assert_eq!(integral.value(mode).raw(), small);
             // The largest step: one sample of 1 is already the whole range.
             let mut integral = integrator::<0>(i32::MAX, i32::MIN, i32::MAX);
-            integral.update(Q16::MAX);
+            integral.saturating_update(Q16::MAX);
             assert_eq!(integral.value(mode), Q16::MAX);
             assert!(integral.is_saturated());
-            integral.update(Q16::MIN);
+            integral.saturating_update(Q16::MIN);
             assert_eq!(integral.value(mode).raw(), -i32::MAX);
             assert!(integral.is_saturated());
         }
