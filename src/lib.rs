@@ -77,5 +77,6 @@ mod proofs;
 #[doc = include_str!("../docs/math/functions.md")]
 #[doc = include_str!("../docs/math/sqrt.md")]
 #[doc = include_str!("../docs/math/interpolation.md")]
+#[doc = include_str!("../docs/math/recip-hypot.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

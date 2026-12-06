@@ -808,3 +808,93 @@ fn interp_total() {
         assert!(inside);
     }
 }
+
+/// The reciprocal never panics, for every i32 raw value: in Fx32<24> and
+/// Dec32<2> it is `None` exactly for zero or a result out of range (in
+/// Dec32<2> every non-zero value has a reciprocal that fits), and a result
+/// has the sign of its input or is zero. The same holds without the range
+/// statement at the largest scales, Fx32<30> and Dec32<9>, where the
+/// numerator is 2^60 and 10^18. As for the other divisions by a run-time
+/// value, the value of the quotient is checked by the tests only.
+#[kani::proof]
+fn recip_total() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let fx = Fx32::<24>::from_raw(raw).checked_recip(mode);
+    let dec = Dec32::<2>::from_raw(raw).checked_recip(mode);
+    // 2^48 / raw fits exactly when raw is outside (-2^17, 2^17].
+    assert!(fx.is_none() == (raw > -(1 << 17) && raw <= (1 << 17)));
+    assert!(dec.is_some() == (raw != 0));
+    if let Some(r) = fx {
+        assert!(r.raw() == 0 || (r.raw() < 0) == (raw < 0));
+    }
+    if let Some(r) = dec {
+        assert!(r.raw() == 0 || (r.raw() < 0) == (raw < 0));
+    }
+    let wide = Fx32::<30>::from_raw(raw).checked_recip(mode);
+    let wide_dec = Dec32::<9>::from_raw(raw).checked_recip(mode);
+    if raw == 0 {
+        assert!(wide.is_none() && wide_dec.is_none());
+    }
+}
+
+/// The hypotenuse of two 8-bit raw values is correctly rounded in every
+/// mode (checked by squaring), and identical in the two types.
+#[kani::proof]
+#[kani::unwind(34)]
+fn hypot_correctly_rounded_8() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    let mode = any_mode();
+    let r = Fx32::<16>::from_raw(a)
+        .checked_hypot(Fx32::from_raw(b), mode)
+        .unwrap()
+        .raw() as i64;
+    let d = Dec32::<2>::from_raw(a)
+        .checked_hypot(Dec32::from_raw(b), mode)
+        .unwrap()
+        .raw() as i64;
+    assert!(r == d && r >= 0);
+    let n = (a as i64) * (a as i64) + (b as i64) * (b as i64);
+    match mode {
+        Rounding::Floor | Rounding::Trunc => assert!(r * r <= n && n < (r + 1) * (r + 1)),
+        Rounding::Ceil => assert!(n <= r * r && (r == 0 || (r - 1) * (r - 1) < n)),
+        _ => assert!(
+            4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n)
+        ),
+    }
+}
+
+/// The hypotenuse never panics at the top of the range: one leg is
+/// `k * 2^16` for every 16-bit `k` (so it reaches `i32::MIN`), the other is
+/// one of the extremes and small values, in both types. The sum of squares
+/// cannot overflow; a result is not below the first leg; the most negative
+/// value never has a result. A fully free 32-bit leg is beyond the solver
+/// (its square feeds the 32 steps of the root); the tests cover it.
+#[kani::proof]
+#[kani::unwind(34)]
+fn hypot_total() {
+    let a = (kani::any::<i16>() as i32) << 16;
+    let b = match kani::any::<u8>() % 6 {
+        0 => 0,
+        1 => 1,
+        2 => -1,
+        3 => i32::MAX,
+        4 => i32::MIN,
+        _ => 65_536,
+    };
+    let mode = any_mode();
+    let fx = Fx32::<16>::from_raw(a).checked_hypot(Fx32::from_raw(b), mode);
+    let dec = Dec32::<2>::from_raw(b).checked_hypot(Dec32::from_raw(a), mode);
+    if a == i32::MIN || b == i32::MIN {
+        assert!(fx.is_none() && dec.is_none());
+    }
+    if let Some(r) = fx {
+        assert!(r.raw() as i64 >= (a as i64).abs());
+    }
+    if let Some(r) = dec {
+        assert!(r.raw() as i64 >= (a as i64).abs());
+    }
+    if b == 0 && a != i32::MIN {
+        assert!(fx.is_some() && dec.is_some());
+    }
+}

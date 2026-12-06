@@ -6,24 +6,26 @@ conversion); the check runs when code is generated, so `cargo check` alone does
 not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
 prints the raw integer (`Dec32(1234)`).
 
-| Operation                          | Result                                                  | Fails / saturates when                                        |
-| ---------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| `from_raw`, `raw`                  | the raw integer, unchanged                              | never                                                         |
-| `checked_from_int(int)`            | the decimal equal to `int`                              | `None` if `int * 10^D` does not fit in `i32`                  |
-| `checked_add`, `checked_sub`       | exact sum or difference                                 | `None` if it does not fit in `i32`                            |
-| `saturating_add`, `saturating_sub` | exact, clamped to `[MIN, MAX]`                          | clamps                                                        |
-| `checked_neg`, `checked_abs`       | exact                                                   | `None` for `Dec32::MIN`                                       |
-| `==`, `<`, `cmp`                   | order of the values (same `D` only, by the type)        | never                                                         |
-| `checked_mul_int(k)`               | exact product with the integer `k`                      | `None` if it does not fit in `i32`                            |
-| `checked_div_int(k, mode)`         | `round(raw / k, mode)`                                  | `None` if `k == 0`, or for `MIN / -1`                         |
-| `checked_mul_to::<D2, OUT>(b, m)`  | product of `Dec32<D>` and `Dec32<D2>` in `OUT`          | `None` if it does not fit in `Dec32<OUT>`                     |
-| `checked_sqrt(mode)`               | `round(sqrt(raw * 10^D), mode)`, correctly rounded      | `None` for a negative value only                              |
-| `checked_lerp(to, t, mode)`        | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>` | `None` if `t` is outside `[0, 1]`                             |
-| `checked_interp(&xs, &ys, mode)`   | piecewise-linear table value at `self`, rounded once    | `None` outside the table, or for an empty or mismatched table |
-| `round_to_int(mode)`               | `round(raw / 10^D, mode)` as `i32`                      | never: the magnitude cannot exceed that of `raw`              |
-| `checked_rescale::<D2>(mode)`      | same value with `D2` digits                             | `None` if `D2 > D` and the result does not fit                |
-| `Display`                          | sign, integer part, exactly `D` fraction digits         | never                                                         |
-| `parse(text)`, `FromStr`           | the value written by `text`, exactly                    | `Err(ParseDecError)`, see below                               |
+| Operation                          | Result                                                          | Fails / saturates when                                        |
+| ---------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| `from_raw`, `raw`                  | the raw integer, unchanged                                      | never                                                         |
+| `checked_from_int(int)`            | the decimal equal to `int`                                      | `None` if `int * 10^D` does not fit in `i32`                  |
+| `checked_add`, `checked_sub`       | exact sum or difference                                         | `None` if it does not fit in `i32`                            |
+| `saturating_add`, `saturating_sub` | exact, clamped to `[MIN, MAX]`                                  | clamps                                                        |
+| `checked_neg`, `checked_abs`       | exact                                                           | `None` for `Dec32::MIN`                                       |
+| `==`, `<`, `cmp`                   | order of the values (same `D` only, by the type)                | never                                                         |
+| `checked_mul_int(k)`               | exact product with the integer `k`                              | `None` if it does not fit in `i32`                            |
+| `checked_div_int(k, mode)`         | `round(raw / k, mode)`                                          | `None` if `k == 0`, or for `MIN / -1`                         |
+| `checked_mul_to::<D2, OUT>(b, m)`  | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                  | `None` if it does not fit in `Dec32<OUT>`                     |
+| `checked_sqrt(mode)`               | `round(sqrt(raw * 10^D), mode)`, correctly rounded              | `None` for a negative value only                              |
+| `checked_recip(mode)`              | `round(10^(2D) / raw, mode)`, correctly rounded                 | `None` for zero, or if the result does not fit                |
+| `checked_hypot(rhs, mode)`         | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded | `None` if the rounded result does not fit                     |
+| `checked_lerp(to, t, mode)`        | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>`         | `None` if `t` is outside `[0, 1]`                             |
+| `checked_interp(&xs, &ys, mode)`   | piecewise-linear table value at `self`, rounded once            | `None` outside the table, or for an empty or mismatched table |
+| `round_to_int(mode)`               | `round(raw / 10^D, mode)` as `i32`                              | never: the magnitude cannot exceed that of `raw`              |
+| `checked_rescale::<D2>(mode)`      | same value with `D2` digits                                     | `None` if `D2 > D` and the result does not fit                |
+| `Display`                          | sign, integer part, exactly `D` fraction digits                 | never                                                         |
+| `parse(text)`, `FromStr`           | the value written by `text`, exactly                            | `Err(ParseDecError)`, see below                               |
 
 Addition, subtraction, comparison, `checked_mul_int`, and `checked_rescale` to
 more digits are exact: there is no rounding inside them. There is no division
@@ -67,6 +69,11 @@ between two decimals; convert to `Fx32`.
   strictly increasing. Derivation in
   [Linear interpolation](../math/interpolation.md).
 
+- **`checked_recip`** and **`checked_hypot`** return the true value rounded
+  once. The hypotenuse forms the sum of squares exactly in an unsigned 64-bit
+  integer: no intermediate overflow and no loss for small values. Derivation in
+  [Reciprocal and hypotenuse](../math/recip-hypot.md).
+
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
@@ -94,3 +101,7 @@ between two decimals; convert to `Fx32`.
   `interp_known_values`; oracle tests `lerp_*`, `dec_interp`,
   `interp_never_panics`; grid tests `grid_lerp`, `grid_interp`; exhaustive tests
   `lerp_small_window`, `interp_small_tables`.
+- `checked_recip`, `checked_hypot`: harnesses `recip_total`,
+  `hypot_correctly_rounded_8`, `hypot_total`; unit tests `recip_known_values`,
+  `hypot_known_values`; oracle tests `rh_*`; grid tests `grid_recip`,
+  `grid_hypot`; exhaustive tests `recip_small_raws`, `hypot_small_raws`.

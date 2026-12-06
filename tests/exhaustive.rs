@@ -438,3 +438,87 @@ fn interp_small_tables() {
         }
     }
 }
+
+/// Reciprocal of every raw value in -4096..=4096, in three formats of each
+/// type, every mode.
+#[test]
+fn recip_small_raws() {
+    for raw in -4096i32..=4096 {
+        for mode in MODES {
+            let all = [
+                (
+                    Fx32::<0>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    1i128,
+                ),
+                (
+                    Fx32::<5>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    1 << 10,
+                ),
+                (
+                    Fx32::<12>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    1 << 24,
+                ),
+                (
+                    Dec32::<0>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    1,
+                ),
+                (
+                    Dec32::<2>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    10_000,
+                ),
+                (
+                    Dec32::<4>::from_raw(raw)
+                        .checked_recip(mode)
+                        .map(|x| x.raw()),
+                    100_000_000,
+                ),
+            ];
+            for (i, (got, num)) in all.into_iter().enumerate() {
+                if raw == 0 {
+                    assert_eq!(got, None);
+                } else {
+                    let got = got.expect("in range") as i128;
+                    assert!(
+                        is_rounded_quotient(num, raw as i128, mode, got),
+                        "#{i} {raw} {mode:?} = {got}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Hypotenuse of every pair of raw values in -200..=200, every mode.
+#[test]
+fn hypot_small_raws() {
+    for a in -200i32..=200 {
+        for b in -200i32..=200 {
+            let n = (a * a + b * b) as u128;
+            for mode in MODES {
+                let r = Fx32::<9>::from_raw(a)
+                    .checked_hypot(Fx32::from_raw(b), mode)
+                    .expect("small")
+                    .raw();
+                assert!(
+                    r >= 0 && is_rounded_sqrt(n, mode, r as u128),
+                    "{a} {b} {mode:?} = {r}"
+                );
+                let d = Dec32::<3>::from_raw(a)
+                    .checked_hypot(Dec32::from_raw(b), mode)
+                    .expect("small")
+                    .raw();
+                assert_eq!(r, d);
+            }
+        }
+    }
+}

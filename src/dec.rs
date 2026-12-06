@@ -172,6 +172,56 @@ impl<const D: u32> Dec32<D> {
         ))
     }
 
+    /// The reciprocal `1 / self`, correctly rounded per `mode`. `None` for
+    /// zero, or when the rounded result does not fit.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let four: Dec32<3> = "4".parse().unwrap();
+    /// assert_eq!(four.checked_recip(Rounding::Floor).unwrap().to_string(), "0.250");
+    /// let three: Dec32<3> = "3".parse().unwrap();
+    /// assert_eq!(three.checked_recip(Rounding::Ceil).unwrap().to_string(), "0.334");
+    /// assert_eq!(Dec32::<3>::ZERO.checked_recip(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_recip(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        // The raw result is 10^(2D) / raw, and 10^(2D) <= 10^18 < 2^63.
+        match div_round(Self::SCALE * Self::SCALE, self.0 as i64, mode) {
+            Some(v) if v >= i32::MIN as i64 && v <= i32::MAX as i64 => Some(Self(v as i32)),
+            _ => None,
+        }
+    }
+
+    /// The length of the hypotenuse, `sqrt(self^2 + rhs^2)`, correctly
+    /// rounded per `mode`. `None` if the rounded result does not fit.
+    ///
+    /// The sum of squares is formed exactly, so the result is the true
+    /// length rounded once, with no intermediate overflow and no loss for
+    /// small values. The three nearest modes agree, as for the square root.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<2>>().unwrap();
+    /// assert_eq!(d("3").checked_hypot(d("-4"), Rounding::Floor), Some(d("5")));
+    /// assert_eq!(d("1").checked_hypot(d("1"), Rounding::Ceil), Some(d("1.42")));
+    /// assert_eq!(Dec32::<2>::MAX.checked_hypot(Dec32::MAX, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_hypot(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        // Each square is at most 2^62: the sum is at most 2^63 and fits u64.
+        // The scale cancels: the raw result is the root of the raw sum.
+        let (a, b) = (
+            (self.0 as i64).unsigned_abs(),
+            (rhs.0 as i64).unsigned_abs(),
+        );
+        let r = sqrt_round(a * a + b * b, mode);
+        if r <= i32::MAX as u64 {
+            Some(Self(r as i32))
+        } else {
+            None
+        }
+    }
+
     /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):
     /// `self + (to - self) * t`, rounded once per `mode`. `None` if `t` is
     /// outside `[0, 1]`.
@@ -572,6 +622,185 @@ mod tests {
     type D2 = Dec32<2>;
     const fn d2(raw: i32) -> D2 {
         D2::from_raw(raw)
+    }
+
+    #[test]
+    fn recip_known_values() {
+        let modes = [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ];
+        // Two digits: the raw result is 10^4 / raw. Columns follow `modes`.
+        for (raw, want) in [
+            (100, [100; 6]),
+            (200, [50; 6]),
+            (50, [200; 6]),
+            (-100, [-100; 6]),
+            (1, [10_000; 6]),
+            (-1, [-10_000; 6]),
+            // 1/3 = 33.33 steps, 1/8 = 12.5 steps, 1/7 = 14.29, 1/6 = 16.67.
+            (300, [33, 34, 33, 33, 33, 33]),
+            (-300, [-34, -33, -33, -33, -33, -33]),
+            (800, [12, 13, 12, 13, 12, 13]),
+            (-800, [-13, -12, -12, -13, -12, -12]),
+            (700, [14, 15, 14, 14, 14, 14]),
+            (600, [16, 17, 16, 17, 17, 17]),
+            // 10^4 / MAX = 0.0000047: one step only by rounding up.
+            (i32::MAX, [0, 1, 0, 0, 0, 0]),
+            (i32::MIN, [-1, 0, 0, 0, 0, 0]),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(
+                    d2(raw).checked_recip(mode),
+                    Some(d2(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        for mode in modes {
+            assert_eq!(d2(0).checked_recip(mode), None);
+            // Nine digits: 10^18 / raw leaves the range for small values.
+            let d9 = Dec32::<9>::from_raw;
+            assert_eq!(d9(1).checked_recip(mode), None);
+            assert_eq!(d9(-1).checked_recip(mode), None);
+            assert_eq!(d9(465_661_287).checked_recip(mode), None);
+            assert_eq!(Dec32::<9>::ONE.checked_recip(mode), Some(Dec32::<9>::ONE));
+            // No digit: 1 / n.
+            assert_eq!(
+                Dec32::<0>::from_raw(1).checked_recip(mode),
+                Some(Dec32::from_raw(1))
+            );
+            assert_eq!(
+                Dec32::<0>::from_raw(-1).checked_recip(mode),
+                Some(Dec32::from_raw(-1))
+            );
+        }
+        // 10^18 / 465661288 = 2147483644.8: the first positive value that fits.
+        let d9 = Dec32::<9>::from_raw;
+        assert_eq!(
+            d9(465_661_288).checked_recip(Floor),
+            Some(d9(2_147_483_644))
+        );
+        assert_eq!(d9(465_661_288).checked_recip(Ceil), Some(d9(2_147_483_645)));
+        assert_eq!(
+            Dec32::<0>::from_raw(2).checked_recip(NearestTiesEven),
+            Some(Dec32::from_raw(0))
+        );
+        assert_eq!(
+            Dec32::<0>::from_raw(2).checked_recip(NearestTiesAway),
+            Some(Dec32::from_raw(1))
+        );
+    }
+
+    #[test]
+    fn hypot_known_values() {
+        let modes = [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ];
+        for mode in modes {
+            for (a, b) in [
+                (300, 400),
+                (-300, 400),
+                (300, -400),
+                (-300, -400),
+                (400, 300),
+            ] {
+                assert_eq!(d2(a).checked_hypot(d2(b), mode), Some(d2(500)));
+            }
+            assert_eq!(d2(0).checked_hypot(d2(0), mode), Some(d2(0)));
+            assert_eq!(d2(-7).checked_hypot(d2(0), mode), Some(d2(7)));
+            assert_eq!(d2(0).checked_hypot(d2(i32::MAX), mode), Some(d2(i32::MAX)));
+            assert_eq!(d2(i32::MIN).checked_hypot(d2(0), mode), None);
+            assert_eq!(d2(i32::MIN).checked_hypot(d2(i32::MIN), mode), None);
+            assert_eq!(d2(i32::MAX).checked_hypot(d2(i32::MAX), mode), None);
+            assert_eq!(d2(i32::MAX).checked_hypot(d2(65_536), mode), None);
+        }
+        // Columns follow `modes`. sqrt(2) = 1.4142, sqrt(0.0005) = 0.0224.
+        for (a, b, want) in [
+            (
+                100,
+                100,
+                [
+                    Some(141),
+                    Some(142),
+                    Some(141),
+                    Some(141),
+                    Some(141),
+                    Some(141),
+                ],
+            ),
+            (1, 2, [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]),
+            (
+                -1,
+                -1,
+                [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)],
+            ),
+            (
+                1_518_500_249,
+                1_518_500_249,
+                [
+                    Some(2_147_483_646),
+                    Some(i32::MAX),
+                    Some(2_147_483_646),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+            (
+                1_518_500_250,
+                -1_518_500_249,
+                [
+                    Some(i32::MAX),
+                    None,
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+            (
+                i32::MAX,
+                1,
+                [
+                    Some(i32::MAX),
+                    None,
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(
+                    d2(a).checked_hypot(d2(b), mode),
+                    want.map(d2),
+                    "{a} {b} {mode:?}"
+                );
+            }
+        }
+        assert_eq!(
+            Dec32::<0>::from_raw(3)
+                .checked_hypot(Dec32::from_raw(4), Floor)
+                .map(Dec32::raw),
+            Some(5)
+        );
+        assert_eq!(
+            Dec32::<9>::from_raw(3)
+                .checked_hypot(Dec32::from_raw(4), Floor)
+                .map(Dec32::raw),
+            Some(5)
+        );
     }
 
     #[test]

@@ -6,9 +6,10 @@ standard at a reasonable cost. This chapter states what they are held to
 instead. It is written before the functions: every function added to the library
 is built and checked against it, and gets a page that derives its own error.
 
-> **Status.** No function of this chapter is in release 0.1. The first ones
-> written under the contract are the [square root](sqrt.md) and
-> [linear interpolation](interpolation.md).
+> **Status.** No function of this chapter is in release 0.1. The algebraic ones
+> are written: the [square root](sqrt.md),
+> [linear interpolation](interpolation.md), and the
+> [reciprocal and hypotenuse](recip-hypot.md). The faithful ones are not.
 
 ## Notation
 

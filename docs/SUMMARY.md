@@ -15,6 +15,7 @@
 - [Mathematical functions: the precision contract](math/functions.md)
   - [The square root](math/sqrt.md)
   - [Linear interpolation](math/interpolation.md)
+  - [Reciprocal and hypotenuse](math/recip-hypot.md)
 
 # Using the library
 
