@@ -14,7 +14,9 @@ mod faithful;
 
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
-use faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec};
+use faithful::{
+    check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec, powi_spec,
+};
 use safenum::{Dec32, Fx32, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
@@ -1942,4 +1944,104 @@ fn grid_pow() {
         ]
     );
     each!(dec_pow_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// Arguments for the sine and cosine in a format of scale `den`: the
+/// smallest values, the values beside each multiple of a quarter turn up
+/// to three turns, the ends of the range, and a few random ones.
+fn trig_args(den: u64, seed: u64) -> Vec<i32> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        100,
+        d / 2,
+        d,
+        3 * d / 2,
+        7 * d,
+        i32::MAX as i128,
+    ];
+    for k in 1..=12i128 {
+        // k * pi / 2.
+        let q = k * d * 15_707_963_267_948_966 / 10_000_000_000_000_000;
+        v.extend([q - 1, q, q + 1, q + 2]);
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..12 {
+        v.push((r.i32() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i32::MIN as i128);
+    v.retain(|&x| x >= i32::MIN as i128 && x <= i32::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+/// The six results of one sine or cosine against each other: the directed
+/// modes bracket the others, one step apart (the result is never a value
+/// of the format but at zero).
+fn trig_modes_chk(what: &str, raw: i32, call: impl Fn(Rounding) -> i32) {
+    let (lo, hi) = (call(Floor), call(Ceil));
+    if raw == 0 {
+        assert_eq!(lo, hi, "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+    }
+}
+
+fn fx_trig_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in trig_args(den, F as u64 * 1723 + 11) {
+        let x = Fx32::<F>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig(got.raw(), raw, den, cosine, m) {
+                    panic!("Fx32<{F}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk(&format!("Fx32<{F}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk(&format!("Fx32<{F}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+fn dec_trig_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in trig_args(den, D as u64 * 3313 + 13) {
+        let x = Dec32::<D>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig(got.raw(), raw, den, cosine, m) {
+                    panic!("Dec32<{D}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk(&format!("Dec32<{D}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk(&format!("Dec32<{D}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+/// The sine and cosine in every format and every mode, against their
+/// contract; and the six results of one call against each other.
+#[test]
+fn grid_trig() {
+    each!(
+        fx_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_trig_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
