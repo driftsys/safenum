@@ -117,7 +117,9 @@ the numerator is exact, which is the case here.
 \\( 10^D \lt 2^F \\) for a nearest way there, or \\( 2 \cdot 10^D \le 2^F \\)
 for a directed one, provided the binary value is in range. Its proof does not
 mention the width. With 62 bits the condition can be met up to \\( D = 18 \\)
-(\\( 2 \cdot 10^{18} \lt 2^{62} \\)), where the range is then \\( \pm 2 \\).
+(\\( 2 \cdot 10^{18} \lt 2^{62} \\)), where the binary range is then from \\( -2
+\\) to just below \\( 2 \\). The mirror statement, from binary to decimal and
+back, holds in the same way under the conditions of that chapter.
 
 ## Between 32 and 64 bits
 
