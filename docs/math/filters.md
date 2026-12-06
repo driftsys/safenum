@@ -222,7 +222,8 @@ not at the other, and a sample of the opposite sign moves it. ∎
 
 The limits are those of the sum, so the value at a limit is the largest multiple
 of \\( \Delta t \\) inside it, rounded: with \\( \Delta t = 0.75 \\) and \\( M =
-10 \\) the sum stops at 13 and the value is 9.75.
+10 \\) the sum stops at 13: the integral is 9.75, and the value read is 9 or 10
+by the mode.
 
 The integral is in the format of the samples: the unit of \\( \Delta t \\) is
 not tracked. Integrating a speed in m/s with a step in seconds gives metres in
