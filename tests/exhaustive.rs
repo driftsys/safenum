@@ -4,7 +4,7 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec,
+    check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec, powi_spec,
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
@@ -727,4 +727,40 @@ fn pow_small_arguments() {
     fx::<5>();
     dec::<1>();
     dec::<2>();
+}
+
+/// The sine and cosine of every 14-bit raw value of either sign, in six
+/// small formats: several turns in the coarse ones.
+#[test]
+fn trig_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -(1 << 13)..=1 << 13 {
+            for mode in MODES {
+                let x = Fx32::<F>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig(got.raw(), raw, 1 << F, cosine, mode) {
+                        panic!("Fx32<{F}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -(1 << 13)..=1 << 13 {
+            for mode in MODES {
+                let x = Dec32::<D>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig(got.raw(), raw, 10u64.pow(D), cosine, mode) {
+                        panic!("Dec32<{D}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<6>();
+    fx::<12>();
+    dec::<0>();
+    dec::<2>();
+    dec::<3>();
 }

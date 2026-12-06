@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, pow_ref, powr_ref};
+use super::big::{Big, FRAC, pow_ref, powr_ref, sin_cos_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -409,4 +409,45 @@ pub fn check_powi(
     mode: Rounding,
 ) -> Result<(), String> {
     powi_spec(raw, n, den).check(got, mode)
+}
+
+/// The bound of the sine and cosine is `2^-57` of the scale, in steps:
+/// `2^-27` at the largest scale.
+pub const TRIG_ETA_LOG2: u32 = 57;
+
+/// Does `got` honour the contract of `sin` (or `cos`) for `raw / den`?
+///
+/// * `sin(0) = 0` and `cos(0) = 1`, exactly;
+/// * elsewhere the result is faithful, with `eta = 2^-57` of the scale,
+///   and never of the sign opposite to the true one;
+/// * the magnitude never exceeds one, nor, for the sine, that of the
+///   argument.
+pub fn check_trig(
+    got: i32,
+    raw: i32,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    if raw == 0 {
+        let want = if cosine { den as i32 } else { 0 };
+        return if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got}, expected exactly {want}"))
+        };
+    }
+    if got.unsigned_abs() as u64 > den {
+        return Err(format!("{got} is above one"));
+    }
+    if !cosine && got.unsigned_abs() > raw.unsigned_abs() {
+        return Err(format!("{got} is above the argument"));
+    }
+    let (negative, y) = sin_cos_ref(raw as i64, den, den, cosine);
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    // The derived bound: 2^-57 of the scale.
+    let eta = Big::real(den).shr(TRIG_ETA_LOG2);
+    check_faithful_signed(Some(got), negative, &y, mode, &eta)
 }

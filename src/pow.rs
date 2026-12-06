@@ -597,7 +597,7 @@ const WIDE_LOG2_POW10: [U128; 10] = [
 ];
 
 /// `10^n` for `n` in `0..=9`.
-const POW10: [u32; 10] = [
+pub(crate) const POW10: [u32; 10] = [
     1,
     10,
     100,

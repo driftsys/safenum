@@ -4,7 +4,7 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_faithful, check_faithful_signed, check_pow, check_powi, exp_window, log_eta,
+    check_faithful, check_faithful_signed, check_pow, check_powi, check_trig, exp_window, log_eta,
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
@@ -300,8 +300,15 @@ fn table() -> impl Strategy<Value = (Vec<i32>, Vec<i32>, i32)> {
             let near: Vec<i32> = (0..n)
                 .flat_map(|i| [xs[i].saturating_sub(1), xs[i].saturating_add(1), mid(i)])
                 .collect();
+            // proptest overflows on the range MIN..=MIN: a table of one
+            // entry is its own range.
+            let inside = if lo == hi {
+                Just(lo).boxed()
+            } else {
+                (lo..=hi).boxed()
+            };
             let pick = prop_oneof![
-                3 => lo..=hi,
+                3 => inside,
                 2 => proptest::sample::select(xs.clone()),
                 3 => proptest::sample::select(near),
                 1 => Just(any_x),
@@ -1092,3 +1099,74 @@ pow!(pow_dec9_fx30, 9, 30);
 pow!(pow_dec4_fx16, 4, 16);
 pow!(pow_dec1_fx1, 1, 1);
 pow!(pow_dec7_fx27, 7, 27);
+
+/// Arguments for the sine and cosine: any raw value, small ones, values
+/// within a few turns, and values beside the multiples of a quarter turn.
+fn trig_arg(den: u64) -> impl Strategy<Value = i32> {
+    let one = den as i64;
+    let fit = |x: i64| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    // pi / 2 = 1.5707963267948966...
+    let quarter = move |k: i64| {
+        (k as i128 * one as i128 * 15_707_963_267_948_966 / 10_000_000_000_000_000) as i64
+    };
+    // Quarter turns that fit in the format, and eight units at most.
+    let turns = (i32::MAX as i64 / quarter(1).max(1)).min(40);
+    let span = (8 * one).min(i32::MAX as i64);
+    prop_oneof![
+        3 => raw(),
+        2 => -2000i32..=2000,
+        3 => (-span..=span).prop_map(fit),
+        4 => (-turns..=turns, -3i64..=3).prop_map(move |(k, e)| fit(quarter(k) + e)),
+    ]
+}
+
+macro_rules! trig {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_sin_cos(r in trig_arg(FX), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    prop_assert_eq!(check_trig(x.sin(m).raw(), r, FX, false, m), Ok(()));
+                    prop_assert_eq!(check_trig(x.cos(m).raw(), r, FX, true, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_sin_cos(r in trig_arg(DEC), m in mode()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(check_trig(x.sin(m).raw(), r, DEC, false, m), Ok(()));
+                    prop_assert_eq!(check_trig(x.cos(m).raw(), r, DEC, true, m), Ok(()));
+                }
+
+                /// The sine is odd and the cosine even: the opposite
+                /// argument gives the opposite sine with the directed
+                /// modes exchanged, and the same cosine.
+                #[test]
+                fn symmetry(r in trig_arg(FX), m in mode()) {
+                    // -2^31 has no opposite.
+                    let r = r.max(-i32::MAX);
+                    let mirror = match m {
+                        Rounding::Floor => Rounding::Ceil,
+                        Rounding::Ceil => Rounding::Floor,
+                        other => other,
+                    };
+                    let (x, y) = (Fx32::<$f>::from_raw(r), Fx32::<$f>::from_raw(-r));
+                    prop_assert_eq!(x.cos(m), y.cos(m));
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
+                    let (x, y) = (Dec32::<$d>::from_raw(r), Dec32::<$d>::from_raw(-r));
+                    prop_assert_eq!(x.cos(m), y.cos(m));
+                    prop_assert_eq!(x.sin(m).raw(), -y.sin(mirror).raw());
+                }
+            }
+        }
+    };
+}
+trig!(trig_dec2_fx24, 2, 24);
+trig!(trig_dec0_fx0, 0, 0);
+trig!(trig_dec9_fx30, 9, 30);
+trig!(trig_dec4_fx16, 4, 16);
+trig!(trig_dec1_fx1, 1, 1);
+trig!(trig_dec7_fx27, 7, 27);

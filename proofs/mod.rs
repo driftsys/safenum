@@ -9,6 +9,7 @@ use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
 use crate::pow::{exponent, log2_wide, pow_u64, root};
+use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
@@ -1378,4 +1379,107 @@ fn pow_of_zero_dec() {
     } else {
         assert!(zero.unwrap().raw() == 100);
     }
+}
+
+/// The polynomials of the sine and the cosine never underflow, for every
+/// squared argument up to one quarter: each partial sum stays within its
+/// leading coefficient.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_poly_total() {
+    let z: u64 = kani::any();
+    kani::assume(z <= 1 << 62);
+    assert!(poly(&COS_POLY, z) <= 0x4ef4f326f9177969);
+    assert!(poly(&SIN_POLY, z) <= 0x1a51a6625307d323);
+}
+
+/// The reduction never panics, for every 64-bit argument and every 128-bit
+/// constant: the rest is at most one half.
+#[kani::proof]
+fn trig_reduce_total() {
+    let c = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let (q, _, g) = reduce(kani::any(), c);
+    assert!(q <= 1 << 32);
+    assert!(g.hi <= 1 << 63);
+    assert!(g.hi < 1 << 63 || g.lo == 0);
+}
+
+/// The kernel never panics, at the largest scales, for the sine and the
+/// cosine, for the reduced arguments of 8 significant bits at the top of
+/// the range (up to one half) and at its bottom: the interval is ordered
+/// and stays within the scale. The other arguments are tested only: 64
+/// symbolic bits through fifteen products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_magnitude_total() {
+    let k: u8 = kani::any();
+    kani::assume(k != 0);
+    let g = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    kani::assume(g.hi <= 1 << 63);
+    let scale: u32 = if kani::any() { 1 << 30 } else { 1_000_000_000 };
+    let (low, mid, high) = magnitude(g, scale, kani::any(), None);
+    let top = U128 {
+        hi: scale as u64 >> 2,
+        lo: (scale as u64) << 62,
+    };
+    assert!(!mid.lt(low) && !high.lt(mid));
+    assert!(!top.lt(high));
+}
+
+/// At zero the sine is zero and the cosine one, in every format and every
+/// mode.
+#[kani::proof]
+fn trig_zero() {
+    let f: u32 = kani::any();
+    kani::assume(f <= 30);
+    let d: usize = kani::any();
+    kani::assume(d <= 9);
+    let mode = any_mode();
+    assert!(fx_sin_cos(0, f, false, mode) == 0);
+    assert!(fx_sin_cos(0, f, true, mode) == 1 << f);
+    assert!(dec_sin_cos(0, d, false, mode) == 0);
+    let ones = [
+        1,
+        10,
+        100,
+        1_000,
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+    ];
+    assert!(Some(&dec_sin_cos(0, d, true, mode)) == ones.get(d));
+    assert!(Dec32::<2>::ZERO.cos(mode).raw() == 100);
+    assert!(Fx32::<24>::ZERO.cos(mode).raw() == 1 << 24);
+}
+
+/// The sine and the cosine never panic and stay within one, for every
+/// 8-bit raw argument at the scale one, in binary and in decimal.
+#[kani::proof]
+#[kani::unwind(12)]
+fn trig_small_total() {
+    let raw = kani::any::<i8>() as i32;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    let r = if kani::any() {
+        fx_sin_cos(raw, 0, cosine, mode)
+    } else {
+        dec_sin_cos(raw, 0, cosine, mode)
+    };
+    assert!(r >= -1 && r <= 1);
 }
