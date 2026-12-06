@@ -156,7 +156,8 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   derived bound is `2^-34`). The result depends on the quotient and the quadrant
   only: a common factor of the two coordinates does not change it. **`atan`** is
   the angle of the point `(1, self)`; it always fits, and its magnitude is never
-  above that of `self`. Beside zero both are correctly rounded. Derivation in
+  above that of `self`. The arctangent of a few raw steps `k` is correctly
+  rounded: `k`, or `k - 1` in the modes that round toward zero. Derivation in
   [The arctangent](../math/atan.md).
 
 ## Checked by

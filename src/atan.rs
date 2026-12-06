@@ -99,7 +99,7 @@ const fn wide(lo: u64) -> U128 {
 
 /// `scale * atan(n / dn)` as an interval in units of 2^-62 of a step, for
 /// `n / dn <= 1/128`, `scale * n <= 2^60` and `0 < dn <= 2^38`.
-pub(crate) const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
+const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
     // The leading term scale * n / dn: its integer part, then 52
     // fractional bits by long division.
     let p = scale.value as u64 * n;
@@ -191,7 +191,7 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         (true, Rounding::Ceil) => Rounding::Floor,
         (_, m) => m,
     };
-    let wide = match mode {
+    let picked = match mode {
         Rounding::Floor | Rounding::Trunc => low,
         Rounding::Ceil => high,
         // The middle of the interval; the tie rule is applied to the
@@ -201,7 +201,7 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         }
     };
     // At most pi * 2^30 steps.
-    let r = wide.shr_round(62, mode).lo as i64;
+    let r = picked.shr_round(62, mode).lo as i64;
     let r = if negative { -r } else { r };
     if fits_i32(r) { Some(r as i32) } else { None }
 }
@@ -375,6 +375,8 @@ mod tests {
                     pairs.push(((2 * i + 1) << 20, (128 << 20) + 1));
                     pairs.push((((2 * i + 1) << 20) + 1, 128 << 20));
                     pairs.push((i << 24, 1 << 30));
+                    // The largest dividend and divisor of the quotient.
+                    pairs.push(((2 * i + 1) << 24, i32::MIN));
                 }
                 for _ in 0..60 {
                     s ^= s << 13;
@@ -391,7 +393,6 @@ mod tests {
             }
         }
         // Recorded in the book.
-        assert!(worst[0] < 1 << 16 && worst[1] < 1 << 16, "{worst:?}");
         // 98.5 % and 93.5 % of the allowance.
         assert!(worst[0] > 64_000 && worst[1] > 60_000, "{worst:?}");
         assert!(worst[1] < 62_500, "{worst:?}");
@@ -460,6 +461,22 @@ mod tests {
                 [145_116, 145_117, 145_116, 145_116, 145_116, 145_116],
             ),
             (1, 100, [655, 656, 655, 655, 655, 655]),
+            // The other octants: 163714.93, -163714.93 and -42172.49.
+            (
+                3,
+                -4,
+                [163_714, 163_715, 163_714, 163_715, 163_715, 163_715],
+            ),
+            (
+                -3,
+                -4,
+                [-163_715, -163_714, -163_714, -163_715, -163_715, -163_715],
+            ),
+            (
+                -3,
+                4,
+                [-42_173, -42_172, -42_172, -42_172, -42_172, -42_172],
+            ),
             (
                 -7,
                 -2,

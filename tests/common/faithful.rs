@@ -460,8 +460,8 @@ pub const ATAN_ETA_LOG2: u32 = 34;
 ///
 /// * `None` for `y = x = 0`;
 /// * zero, exactly, for `y = 0` and a positive `x`;
-/// * elsewhere the result is faithful, with `eta = 2^-34`, and `None` only
-///   when it does not fit.
+/// * elsewhere the result is faithful, with `eta = 2^-34`, never of the
+///   sign opposite to `y`, and `None` only when it does not fit.
 pub fn check_atan2(
     got: Option<i32>,
     y: i32,
@@ -484,5 +484,8 @@ pub fn check_atan2(
         };
     }
     let (negative, v) = atan2_ref(y as i64, x as i64, den);
+    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
+        return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
     check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
 }

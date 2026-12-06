@@ -1510,17 +1510,17 @@ fn atan_angle_small() {
     let hi: u64 = kani::any();
     let lo: u64 = kani::any();
     kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
-    let scale = if kani::any() {
-        fx_scale(24)
+    // A step is 2^62 units, so the high word of pi steps is pi / 4 times
+    // the scale: 13176794.6 for 2^24 and 78.5 for 100.
+    let (scale, top) = if kani::any() {
+        (fx_scale(24), 13_176_795)
     } else {
         match dec_scale(2) {
-            Some(s) => s,
+            Some(s) => (s, 79),
             None => return,
         }
     };
     let (low, high) = angle(lo, hi, kani::any(), kani::any(), scale);
     assert!(!high.lt(low));
-    // pi < 3.1416 and a step is 2^62 units: the high word is below
-    // 3.1416 * 2^24 / 4.
-    assert!(high.hi < 13_176_856);
+    assert!(high.hi < top);
 }

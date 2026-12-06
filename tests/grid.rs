@@ -2068,8 +2068,8 @@ fn atan_coords(den: u64, seed: u64) -> Vec<i32> {
 
 /// The six results of one arctangent against each other: the directed
 /// modes bracket the others, one step apart (two when a result is within
-/// the allowance of a value), and all are `None` together unless the
-/// result is at the end of the range.
+/// the allowance of a value). At the end of the range, where a directed
+/// mode is `None`, only the contract is checked.
 fn atan_modes_chk(what: &str, exact: bool, call: impl Fn(Rounding) -> Option<i32>) {
     let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) else {
         return;

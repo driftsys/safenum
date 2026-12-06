@@ -39,14 +39,15 @@ r \\) the raw value returned. With \\( \eta = 2^{-25} \\):
 | `Ceil`  | \\( r \ge t \\) and \\( r - t < 1 + 2\eta \\)       |
 
 `Trunc` is `Floor` for a positive angle and `Ceil` for a negative one. The bound
-derived below is much smaller, \\( \eta \le 2^{-65} S + 2^{-52} \\) with \\( S
-\\) the scale, at most \\( 2^{-34} \\); the stated value is the one common to
+derived below is much smaller, \\( \eta \le 2^{-64.8} S + 2^{-52.9} \\) with \\(
+S \\) the scale, at most \\( 2^{-34} \\); the stated value is the one common to
 the faithful functions.
 
 **`None`.** For the origin, \\( x = y = 0 \\). Otherwise only when the value
-selected by these rules is outside the format, which needs an angle beyond 2
-radians in `Fx32<30>`, or beyond 2.147 483 647 in `Dec32<9>`. Every other format
-holds \\( \pi \\).
+selected by these rules is outside the format, which needs an angle of 2 radians
+or more in `Fx32<30>`, or above 2.147 483 647 in `Dec32<9>` (on the negative
+side, the last values are \\( -2 \\) and \\( -2.147 483 648 \\)). Every other
+format holds \\( \pi \\).
 
 **`atan`.** `x.atan(mode)` is the angle of the point \\( (1, x) \\), in \\(
 (-\pi/2, \pi/2) \\). It returns a value, not an `Option`: \\( \pi / 2 \\) fits
@@ -93,8 +94,8 @@ Let \\( a \\) and \\( b \\) be the magnitudes of the raw values of \\( y \\) and
    h}{64 h + i l}, \qquad \lvert u \rvert \le \frac{1}{128}. \\]
 
    This is the formula of the tangent of a difference; \\( u \\) is an exact
-   quotient of two integers. The 64 angles \\( \arctan(i / 64) \\) are tabulated
-   on 64 bits.
+   quotient of two integers. The 64 non-zero angles \\( \arctan(i / 64) \\) are
+   tabulated on 64 bits.
 3. **Leading term.** \\( W = S \lvert u \rvert \\) steps is computed by long
    division: the integer part, then 52 fractional bits in two divisions. The
    remainder tells whether the quotient is exact.
@@ -127,19 +128,22 @@ zero. The upper bound adds \\( 2^{10} \\) units only in the first case.
 
 - \\( u \\) is taken from \\( W \\), short by at most \\( 2^{-52} / S \\), and
   truncated to \\( 2^{-64} \\) twice. In \\( \delta \\), whose derivative in \\(
-  u \\) is \\( 2 S u / 3 \\) steps, this is at most \\( 0.04 \\) unit and \\( S
-  u^2 / 3 \\) units.
+  u \\) is \\( 2 S u^2 / 3 \\) steps, this is at most \\( 0.05 \\) unit and \\(
+  S u^2 / 3 \\) units. The truncated \\( W \\) is also the factor of the
+  product: \\( 0.02 \\) unit more.
 - The first term left out of the series is \\( u z^5 / 11 \\), below \\( 2^{-73}
   u \\): \\( 2^{-11} S u \\) units.
+- \\( z \\) keeps the high half of the square, short by less than \\( 2^{-64}
+  \\): with \\( P \le 1/3 \\), that is \\( S u / 12 \\) units.
 - The coefficients are rounded to \\( 2^{-64} \\) and Horner's rule truncates
-  three products, which are scaled by \\( z \\); the product \\( z P \\) keeps
-  its high half. Together less than \\( 1.01 \cdot 2^{-64} \\) on \\( z P \\):
-  \\( 0.26 S u \\) units.
+  its products, which are scaled by \\( z \\); the product \\( z P \\) keeps its
+  high half. Together less than \\( 1.01 \cdot 2^{-64} \\) on \\( z P \\): \\(
+  0.26 S u \\) units.
 - The product by \\( W \\) truncates less than one unit.
 
-In all less than \\( 0.26 S u + 1.04 \\) units. The code takes \\( \lfloor W
-\rfloor + 2 \\) units, with \\( \lfloor W \rfloor \\) the integer part of \\( S
-u \\) in steps.
+In all less than \\( 0.34 S u + 1.4 \\) units. The code takes \\( q + 2 \\)
+units, with \\( q \\) the integer part of \\( S u \\) in steps: since \\( S u <
+q + 1 \\), the error is below \\( 0.34 q + 1.74 \\).
 
 **The table.** An entry is rounded to \\( 2^{-64} \\): half a unit of the table
 is \\( S / 8 \\) units. The product by the scale is exact and its shift
@@ -154,25 +158,27 @@ value by less than two units, and \\( S \pi \\) by less than four.
 **The result.** On each side of the middle of the interval:
 
 \\[ \frac{S}{8} + 2 + \frac{S}{128} + 2 + 2^{9} + 2 \le \frac{S}{8} +
-\frac{S}{128} + 518 \text{ units}, \\]
+\frac{S}{128} + 520 \text{ units}, \\]
 
 so
 
-\\[ \eta \le \left( \frac{S}{8} + \frac{S}{128} + 518 \right) 2^{-62} <
-2^{-64.8} S + 2^{-52.9} \le 2^{-34.8} \text{ steps}. \\]
+\\[ \eta \le \left( \frac{S}{8} + \frac{S}{128} + 520 \right) 2^{-62} <
+2^{-64.8} S + 2^{-52.9} \text{ steps}, \\]
+
+which is \\( 2^{-34.9} \\) step in `Fx32<30>` and less elsewhere.
 
 The interval is twice as wide, within \\( 2\eta \\). Since the true magnitude is
 inside the interval, a directed mode never returns a value on the wrong side.
 
 **The sign and the range.** The kernel works on magnitudes, and the sign of \\(
 y \\) is applied last: the result cannot have the opposite sign. For `atan`, the
-angle is below \\( \pi / 2 \\), at most \\( 1.58 \cdot 10^9 \\) steps, which
+angle is below \\( \pi / 2 \\), at most \\( 1.69 \cdot 10^9 \\) steps, which
 fits. Its magnitude is at most that of the raw argument \\( a \\): for \\(
 \lvert a \rvert < S / 128 \\) the upper end of the interval is at most the exact
-quotient, \\( \lvert a \rvert \\) steps; beyond, up to one, \\( \arctan x \\) is
-below \\( x \\) by more than \\( x^3 / 8 \\), which is \\( 2^{-17} \\) step at
-least in every format, far more than the width of the interval; and above one it
-is below \\( \pi / 2 \\).
+quotient, \\( \lvert a \rvert \\) steps. Beyond, \\( x - \arctan x \\) increases
+with \\( x \\) and is more than \\( x^3 / 8 \\) up to one: \\( \arctan x \\) is
+below \\( x \\) by \\( 2^{-17} \\) step at least in every format, far more than
+the width of the interval.
 
 ## Directed modes near a representable value
 
@@ -182,8 +188,8 @@ modes are not concerned.
 
 **By chance, in the finest formats.** The interval is at most \\( 2^{-33.8} \\)
 step wide, in `Fx32<30>`: about one point in \\( 2^{34} \\) falls inside it. A
-search over the arctangent of every positive value of `Fx32<30>` and over \\(
-2^{31} \\) random points found none.
+search made once, over the arctangent of every positive value of `Fx32<30>` and
+over \\( 2^{31} \\) random points, found none; it is not part of the tests.
 
 **Not beside zero.** Near the positive \\( x \\) axis the leading term is an
 exact quotient and the table adds nothing. When that quotient is a whole number
@@ -196,10 +202,14 @@ Against a reference computed with 256 fractional bits, on the sample of the unit
 test (another sample can give a slightly different worst case, within the
 derived bound):
 
-| Quantity                                  | Derived bound                       | Measured worst case | Sample                                                                                            |
-| ----------------------------------------- | ----------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
-| Middle of the interval, scales below 2^20 | \\( S / 8 + S / 128 + 520 \\) units | 98.5 % of the bound | every format: the axes, the diagonals, the ends of the range, the ends of the 64 table intervals, |
-| Middle of the interval, scales from 2^20  | the same                            | 93.5 % of the bound | and 180 random points                                                                             |
+| Quantity                                  | Derived bound                       | Measured worst case |
+| ----------------------------------------- | ----------------------------------- | ------------------- |
+| Middle of the interval, scales below 2^20 | \\( S / 8 + S / 128 + 520 \\) units | 98.5 % of the bound |
+| Middle of the interval, scales from 2^20  | the same                            | 93.5 % of the bound |
+
+The sample, in every format: the axes, the diagonals, the ends of the range, the
+ends of the 64 table intervals with the largest coordinates, and 180 random
+points.
 
 In the coarse formats the bound is the last bit of the quotient, \\( 2^{-52} \\)
 step, and the middle of the interval is half of it away when the quotient ends
@@ -210,9 +220,11 @@ is rounded by almost half a unit.
 
 Four 64-bit divisions (one for the index, three for the quotient), three 128-bit
 products (the inverse of the scale, the correction, the quarter turn), a square,
-three products in the polynomial, one for the table, and shifts. There is no
-loop. The constants are the table of 65 angles, 4 coefficients and \\( \pi / 2
-\\): 568 bytes; the inverses of the powers of ten are shared with the powers.
+four products in the polynomial (a fixed loop over its four coefficients), one
+by the polynomial, one for the table, and shifts. No loop depends on the
+arguments. The constants are the table of 65 angles, 4 coefficients and \\( \pi
+/ 2 \\): 568 bytes; the inverses of the powers of ten are shared with the
+powers.
 
 Monotonicity is not claimed for these functions.
 

@@ -100,9 +100,10 @@ Not proved, tested only:
   outside its exact points, of a power on its approximate path, of a sine or a
   cosine away from zero, and of an arctangent. The claim is a bound against a
   real number, not an integer identity, and the kernels chain from nine to
-  nineteen 64-bit products. The bound is derived in the text; the tests
-  recompute every constant, assert the measured error against the derived bound,
-  and check results against a 256-bit reference.
+  nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
+  bound is derived in the text; the tests recompute every constant, assert the
+  measured error against the derived bound, and check results against a 256-bit
+  reference.
 
 ## What is outside the claims
 

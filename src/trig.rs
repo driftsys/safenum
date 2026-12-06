@@ -95,8 +95,8 @@ pub(crate) const fn sat_sub(a: U128, b: U128) -> U128 {
     if a.lt(b) { ZERO } else { a.sub(b) }
 }
 
-/// `c[0] - z (c[1] - z (c[2] - ...))` in units of 2^-62, for `z` in units
-/// of 2^-64, at most 2^62 (one quarter).
+/// `c[0] - z (c[1] - z (c[2] - ...))` in the units of the coefficients,
+/// for `z` in units of 2^-64. The coefficients must decrease.
 pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
     let mut h = 0u64;
     let mut n = c.len();

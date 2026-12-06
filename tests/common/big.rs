@@ -1,9 +1,10 @@
-//! A high-precision reference for the exponentials and the logarithms,
-//! independent of the library: unsigned big integers used as fixed-point
-//! reals with [`FRAC`] fractional bits, the exponential from its Taylor
-//! series, the logarithm from the `atanh` series, and a change of base by
-//! a reciprocal from Newton's iteration. No table, no polynomial fit and no
-//! constant is shared with the implementation.
+//! A high-precision reference for the faithful functions, independent of
+//! the library: unsigned big integers used as fixed-point reals with
+//! [`FRAC`] fractional bits, the exponential, the sine, the cosine and the
+//! arctangent from their Taylor series, the logarithm from the `atanh`
+//! series, pi from Machin's formula, and a change of base by a reciprocal
+//! from Newton's iteration. No table, no polynomial fit and no constant is
+//! shared with the implementation.
 
 #![allow(dead_code)]
 
