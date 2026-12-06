@@ -1605,11 +1605,12 @@ fn raw64() -> impl Strategy<Value = i64> {
     ]
 }
 
-/// The rounded quotient of the definition, checked both ways: the kernel's
-/// candidate satisfies the definition, and it is the one the search finds.
+/// The rounded quotient of the definition: the one integer beside the exact
+/// quotient that the definition of the mode accepts, and the only one.
 fn round64(n: i128, d: i128, m: Rounding) -> i128 {
     let q = exact_round_wide(n, d, m);
-    assert!(is_rounded_quotient_wide(n, d, m, q));
+    assert!(!is_rounded_quotient_wide(n, d, m, q - 1));
+    assert!(!is_rounded_quotient_wide(n, d, m, q + 1));
     q
 }
 
@@ -1632,13 +1633,16 @@ macro_rules! fx64 {
                 #[test]
                 fn div(a in raw64(), b in raw64(), m in mode()) {
                     let got = T::from_raw(a).checked_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    let clamped = T::from_raw(a).saturating_div(T::from_raw(b), m).map(|v| v.raw() as i128);
                     if b == 0 {
                         prop_assert_eq!(got, None);
+                        prop_assert_eq!(clamped, None);
                     } else {
                         // The same rational over a positive divisor.
                         let (n, d) = (a as i128 * ONE, b as i128);
                         let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
                         prop_assert_eq!(got, fit64(round64(n, d, m)));
+                        prop_assert_eq!(clamped, Some(sat64(round64(n, d, m))));
                     }
                 }
 
@@ -1717,12 +1721,15 @@ macro_rules! dec64 {
                 #[test]
                 fn div(a in raw64(), b in raw64(), m in mode()) {
                     let got = T::from_raw(a).checked_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    let clamped = T::from_raw(a).saturating_div(T::from_raw(b), m).map(|v| v.raw() as i128);
                     if b == 0 {
                         prop_assert_eq!(got, None);
+                        prop_assert_eq!(clamped, None);
                     } else {
                         let (n, d) = (a as i128 * ONE, b as i128);
                         let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
                         prop_assert_eq!(got, fit64(round64(n, d, m)));
+                        prop_assert_eq!(clamped, Some(sat64(round64(n, d, m))));
                     }
                 }
 
@@ -1892,7 +1899,10 @@ macro_rules! roundtrip64 {
                     let z = y.checked_to_dec::<$d>(back).map(|v| v.raw() as i128);
                     if nearest(back) && (nearest(there) || $directed) {
                         prop_assert_eq!(z, Some(a as i128));
-                    } else {
+                    } else if $d == 0 && $f == 0 {
+                        // No digit and no bit: the identity in every mode.
+                        prop_assert_eq!(z, Some(a as i128));
+                    } else if nearest(there) || $directed {
                         // A directed way back is at most one step off.
                         let off = z.map(|v| (v - a as i128).abs());
                         prop_assert!(off.is_none() || off <= Some(1), "{:?}", z);

@@ -1,7 +1,7 @@
 //! The 128-bit rounding kernels of the 64-bit types.
 //!
 //! [`Fx64`](crate::Fx64) and [`Dec64`](crate::Dec64) need products and scaled
-//! numerators of up to 126 bits. They are held in the native `i128`; the
+//! numerators of a magnitude up to 2^126. They are held in the native `i128`; the
 //! three functions below are the only places where such a value is rounded.
 
 use crate::Rounding;

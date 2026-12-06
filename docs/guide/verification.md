@@ -49,10 +49,14 @@ Proved for all inputs:
   for all thirty-six pairs of modes.
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
-- Absence of panic in every operation, including the parser on short texts.
-- The 64-bit types: the shift kernel for every dividend of up to 126 bits; the
-  division kernel, products, quotients and conversions on small operands; the
-  exact operations and the absence of panic for every pair of 64-bit values.
+- Absence of panic in every operation of the 32-bit types, including the parser
+  on short texts.
+- The 64-bit types: the shift kernel for every dividend of a magnitude up to
+  2^126; the division kernel, products, quotients and conversions on small
+  operands; the value of the exact operations (sums, negation, integers,
+  rescaling to more bits or digits, narrowing) for every 64-bit operand; the
+  absence of panic of the binary product, of the integer factors and of
+  `round_to_int` for every pair of 64-bit values.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.

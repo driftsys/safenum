@@ -20,6 +20,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_mul(b, mode)`                                  | `fit(round(a * b / S, mode))`                  | `None` out of range                    |
 | `saturating_mul(b, mode)`                               | `sat(round(a * b / S, mode))`                  | never                                  |
 | `checked_div(b, mode)`                                  | `fit(round(a * S / b, mode))`                  | `None` for `b == 0` or out of range    |
+| `saturating_div(b, mode)`                               | `sat(round(a * S / b, mode))`                  | `None` for `b == 0` only               |
 | `checked_mul_int(k)`                                    | `fit(a * k)`, exact                            | `None` on overflow                     |
 | `checked_div_int(k, mode)`                              | `round(a / k, mode)`                           | `None` for `k == 0` and for `MIN / -1` |
 | `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                 | never                                  |
@@ -60,38 +61,50 @@ exact, never fails.
 
 ## Not provided
 
-Mixed-format products and quotients, the mathematical functions and
-interpolation exist for the 32-bit types only.
+Mixed-format products and quotients, the reciprocal, the decimal text of a
+binary value (`display`), the mathematical functions and interpolation exist for
+the 32-bit types only.
 
 ## Checked by
 
 - Harnesses `wide_div_round_small` (the 128-bit division kernel: every 8-bit
   dividend, divisors 1 to 15, against the definition of each mode),
-  `wide_shr_round_definition` (the shift kernel: every dividend of up to 126
-  bits and every shift), `wide_fit_and_sat` (every `i128`),
-  `wide_exact_ops_total` (sums, negation, widening and narrowing, integer
-  factors: every pair of `i64`), `fx64_mul_total` (every pair of `i64`: no
-  panic, `None` exactly where the saturating form clamps), `wide_mul_div_small`
-  (products and quotients of both types on 8-bit raw values, against the
-  definition), `wide_conversions_small` (both conversions on 16-bit raw values),
-  `dec64_parse_total` (every text of up to four bytes: no panic, and the reading
-  of `Dec32`).
+  `wide_shr_round_definition` (the shift kernel: every dividend of a magnitude
+  up to 2^126 and every shift), `wide_fit_and_sat` (every `i128`),
+  `wide_exact_ops_total` (sums, differences, negation, absolute value, widening
+  and narrowing against the 128-bit result: every pair of `i64`),
+  `wide_scaling_total` (`checked_from_int` and `checked_rescale` against the
+  exact multiple, `round_to_int`: every `i64`), `wide_int_factors_total` (no
+  panic in the integer factors, and when the product fits: every pair of `i64`),
+  `fx64_mul_total` (every pair of `i64`: no panic, and the checked and
+  saturating forms agree), `wide_mul_div_small` (products and quotients of both
+  types on 8-bit raw values, against the definition), `wide_conversions_small`
+  (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
+  to four bytes: no panic, and the value or the error of `Dec32`).
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
-  operands is not proved: a symbolic 128-bit multiplication or division is
-  beyond the solver. It is established by the tests below, which reach every
-  format and both ends of the range.
+  operands is not proved, nor the absence of panic of the quotients, of the
+  decimal product and of the conversions on such operands: a symbolic 128-bit
+  multiplication or division is beyond the solver. It is established by the
+  tests below, which reach every format and both ends of the range.
 - Unit tests in `src/int128.rs` (`div_round_wide_table` with one column per
   mode, `div_round_wide_extremes`, `shr_round_wide_is_the_division`,
   `fit_and_sat_edges`), `src/fx64.rs` and `src/dec64.rs` (`mul_rounds_once`,
   `div_rounds_once`, `to_dec_rounds_once`, `to_fx_rounds_once` with one column
-  per mode; `mul_range`, `div_range`, `rescale`, `between_32_and_64_bits`,
-  `display`, `parse_grammar`, `parse_reads_back_display`).
+  per mode; `mul_range`, `div_range` (with the clamped quotient),
+  `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
+  `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
+  and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
+  `parse_grammar`, `parse_reads_back_display`).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
   modes read on the remainder (`is_rounded_quotient_wide`), itself compared with
   the 64-bit definition by `wide_reference_agrees`.
 - Grid tests `grid_fx64` (every `F`), `grid_dec64` (every `D`), `grid_conv64`
-  (all 1197 pairs of a `D` and an `F`), with a second reference.
+  (all 1197 pairs of a `D` and an `F`, with the round trip of W4 and the
+  exactness of the conversion to decimal for `D >= F`), with a reference that
+  computes the rounding where the oracle checks a candidate against the
+  definition.
 - Exhaustive tests `wide_types_small_values`, `dec64_parses_as_dec32`.
-- `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built.
+- `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built;
+  `Fx64::<40>` and `Dec64::<12>` cannot be narrowed.

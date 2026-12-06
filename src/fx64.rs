@@ -143,9 +143,9 @@ impl<const F: u32> Fx64<F> {
         Self(sat_i64(self.mul_wide(rhs, mode)))
     }
 
-    /// Quotient rounded once per `mode`; `None` for a zero divisor or a
-    /// result that does not fit.
-    pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+    /// The rounded quotient before the range check; `None` for a zero
+    /// divisor.
+    const fn div_wide(self, rhs: Self, mode: Rounding) -> Option<i128> {
         let () = Self::SCALE_OK;
         if rhs.0 == 0 {
             return None;
@@ -158,8 +158,26 @@ impl<const F: u32> Fx64<F> {
         } else {
             (num, den)
         };
-        match fit_i64(div_round_wide(num, den, mode)) {
-            Some(raw) => Some(Self(raw)),
+        Some(div_round_wide(num, den, mode))
+    }
+
+    /// Quotient rounded once per `mode`; `None` for a zero divisor or a
+    /// result that does not fit.
+    pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        match self.div_wide(rhs, mode) {
+            Some(q) => match fit_i64(q) {
+                Some(raw) => Some(Self(raw)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+
+    /// Quotient rounded once per `mode` and clamped to `[MIN, MAX]`;
+    /// `None` for a zero divisor only.
+    pub const fn saturating_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        match self.div_wide(rhs, mode) {
+            Some(q) => Some(Self(sat_i64(q))),
             None => None,
         }
     }
@@ -209,7 +227,12 @@ impl<const F: u32> Fx64<F> {
 
     /// The same value as an [`Fx32`] with the same number of bits, or
     /// `None` if it does not fit 32 bits. Exact: to change the number of
-    /// bits as well, rescale first.
+    /// bits as well, rescale first. A build error for `F > 30`, which
+    /// `Fx32` does not have.
+    ///
+    /// ```compile_fail
+    /// let _ = safenum::Fx64::<40>::ZERO.checked_to_fx32();
+    /// ```
     #[inline]
     pub const fn checked_to_fx32(self) -> Option<Fx32<F>> {
         if self.0 >= i32::MIN as i64 && self.0 <= i32::MAX as i64 {
@@ -283,6 +306,7 @@ mod tests {
     const R_1_5: [i64; 6] = [1, 2, 1, 2, 2, 2];
     const R_M1_5: [i64; 6] = [-2, -1, -1, -2, -2, -1];
     const R_2_5: [i64; 6] = [2, 3, 2, 3, 2, 3];
+    const R_M2_5: [i64; 6] = [-3, -2, -2, -3, -2, -2];
     const R_2_25: [i64; 6] = [2, 3, 2, 2, 2, 2];
     const R_M2_25: [i64; 6] = [-3, -2, -2, -2, -2, -2];
 
@@ -439,6 +463,30 @@ mod tests {
             );
             assert_eq!(Q32::MAX.checked_div(Q32::from_raw(1), mode), None);
             assert_eq!(Q32::MIN.checked_div(Q32::MIN, mode), Some(one));
+            // The clamped form: the same value where it fits, the end of
+            // the range on the side of the sign elsewhere.
+            assert_eq!(one.saturating_div(Q32::ZERO, mode), None);
+            assert_eq!(Q32::MIN.saturating_div(neg, mode), Some(Q32::MAX));
+            assert_eq!(
+                Q32::MAX.saturating_div(Q32::from_raw(1), mode),
+                Some(Q32::MAX)
+            );
+            assert_eq!(
+                Q32::MIN.saturating_div(Q32::from_raw(1), mode),
+                Some(Q32::MIN)
+            );
+            assert_eq!(
+                Q32::MAX.saturating_div(Q32::from_raw(-1), mode),
+                Some(Q32::MIN)
+            );
+            assert_eq!(
+                Q32::MAX.saturating_div(neg, mode),
+                Q32::MAX.checked_div(neg, mode)
+            );
+            assert_eq!(
+                Q32::from_raw(7).saturating_div(Q32::from_raw(3), mode),
+                Q32::from_raw(7).checked_div(Q32::from_raw(3), mode)
+            );
             assert_eq!(one.checked_div(neg, mode), Some(neg));
             // The widest numerator, MIN * 2^62, over the widest divisors.
             let (lo, hi) = (Fx64::<62>::MIN, Fx64::<62>::MAX);
@@ -468,6 +516,9 @@ mod tests {
             assert_eq!(Q32::from_raw(-3).checked_div_int(2, mode), at(R_M1_5));
             assert_eq!(Q32::from_raw(3).checked_div_int(-2, mode), at(R_M1_5));
             assert_eq!(Q32::from_raw(9).checked_div_int(4, mode), at(R_2_25));
+            // 2.5 and -2.5 tell the three nearest modes apart.
+            assert_eq!(Q32::from_raw(5).checked_div_int(2, mode), at(R_2_5));
+            assert_eq!(Q32::from_raw(-5).checked_div_int(2, mode), at(R_M2_5));
             assert_eq!(a.checked_div_int(0, mode), None);
             assert_eq!(Q32::MIN.checked_div_int(-1, mode), None);
             assert_eq!(Q32::MIN.checked_div_int(1, mode), Some(Q32::MIN));
@@ -481,6 +532,8 @@ mod tests {
             assert_eq!(Some(Fx64::<1>::from_raw(3).round_to_int(mode)), at(R_1_5));
             assert_eq!(Some(Fx64::<1>::from_raw(-3).round_to_int(mode)), at(R_M1_5));
             assert_eq!(Some(Fx64::<2>::from_raw(9).round_to_int(mode)), at(R_2_25));
+            assert_eq!(Some(Fx64::<1>::from_raw(5).round_to_int(mode)), at(R_2_5));
+            assert_eq!(Some(Fx64::<1>::from_raw(-5).round_to_int(mode)), at(R_M2_5));
             assert_eq!(Fx64::<0>::MIN.round_to_int(mode), i64::MIN);
             assert_eq!(Fx64::<62>::MIN.round_to_int(mode), -2);
             assert_eq!(Fx64::<62>::from_raw(-(1 << 62)).round_to_int(mode), -1);

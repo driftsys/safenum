@@ -1908,41 +1908,79 @@ fn wide_fit_and_sat() {
     }
 }
 
-/// The exact operations of the 64-bit types, for every pair of `i64`: no
-/// panic, the checked forms are `None` exactly when the saturating forms
-/// clamp, and the passage to and from 32 bits keeps the raw value.
+/// The exact operations of the 64-bit types, for every pair of `i64`: each
+/// checked form is the 128-bit result where it fits 64 bits and `None`
+/// elsewhere, each saturating form is that result clamped, and the passage
+/// to and from 32 bits keeps the raw value.
 #[kani::proof]
 fn wide_exact_ops_total() {
     let (a, b): (i64, i64) = (kani::any(), kani::any());
+    let (sum, diff) = (a as i128 + b as i128, a as i128 - b as i128);
     let (x, y) = (Fx64::<32>::from_raw(a), Fx64::<32>::from_raw(b));
-    match x.checked_add(y) {
-        Some(v) => assert!(v.raw() == x.saturating_add(y).raw()),
-        None => assert!(x.saturating_add(y).raw() == if b > 0 { i64::MAX } else { i64::MIN }),
-    }
+    assert!(x.checked_add(y).map(Fx64::raw) == fit_i64(sum));
+    assert!(x.checked_sub(y).map(Fx64::raw) == fit_i64(diff));
+    assert!(x.saturating_add(y).raw() == sat_i64(sum));
+    assert!(x.saturating_sub(y).raw() == sat_i64(diff));
+    assert!(x.checked_neg().map(Fx64::raw) == fit_i64(-(a as i128)));
+    assert!(x.checked_abs().map(Fx64::raw) == fit_i64((a as i128).abs()));
     let (x, y) = (Dec64::<9>::from_raw(a), Dec64::<9>::from_raw(b));
-    match x.checked_sub(y) {
-        Some(v) => assert!(v.raw() == x.saturating_sub(y).raw()),
-        None => assert!(x.saturating_sub(y).raw() == if b < 0 { i64::MAX } else { i64::MIN }),
-    }
-    assert!(x.checked_neg().is_none() == (a == i64::MIN));
-    assert!(x.checked_abs().is_none() == (a == i64::MIN));
+    assert!(x.checked_add(y).map(Dec64::raw) == fit_i64(sum));
+    assert!(x.checked_sub(y).map(Dec64::raw) == fit_i64(diff));
+    assert!(x.saturating_add(y).raw() == sat_i64(sum));
+    assert!(x.saturating_sub(y).raw() == sat_i64(diff));
+    assert!(x.checked_neg().map(Dec64::raw) == fit_i64(-(a as i128)));
+    assert!(x.checked_abs().map(Dec64::raw) == fit_i64((a as i128).abs()));
+    let inside = i32::MIN as i64 <= a && a <= i32::MAX as i64;
     let narrow = x.checked_to_dec32();
-    assert!(narrow.is_some() == (i32::MIN as i64 <= a && a <= i32::MAX as i64));
+    assert!(narrow.is_some() == inside);
     if let Some(v) = narrow {
         assert!(v.to_dec64().raw() == a);
     }
     let narrow = Fx64::<30>::from_raw(a).checked_to_fx32();
+    assert!(narrow.is_some() == inside);
     if let Some(v) = narrow {
         assert!(v.to_fx64().raw() == a);
     }
-    let _ = x.checked_mul_int(b);
+}
+
+/// The integer operations of the 64-bit types, for every `i64`: no panic;
+/// an integer becomes a value exactly when its multiple of the scale fits;
+/// a change to more bits or digits is the exact multiple or `None`, and a
+/// change to fewer always has a result.
+#[kani::proof]
+fn wide_scaling_total() {
+    let a: i64 = kani::any();
+    let mode = any_mode();
+    let wide = (a as i128) << 32;
+    assert!(Fx64::<32>::checked_from_int(a).map(Fx64::raw) == fit_i64(wide));
+    assert!(Dec64::<9>::checked_from_int(a).map(Dec64::raw) == fit_i64(a as i128 * 1_000_000_000));
+    let x = Fx64::<16>::from_raw(a);
+    assert!(x.checked_rescale::<48>(mode).map(Fx64::raw) == fit_i64(wide));
+    assert!(x.checked_rescale::<3>(mode).is_some());
+    let x = Dec64::<2>::from_raw(a);
+    assert!(x.checked_rescale::<5>(mode).map(Dec64::raw) == fit_i64(a as i128 * 1000));
+    assert!(x.checked_rescale::<1>(mode).is_some());
+    let _ = Fx64::<62>::from_raw(a).round_to_int(mode);
+}
+
+/// The integer factors of the 64-bit types, for every pair of `i64`: no
+/// panic, and the product is the 128-bit one where it fits.
+#[kani::proof]
+fn wide_int_factors_total() {
+    let (a, b): (i64, i64) = (kani::any(), kani::any());
+    let x = Fx64::<32>::from_raw(a);
+    let fits = x.checked_mul_int(b).is_some();
+    assert!(fits == Dec64::<9>::from_raw(a).checked_mul_int(b).is_some());
+    assert!(fits == a.checked_mul(b).is_some());
     let _ = x.checked_div_int(b, any_mode());
+    let _ = Dec64::<9>::from_raw(a).checked_div_int(b, any_mode());
     let _ = Dec64::<18>::from_raw(a).round_to_int(any_mode());
-    let _ = Fx64::<62>::from_raw(a).round_to_int(any_mode());
 }
 
 /// The product of two `Fx64<32>`, for every pair of `i64`: no panic, and
-/// the checked form is `None` exactly when the saturating one clamps.
+/// the two forms agree: the checked value is the saturating one, and where
+/// it is `None` the saturating one is the end of the range on the side of
+/// the sign. (That `None` occurs exactly out of range is tested, not proved.)
 #[kani::proof]
 fn fx64_mul_total() {
     let (a, b): (i64, i64) = (kani::any(), kani::any());
@@ -2025,7 +2063,7 @@ fn dec64_parse_total() {
         if let Ok(text) = core::str::from_utf8(head) {
             match (Dec64::<2>::parse(text), Dec32::<2>::parse(text)) {
                 (Ok(wide), Ok(narrow)) => assert!(wide.raw() == narrow.raw() as i64),
-                (Err(_), Err(_)) => {}
+                (Err(wide), Err(narrow)) => assert!(wide == narrow),
                 _ => unreachable!(),
             }
         }

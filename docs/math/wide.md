@@ -22,9 +22,11 @@ are those for which the value one is representable: \\( 10^{18} \lt 2^{63} \lt
 | `Fx64<32>`  | 2 147 483 647.999 999 999 7.. | \\( 2^{-32} \\)  |
 | `Fx64<62>`  | 1.999 999 999 999 999 999 7.. | \\( 2^{-62} \\)  |
 
-Everything said of the 32-bit types in the first chapters holds with 64 in place
-of 32 and 128 in place of 64. This chapter states what changes: the width of the
-intermediate values, and the kernel that rounds them.
+The statements of the first chapters on rounding, on the exact operations, on
+products, quotients, rescaling, conversions and the decimal text hold with 64 in
+place of 32 and 128 in place of 64. This chapter states what changes: the width
+of the intermediate values, and the kernel that rounds them. What the 64-bit
+types do not have is listed under [Limits](#limits).
 
 ```rust
 use safenum::{Dec64, Fx64, Rounding};
@@ -48,14 +50,15 @@ assert_eq!(back, trip);
 
 ## The 128-bit kernel
 
-A product of two raw values has up to 126 bits, and so does a raw value scaled
-for a quotient or a conversion. These integers are held in the native `i128`.
-They are rounded by one function, in two forms:
+A product of two raw values has a magnitude of at most \\( 2^{126} \\), and a
+raw value scaled for a quotient or a conversion at most \\( 2^{125} \\). These
+integers are held in the native `i128`. They are rounded by one function, in two
+forms:
 
 - \\( \rho(n / d) \\) for \\( d \gt 0 \\): the floor quotient \\( q \\) and the
   remainder \\( 0 \le t \lt d \\) come from one Euclidean division;
-- \\( \rho(n / 2^k) \\): \\( q \\) is an arithmetic shift and \\( t \\) the bits
-  shifted out.
+- \\( \rho(n / 2^k) \\) for \\( k \le 126 \\) (the types use \\( k \le 62 \\)):
+  \\( q \\) is an arithmetic shift and \\( t \\) the bits shifted out.
 
 Both then apply the same rule to \\( (q, t, d) \\) and the sign of \\( n \\).
 
@@ -93,9 +96,9 @@ The numerators are exact: \\( \lvert r_a r_b \rvert \le 2^{126} \\) and \\(
 \lvert r_a S \rvert \le 2^{63} \cdot 2^{62} = 2^{125} \\). The result is the
 exact product or quotient rounded once: within one step in a directed mode, half
 a step in a nearest mode. It is then checked against the `i64` range (`None`
-beyond, or the end of the range for `saturating_mul`). A quotient by zero is
-`None`; a negative divisor is handled by negating both terms, which gives the
-same rational over a positive integer.
+beyond, or the end of the range for `saturating_mul` and `saturating_div`). A
+quotient by zero is `None`; a negative divisor is handled by negating both
+terms, which gives the same rational over a positive integer.
 
 **W3 (conversions).** Between `Dec64<D>` and `Fx64<F>`:
 
@@ -121,9 +124,11 @@ mention the width. With 62 bits the condition can be met up to \\( D = 18 \\)
 `to_dec64` and `to_fx64` widen a 32-bit value to the 64-bit type with the same
 \\( D \\) or \\( F \\): the raw integer is the same, nothing is rounded and
 nothing can fail. `checked_to_dec32` and `checked_to_fx32` go back when the raw
-integer fits 32 bits, and return `None` otherwise. Changing the number of digits
-or bits is `checked_rescale`, a separate and explicit step, so that a rounding
-is never hidden in a change of width.
+integer fits 32 bits, and return `None` otherwise; they exist only for a format
+the 32-bit type has (\\( D \le 9 \\), \\( F \le 30 \\)), and are a build error
+for another. Changing the number of digits or bits is `checked_rescale`, a
+separate and explicit step, so that a rounding is never hidden in a change of
+width.
 
 ## Limits
 
@@ -131,7 +136,8 @@ is never hidden in a change of width.
   interpolation) exist for the 32-bit types only. Narrow a value, compute, and
   widen the result, when its range allows.
 - There is no mixed-format product or quotient (`checked_mul_to`) on 64 bits:
-  rescale an operand first.
+  rescale an operand first. There is no reciprocal, and no decimal text of a
+  binary value (`display`): convert to a `Dec64` and print that.
 - A 128-bit division is a library routine on most processors, markedly slower
   than a 64-bit one. It is used by `Dec64` products (division by the constant
   \\( 10^D \\)), by both quotients and by the conversion to binary. `Fx64`

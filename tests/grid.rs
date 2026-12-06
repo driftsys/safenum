@@ -2474,6 +2474,11 @@ fn fx64_chk<const F: u32>() {
                     q.and_then(fit64),
                     "{a} / {b} F={F} {m:?}"
                 );
+                assert_eq!(
+                    x.saturating_div(y, m).map(Fx64::raw),
+                    q.map(sat64),
+                    "{a} / {b} F={F} {m:?}"
+                );
                 let q = (b != 0).then(|| rnd(a as i128, b as i128, m));
                 assert_eq!(x.checked_div_int(b, m).map(Fx64::raw), q.and_then(fit64));
             }
@@ -2553,6 +2558,11 @@ fn dec64_chk<const D: u32>() {
                     q.and_then(fit64),
                     "{a} / {b} D={D} {m:?}"
                 );
+                assert_eq!(
+                    x.saturating_div(y, m).map(Dec64::raw),
+                    q.map(sat64),
+                    "{a} / {b} D={D} {m:?}"
+                );
                 let q = (b != 0).then(|| rnd(a as i128, b as i128, m));
                 assert_eq!(x.checked_div_int(b, m).map(Dec64::raw), q.and_then(fit64));
             }
@@ -2587,6 +2597,22 @@ fn conv64_chk<const D: u32, const F: u32>() {
             });
             assert!(last_fx <= got);
             last_fx = got;
+            // The round trip: back to the same decimal with a nearest mode
+            // when the binary step is fine enough for the way there.
+            let fine = if NEAREST.contains(&m) {
+                ten < two
+            } else {
+                2 * ten <= two
+            };
+            if let (true, Some(y)) = (fine, x.checked_to_fx::<F>(m)) {
+                for back in NEAREST {
+                    assert_eq!(
+                        y.checked_to_dec::<D>(back).map(Dec64::raw),
+                        Some(a),
+                        "{a} {D} {F} {m:?} {back:?}"
+                    );
+                }
+            }
 
             let want = rnd(a as i128 * ten, two, m);
             let x = Fx64::<F>::from_raw(a);
@@ -2603,6 +2629,9 @@ fn conv64_chk<const D: u32, const F: u32>() {
             } else {
                 err < two
             });
+            // Exact when the decimal has at least as many digits as the
+            // binary has bits.
+            assert!(D < F || err == 0, "{a} {F} {D} {m:?}");
             assert!(last_dec <= got);
             last_dec = got;
         }
