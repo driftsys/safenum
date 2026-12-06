@@ -3810,6 +3810,40 @@ mod powi_tests {
         assert_eq!(x.cos(Ceil).raw(), -337_806_298);
     }
 
+    /// Points found by a directed search (continued fractions of the
+    /// tangent of a whole or half number of steps), where the true result
+    /// is within the error allowance of a rounding boundary.
+    #[test]
+    fn atan2_modes_beside_a_boundary() {
+        use Rounding::*;
+        let at = |y: i32, x: i32, mode| {
+            Fx32::<30>::from_raw(y)
+                .checked_atan2(Fx32::from_raw(x), mode)
+                .map(Fx32::raw)
+        };
+        // 1 372 222 123.000 000 000 058 steps: just above a value.
+        let (y, x) = (1_728_466_178, 521_099_581);
+        assert_eq!(at(y, x, Floor), Some(1_372_222_122));
+        assert_eq!(at(y, x, Ceil), Some(1_372_222_124));
+        assert_eq!(at(y, x, NearestTiesEven), Some(1_372_222_123));
+        // 313 705 849.499 999 999 972 steps: just below the middle.
+        let (y, x) = (633_113_839, 2_104_989_872);
+        assert_eq!(at(y, x, Floor), Some(313_705_849));
+        assert_eq!(at(y, x, Ceil), Some(313_705_850));
+        for mode in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(at(y, x, mode), Some(313_705_850));
+        }
+        // In a coarser format too: 5.999 999 999 999 999 990 6 steps.
+        let at = |mode| {
+            Fx32::<16>::from_raw(196_608)
+                .checked_atan2(Fx32::from_raw(2_147_483_642), mode)
+                .map(Fx32::raw)
+        };
+        assert_eq!(at(Floor), Some(5));
+        assert_eq!(at(Ceil), Some(7));
+        assert_eq!(at(NearestTiesEven), Some(6));
+    }
+
     /// `checked_atan2(y, x)` for the rows `(y, x)`, one result per mode in
     /// the order of `MODES`, from an independent computation with 700
     /// bits. None of these results is within 2^-20 of a rounding boundary.

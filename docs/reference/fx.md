@@ -222,5 +222,6 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
   test `grid_trig`; exhaustive test `trig_small_arguments`.
 - `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`;
-  unit tests `atan2_known_values` and those of `src/atan.rs`; oracle tests
-  `atan_*`; grid test `grid_atan`; exhaustive test `atan2_small_arguments`.
+  unit tests `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
+  `src/atan.rs`; oracle tests `atan_*`; grid test `grid_atan`; exhaustive test
+  `atan2_small_arguments`.

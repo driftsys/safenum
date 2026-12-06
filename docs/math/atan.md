@@ -183,13 +183,26 @@ the width of the interval.
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
-true result lies within \\( 2\eta \\) of a representable value. The nearest
-modes are not concerned.
+true result lies within \\( 2\eta \\) of a representable value. A nearest mode
+has the same freedom within \\( \eta \\) of the middle between two values, where
+either neighbour is within \\( \tfrac{1}{2} + \eta \\).
 
-**By chance, in the finest formats.** The interval is at most \\( 2^{-33.8} \\)
-step wide, in `Fx32<30>`: about one point in \\( 2^{34} \\) falls inside it. A
-search made once, over the arctangent of every positive value of `Fx32<30>` and
-over \\( 2^{31} \\) random points, found none; it is not part of the tests.
+**Rare by chance, found by search.** The interval is at most \\( 2^{-33.8} \\)
+step wide, in `Fx32<30>`: about one random point in \\( 2^{34} \\) falls inside
+it, and a scan of the arctangent of every positive value of `Fx32<30>` found
+none. A directed search finds them in every format: it takes the continued
+fraction of the tangent of a whole or half number of steps, whose convergents
+are the pairs \\( (y, x) \\) closest to that direction. Three of them are pinned
+by the unit test `atan2_modes_beside_a_boundary`.
+
+| Format     | \\( (y, x) \\) raw           | True result, in steps         | Returned                               |
+| ---------- | ---------------------------- | ----------------------------- | -------------------------------------- |
+| `Fx32<30>` | (1 728 466 178, 521 099 581) | 1 372 222 123.000 000 000 058 | `Floor` 1 372 222 122, one step below  |
+| `Fx32<30>` | (633 113 839, 2 104 989 872) | 313 705 849.499 999 999 972   | nearest 313 705 850, the further value |
+| `Fx32<16>` | (196 608, 2 147 483 642)     | 5.999 999 999 999 999 990 6   | `Ceil` 7, one step above               |
+
+The excess over the correctly rounded result is \\( 2^{-34.0} \\) step in the
+first row and \\( 2^{-35.1} \\) in the second, inside the bound.
 
 **Not beside zero.** Near the positive \\( x \\) axis the leading term is an
 exact quotient and the table adds nothing. When that quotient is a whole number
