@@ -13,7 +13,7 @@
 | --------------------------- | --------------------------------------------------- | ----------------------- |
 | `new(shift, initial, mode)` | a filter whose output is `initial`                  | `None` for `shift > 30` |
 | `value()`                   | `round(s / 2^shift, mode)`                          | never                   |
-| `saturating_update(x)`      | sets `s = s - value() + x`, returns the new value   | never                   |
+| `update(x)`                 | sets `s = s - value() + x`, returns the new value   | never                   |
 | `reset(value)`              | sets `s = value * 2^shift`; shift and mode are kept | never                   |
 
 - **Range**: every output lies between the smallest and the largest of the
@@ -31,13 +31,13 @@
 
 The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 
-| Function               | Result                                                     |
-| ---------------------- | ---------------------------------------------------------- |
-| `new()`, `default()`   | an empty window                                            |
-| `saturating_update(x)` | replaces the oldest sample once the window is full         |
-| `len()`, `is_empty()`  | the number of samples held, at most `N`                    |
-| `value(mode)`          | `round(sum / len, mode)`; `None` while the window is empty |
-| `reset()`              | empties the window, in constant time                       |
+| Function              | Result                                                     |
+| --------------------- | ---------------------------------------------------------- |
+| `new()`, `default()`  | an empty window                                            |
+| `update(x)`           | replaces the oldest sample once the window is full         |
+| `len()`, `is_empty()` | the number of samples held, at most `N`                    |
+| `value(mode)`         | `round(sum / len, mode)`; `None` while the window is empty |
+| `reset()`             | empties the window, in constant time                       |
 
 - The sum is exact; the value is the correctly rounded mean of the samples held,
   between the smallest and the largest of them.
@@ -85,7 +85,7 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
   (any step, limits and sample: no panic, `None` exactly in the stated cases).
 - Limit: the 45 · 2^shift bound, and the distance to the exact filter over many
   samples, are established by the proofs of the book and by the tests, not by
-  Kani. The tests reach the bound over the whole range for shifts up to 8, and
+  Kani. The tests check the bound over the whole range for shifts up to 8, and
   for small distances up to a shift of 16.
 - Unit tests in `src/filter.rs`: `low_pass_shift_range`,
   `low_pass_step_response` (one row per mode, both directions),
