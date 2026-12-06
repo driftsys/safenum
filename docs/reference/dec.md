@@ -139,7 +139,8 @@ more digits are exact: there is no rounding inside them.
   `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
   `None` on a zero divisor; the value of the quotient is established by the
   tests), `dec2_parse_total` (no panic on any text of up to four bytes).
-- Unit tests in `src/dec.rs` (known values, every edge of the `i32` range).
+- Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
+  `div_to_rounds_once` and `div_to_range` for the quotient).
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
   `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
@@ -151,7 +152,8 @@ more digits are exact: there is no rounding inside them.
   `parse_short_texts` (every text of up to six characters over an eight
   character alphabet).
 - `compile_fail` doctests: `Dec32::<10>` cannot be built by `from_raw`,
-  `checked_from_int`, `checked_rescale`, `checked_mul_to` or `parse`.
+  `checked_from_int`, `checked_rescale`, `checked_mul_to`, `checked_div_to` or
+  `parse`.
 - `checked_sqrt`: harnesses `dec2_sqrt_correctly_rounded` and `sqrt_total`, unit
   test `sqrt_known_values`, oracle tests `sqrt_*`, grid test `grid_sqrt`,
   exhaustive tests `sqrt_small_raws` and `sqrt_top_of_range`.

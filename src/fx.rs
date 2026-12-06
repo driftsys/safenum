@@ -1955,6 +1955,7 @@ mod tests {
             assert_eq!(sat(7, tiny), Some(Fx32::MAX));
             assert_eq!(sat(-7, tiny), Some(Fx32::MIN));
             assert_eq!(sat(7, neg_tiny), Some(Fx32::MIN));
+            assert_eq!(sat(-7, neg_tiny), Some(Fx32::MAX));
             assert_eq!(sat(0, neg_tiny), Some(Fx32::ZERO));
             // 1 / 2^-30 into one fractional bit is 2^31: one past MAX, and
             // exactly MIN with the other sign.
@@ -1965,6 +1966,17 @@ mod tests {
             // The divisor scaled up: Q2.30 by integers into integers.
             let c: Option<Fx32<0>> = Fx32::<30>::MIN.saturating_div_to(Fx32::<0>::ONE, mode);
             assert_eq!(c, Some(Fx32::from_raw(-2)));
+        }
+        // Integers: halves are ties. Columns as MODES.
+        for (a, b, want) in [
+            (1, 2, [0, 1, 0, 1, 0, 1]),
+            (-1, 2, [-1, 0, 0, -1, 0, 0]),
+            (3, -2, [-2, -1, -1, -2, -2, -1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let c = Fx32::<0>::from_raw(a).saturating_div(Fx32::from_raw(b), mode);
+                assert_eq!(c, Some(Fx32::from_raw(want)), "{a} / {b} {mode:?}");
+            }
         }
         // The rounding is that of checked_div_to: 1 / 3 into Q16.16.
         let third = |mode| -> Option<Q16> { Q24::ONE.saturating_div_to(q24(3 * ONE), mode) };

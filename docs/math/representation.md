@@ -96,6 +96,6 @@ rounded when they cross to binary.
 This is the reason for two types rather than one. A quantity specified in
 decimal (a speed in hundredths of km/h, a threshold from a regulation) is held
 in `Dec32`, where it is exact and compares exactly. A computation that needs
-multiplication and division by arbitrary factors is done in `Fx32`. The crossing
-between them is a rounding, so it is a named function with a mode and a stated
-bound: see [Conversions](conversions.md).
+many multiplications and divisions by arbitrary factors is done in `Fx32`, where
+scaling is a shift. The crossing between them is a rounding, so it is a named
+function with a mode and a stated bound: see [Conversions](conversions.md).

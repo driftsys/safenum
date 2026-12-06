@@ -29,12 +29,13 @@ fail for `MIN`, and only for `MIN`.
 
 ## Rounded operations
 
-| Operation                             | Raw result                                                        |
-| ------------------------------------- | ----------------------------------------------------------------- |
-| `checked_div_int(k, ρ)`               | \\( \operatorname{fit}(\rho(a / k)) \\), `None` for \\( k = 0 \\) |
-| `round_to_int(ρ)`                     | \\( \rho(a / 10^D) \\)                                            |
-| `checked_rescale` to \\( D' \lt D \\) | \\( \rho(a / 10^{D-D'}) \\)                                       |
-| `checked_mul_to(b, ρ)`                | \\( \operatorname{fit}(\rho(a b \cdot 10^{D_3 - D_1 - D_2})) \\)  |
+| Operation                             | Raw result                                                                                   |
+| ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `checked_div_int(k, ρ)`               | \\( \operatorname{fit}(\rho(a / k)) \\), `None` for \\( k = 0 \\)                            |
+| `round_to_int(ρ)`                     | \\( \rho(a / 10^D) \\)                                                                       |
+| `checked_rescale` to \\( D' \lt D \\) | \\( \rho(a / 10^{D-D'}) \\)                                                                  |
+| `checked_mul_to(b, ρ)`                | \\( \operatorname{fit}(\rho(a b \cdot 10^{D_3 - D_1 - D_2})) \\)                             |
+| `checked_div_to(b, ρ)`, `checked_div` | \\( \operatorname{fit}(\rho(a \cdot 10^{D_3 + D_2 - D_1} / b)) \\), `None` for \\( b = 0 \\) |
 
 Each is one exact rational followed by one rounding, so the error bounds of
 [R3](rounding.md#r3-error-bounds) apply directly, in units of the step of the

@@ -16,8 +16,8 @@ use crate::{
 ///
 /// Addition, subtraction and comparison are exact. The product of two
 /// decimals is exact in the integers and rounded once into the result
-/// format ([`Self::checked_mul_to`]). There is no division between two
-/// decimals: go through [`Fx32`].
+/// format ([`Self::checked_mul_to`]), and so is their quotient
+/// ([`Self::checked_div_to`]).
 ///
 /// Convention: `raw` is a two's-complement `i32` that carries the sign, and
 /// `D` counts only the digits after the decimal point, so the range is
@@ -1819,6 +1819,10 @@ mod tests {
         for (mode, want) in MODES.into_iter().zip([1, 2, 1, 2, 2, 2]) {
             assert_eq!(nine(1_500_000_000, 1, mode), Some(want), "{mode:?}");
         }
+        for (mode, want) in MODES.into_iter().zip([-2, -1, -1, -2, -2, -1]) {
+            assert_eq!(nine(-1_500_000_000, 1, mode), Some(want), "{mode:?}");
+            assert_eq!(nine(1_500_000_000, -1, mode), Some(want), "{mode:?}");
+        }
         for (mode, want) in MODES.into_iter().zip([0, 1, 0, 0, 0, 0]) {
             assert_eq!(nine(i32::MIN, i32::MIN, mode), Some(want), "{mode:?}");
         }
@@ -1872,6 +1876,8 @@ mod tests {
             assert_eq!(int(-9).checked_div_to::<9, 9>(tiny, mode), None);
             assert_eq!(int(10).checked_div_to::<9, 9>(tiny, mode), None);
             assert_eq!(int(-10).checked_div_to::<9, 9>(tiny, mode), None);
+            // 19 * 10^18 wraps to a small value: it must be refused, not used.
+            assert_eq!(int(19).checked_div_to::<9, 9>(Dec32::MAX, mode), None);
             // 1 / 10^-9 = 10^9 fits integers, and 3 / 10^-9 does not.
             assert_eq!(
                 int(1).checked_div_to::<9, 0>(tiny, mode),

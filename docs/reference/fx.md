@@ -142,16 +142,15 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_clamps` (the
   clamped quotient equals the checked one where there is one, and is otherwise
   the end on the side of the sign; `None` exactly on a zero divisor).
-- Limit: for `checked_div` and `checked_div_to`, Kani proves the absence of
-  panic and the zero divisor case only (`fx24_div_total`, `fx_div_to_total`).
-  Its rounding and its range check are established by the unit, oracle, grid and
-  exhaustive tests.
+- Limit: for `checked_div`, `checked_div_to` and their `saturating_` forms, Kani
+  proves the absence of panic and the zero divisor case only (`fx24_div_total`,
+  `fx_div_to_total`). Its rounding and its range check are established by the
+  unit, oracle, grid and exhaustive tests.
 - Unit tests in `src/fx.rs` (known values, ties, every edge of the range;
-  `saturating_div_clamps` for the four sign combinations on each way out of
-  range).
+  `saturating_div_clamps` for the sign combinations on each way out of range).
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
-  `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*`, `fx_mul_int`,
-  `fx_div_int`.
+  `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
+  `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.
 - Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to` and
   `grid_div_to` (252 format triples each; `grid_div_to` checks the checked and
   the clamped quotient).

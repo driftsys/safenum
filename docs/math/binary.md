@@ -47,9 +47,9 @@ The raw result is therefore
 2^{30} = 2^{61} \\). The quotient is rounded once; the error bound is the same
 as for multiplication.
 
-A quotient can be far outside the range (dividing by a small number), which is
-why division has no `saturating_` form in this version: the caller must decide
-what an out-of-range quotient means.
+A quotient can be far outside the range (dividing by a small number).
+`saturating_div` clamps it to the end of the range on the side of its sign; it
+still returns `None` on a zero divisor, where there is no sign to clamp by.
 
 ## Mixed formats
 
@@ -83,13 +83,13 @@ The exponent \\( e = H + G - F \\) lies between -30 and 60.
 
 In both cases the exact quotient is rounded once. `checked_div_to`.
 
-**Clamped quotient.** `saturating_div_to` returns \\( \mathrm{sat}(c) \\) for
-the same \\( c \\). In the first case above, a numerator outside 64 bits means
-\\( \lvert c \rvert \ge 2^{32} \\): the result is the end of the range on the
-side of the sign of \\( a b \\), and nothing wider is computed. The one quotient
-of 64-bit integers that is not a 64-bit integer, \\( -2^{63} / -1 \\), is
-positive and clamps to the maximum. A zero divisor is different in kind: \\( a /
-0 \\) lies beyond neither end, so the function returns `None` there and only
+**Clamped quotient.** `saturating_div_to` returns \\( \operatorname{sat}(c) \\)
+for the same \\( c \\). In the first case above, a numerator outside 64 bits
+means \\( \lvert c \rvert \ge 2^{32} \\): the result is the end of the range on
+the side of the sign of \\( a b \\), and nothing wider is computed. The one
+quotient of 64-bit integers that is not a 64-bit integer, \\( -2^{63} / -1 \\),
+is positive and clamps to the maximum. A zero divisor is different in kind: \\(
+a / 0 \\) lies beyond neither end, so the function returns `None` there and only
 there. This is why the clamped quotient is an `Option` while the clamped product
 is not.
 
