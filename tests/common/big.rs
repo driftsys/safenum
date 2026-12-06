@@ -331,10 +331,15 @@ pub fn round_at(x: &Big, bits: u32) -> u128 {
 /// positive and any `n`, with the clamping of [`exp_ref`]: a result far
 /// below one step is zero, one far above the range is above 2^64.
 pub fn pow_ref(a: u64, den: u64, n: i64, scale: u64) -> Big {
+    powr_ref(a, den, n, 1, scale)
+}
+
+/// `|a / den|^(n / m) * scale`, as [`pow_ref`], for `m` positive.
+pub fn powr_ref(a: u64, den: u64, n: i64, m: u64, scale: u64) -> Big {
     let (num, den) = (ln_int(a), ln_int(den));
     let below_one = num.cmp(&den) == Ordering::Less;
-    // |n ln x|, bounded so that the bisection of exp_signed holds it.
-    let y = num.abs_diff(&den).mul_u64(n.unsigned_abs());
+    // |y ln x|, bounded to keep the reduction of exp_signed short.
+    let y = num.abs_diff(&den).mul_u64(n.unsigned_abs()).div_u64(m);
     let y = if y.cmp(&Big::real(1 << 20)) == Ordering::Greater {
         Big::real(1 << 20)
     } else {

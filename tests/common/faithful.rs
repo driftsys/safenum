@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, pow_ref};
+use super::big::{Big, FRAC, pow_ref, powr_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -297,21 +297,90 @@ pub fn powi_spec(raw: i32, n: i32, den: u64) -> PowiSpec {
     let (p, q) = (a / g, den as u128 / g);
     // |x|^n * den = den * u^e / v^e.
     let (u, v) = if n > 0 { (p, q) } else { (q, p) };
-    if let Some((ue, ve)) = u.checked_pow(e).zip(v.checked_pow(e))
-        && let Some(num) = ue.checked_mul(den as u128)
-    {
-        let g = gcd(num, ve);
-        let (num, d) = (num / g, ve / g);
-        if d <= 2 || (ue < 1 << 33 && ve < 1 << 33) {
-            let num = if negative {
-                -(num.min(1 << 100) as i128)
-            } else {
-                num.min(1 << 100) as i128
-            };
-            return PowiSpec::Exact(num, d as i128);
+    match rational_spec(u, v, e, negative, den) {
+        Some(spec) => spec,
+        None => PowiSpec::Faithful(negative, pow_ref(a as u64, den, n as i64, den)),
+    }
+}
+
+/// `den * (u / v)^e`, with its sign, when the contract asks for its
+/// correct rounding: `u^e` and `v^e` below 2^33, or a result that is a
+/// value of the format or halfway between two.
+fn rational_spec(u: u128, v: u128, e: u32, negative: bool, den: u64) -> Option<PowiSpec> {
+    let (ue, ve) = u.checked_pow(e).zip(v.checked_pow(e))?;
+    let num = ue.checked_mul(den as u128)?;
+    let g = gcd(num, ve);
+    let (num, d) = (num / g, ve / g);
+    if d <= 2 || (ue < 1 << 33 && ve < 1 << 33) {
+        let num = num.min(1 << 100) as i128;
+        return Some(PowiSpec::Exact(
+            if negative { -num } else { num },
+            d as i128,
+        ));
+    }
+    None
+}
+
+/// The integer `s` with `s^b = p`, if there is one.
+fn exact_root(p: u128, b: u32) -> Option<u128> {
+    (1..=p)
+        .take_while(|s| s.checked_pow(b).is_some_and(|v| v <= p))
+        .last()
+        .filter(|s| s.pow(b) == p)
+}
+
+/// The contract of `checked_pow` for `(raw / den)^(exp / den)`:
+///
+/// * an integer exponent gives the contract of `checked_powi`;
+/// * zero to a positive power is zero and to a negative one `None`; a
+///   negative base gives `None`;
+/// * with the exponent `n / b` in lowest terms and `x = (s / t)^b`, the
+///   result is `(s / t)^n` under the rule of `checked_powi` for correct
+///   rounding;
+/// * otherwise it is faithful to the high-precision value.
+pub fn pow_spec(raw: i32, exp: i32, den: u64) -> PowiSpec {
+    if exp as i64 % den as i64 == 0 {
+        return powi_spec(raw, (exp as i64 / den as i64) as i32, den);
+    }
+    if raw <= 0 {
+        return PowiSpec::Fixed((raw == 0 && exp > 0).then_some(0));
+    }
+    let g = gcd(exp.unsigned_abs() as u128, den as u128);
+    let (e, b) = (
+        (exp.unsigned_abs() as u128 / g) as u32,
+        (den as u128 / g) as u32,
+    );
+    let g = gcd(raw as u128, den as u128);
+    let (p, q) = (raw as u128 / g, den as u128 / g);
+    // A root of a 32-bit integer is found by a short search when b is
+    // small; for a large b only one has a root.
+    let root = |v: u128| {
+        if v == 1 {
+            Some(1)
+        } else if b > 32 {
+            None
+        } else {
+            exact_root(v, b)
+        }
+    };
+    if let Some((s, t)) = root(p).zip(root(q)) {
+        let (u, v) = if exp > 0 { (s, t) } else { (t, s) };
+        if let Some(spec) = rational_spec(u, v, e, false, den) {
+            return spec;
         }
     }
-    PowiSpec::Faithful(negative, pow_ref(a as u64, den, n as i64, den))
+    PowiSpec::Faithful(false, powr_ref(raw as u64, den, exp as i64, den, den))
+}
+
+/// Does `got` honour the contract of `checked_pow`?
+pub fn check_pow(
+    got: Option<i32>,
+    raw: i32,
+    exp: i32,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    pow_spec(raw, exp, den).check(got, mode)
 }
 
 impl PowiSpec {

@@ -5,7 +5,7 @@
 
 use crate::Rounding;
 use crate::convert::{at, div_round_pos, fits_i32};
-use crate::exp::exp2_magnitude;
+use crate::exp::{exp2_magnitude, exp2_round};
 use crate::log::LOG2_INV;
 use crate::wide::U128;
 
@@ -506,6 +506,52 @@ const WIDE_POLY: [U128; 8] = [
         lo: 0xeefa1ffb41a474fa,
     },
 ];
+/// `floor(log2(10^d))`, for `d` in `0..=9`.
+const BITS_POW10: [u32; 10] = [0, 3, 6, 9, 13, 16, 19, 23, 26, 29];
+/// `2^(127 + bits) / 10^d`, rounded down, with `bits` from the table
+/// above: the inverse of the scale, in `(2^126, 2^127]`.
+const WIDE_RECIP_POW10: [U128; 10] = [
+    U128 {
+        hi: 0x8000000000000000,
+        lo: 0x0000000000000000,
+    },
+    U128 {
+        hi: 0x6666666666666666,
+        lo: 0x6666666666666666,
+    },
+    U128 {
+        hi: 0x51eb851eb851eb85,
+        lo: 0x1eb851eb851eb851,
+    },
+    U128 {
+        hi: 0x4189374bc6a7ef9d,
+        lo: 0xb22d0e5604189374,
+    },
+    U128 {
+        hi: 0x68db8bac710cb295,
+        lo: 0xe9e1b089a0275254,
+    },
+    U128 {
+        hi: 0x53e2d6238da3c211,
+        lo: 0x87e7c06e19b90ea9,
+    },
+    U128 {
+        hi: 0x431bde82d7b634da,
+        lo: 0xd31fcd24e160d887,
+    },
+    U128 {
+        hi: 0x6b5fca6af2bd215e,
+        lo: 0x1e99483b02348da6,
+    },
+    U128 {
+        hi: 0x55e63b88c230e77e,
+        lo: 0x7ee106959b5d3e1e,
+    },
+    U128 {
+        hi: 0x44b82fa09b5a52cb,
+        lo: 0x98b405447c4a9818,
+    },
+];
 /// `d * log2(10) * 2^120`, rounded, for `d` in `0..=9`.
 const WIDE_LOG2_POW10: [U128; 10] = [
     U128 {
@@ -654,9 +700,49 @@ pub(crate) struct Scale {
     pub(crate) fives: u32,
     /// `log2(value) * 2^120`.
     pub(crate) log: U128,
+    /// `floor(log2(value))`.
+    pub(crate) bits: u32,
+    /// `2^(127 + bits) / value`, rounded down.
+    pub(crate) recip: U128,
 }
 
-/// The greatest common divisor of `v` and the scale, for `v >= 1`.
+/// The scale `2^f`.
+const fn fx_scale(f: u32) -> Scale {
+    Scale {
+        value: 1 << f,
+        twos: f,
+        fives: 0,
+        log: U128 {
+            hi: (f as u64) << 56,
+            lo: 0,
+        },
+        bits: f,
+        recip: U128 { hi: 1 << 63, lo: 0 },
+    }
+}
+
+/// The scale `10^d`, for `d` in `0..=9`.
+const fn dec_scale(d: usize) -> Option<Scale> {
+    let (Some(value), Some(log), Some(bits), Some(recip)) = (
+        at(&POW10, d),
+        at(&WIDE_LOG2_POW10, d),
+        at(&BITS_POW10, d),
+        at(&WIDE_RECIP_POW10, d),
+    ) else {
+        return None;
+    };
+    Some(Scale {
+        value,
+        twos: d as u32,
+        fives: d as u32,
+        log,
+        bits,
+        recip,
+    })
+}
+
+/// The greatest common divisor of `v` and the scale (the scale itself for
+/// `v = 0`).
 pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     // The lowest set bit of v, capped at the power of two of the scale.
     let capped = v | (1u64 << scale.twos);
@@ -674,18 +760,20 @@ pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     g
 }
 
-/// The exponent `e * d` (or its opposite, with `negate`) as an integer and
-/// a fraction in units of 2^-64, for `d` in units of 2^-120. The integer
-/// is within -257..=256: a product of 2^8 or more is out of range on one
-/// side or the other.
-pub(crate) const fn exponent(d: U128, e: u32, negate: bool) -> (i64, u64) {
-    let high = U128::mul(d.hi, e as u64);
-    let low = U128::mul(d.lo, e as u64);
-    let (top, carry) = high.lo.overflowing_add(low.hi);
-    let (int, frac) = if high.hi != 0 || carry {
+/// The exponent `m * l` (or its opposite, with `negate`) as an integer and
+/// a fraction in units of 2^-64, for a product in units of 2^-150. The
+/// integer is within -257..=256: a product of 2^8 or more is out of range
+/// on one side or the other.
+pub(crate) const fn exponent(l: U128, m: u64, negate: bool) -> (i64, u64) {
+    // The product on three words: top, mid and the low word of `low`.
+    let high = U128::mul(l.hi, m);
+    let low = U128::mul(l.lo, m);
+    let (mid, carry) = high.lo.overflowing_add(low.hi);
+    let top = high.hi + carry as u64;
+    let (int, frac) = if top >> 30 != 0 {
         (256, 0)
     } else {
-        ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
+        ((top >> 22) as i64, (top << 42) + (mid >> 22))
     };
     if negate {
         // -(int + frac) = -(int + 1) + (1 - frac), with 1 - frac taken one
@@ -695,6 +783,79 @@ pub(crate) const fn exponent(d: U128, e: u32, negate: bool) -> (i64, u64) {
     } else {
         (int, frac)
     }
+}
+
+/// The integer `s` with `s^b = p`, if there is one, for `p` in `1..2^32`
+/// and `b >= 2`.
+pub(crate) const fn root(p: u64, b: u32) -> Option<u64> {
+    // s is below 2^(32 / b). From its highest possible bit down, each bit
+    // is kept when the power stays at or below p.
+    let mut s = 0u64;
+    let mut mask = 1u64 << (31 / b);
+    while mask != 0 {
+        if let Some(v) = pow_u64(s + mask, b)
+            && v <= p
+        {
+            s += mask;
+        }
+        mask >>= 1;
+    }
+    match pow_u64(s, b) {
+        Some(v) if v == p => Some(s),
+        _ => None,
+    }
+}
+
+/// `log2(a / scale)` as a magnitude in units of 2^-120, and whether it is
+/// negative.
+const fn log2_ratio(a: u32, scale: Scale) -> (U128, bool) {
+    let log = log2_wide(a);
+    if log.lt(scale.log) {
+        (scale.log.sub(log), true)
+    } else {
+        (log.sub(scale.log), false)
+    }
+}
+
+/// `x^y` in steps of the format, for `x = raw / scale` and
+/// `y = exp / scale`.
+const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
+    // |y| = e / b in lowest terms.
+    let ya = exp.unsigned_abs() as u64;
+    let g = common(ya, scale);
+    let b = (scale.value as u64 / g) as u32;
+    let e = (ya / g) as u32;
+    if b == 1 {
+        // An integer exponent, zero included.
+        return powi(raw, exp / scale.value as i32, scale, mode);
+    }
+    let positive = exp.is_positive();
+    if raw == 0 {
+        return if positive { Some(0) } else { None };
+    }
+    if raw.is_negative() {
+        // No real power of a negative number for a fractional exponent.
+        return None;
+    }
+    // x = p / q in lowest terms. x^y is rational only when p and q are
+    // b-th powers, and is then (s / t)^(+-e).
+    let a = raw as u32;
+    let g = common(a as u64, scale);
+    let (p, q) = (a as u64 / g, scale.value as u64 / g);
+    if let (Some(s), Some(t)) = (root(p, b), root(q, b)) {
+        let (u, v) = if positive { (s, t) } else { (t, s) };
+        if let Some(r) = powi_exact(u, v, e, false, scale, mode) {
+            return r;
+        }
+    }
+    // Irrational, or a fraction in lowest terms that is neither a value of
+    // the format nor halfway between two, or out of range.
+    let (d, below_one) = log2_ratio(a, scale);
+    // log2(x) / scale in units of 2^-(120 + bits), times |exp| * 2^(30 -
+    // bits): the exponent in units of 2^-150.
+    let l = d.mul_shr(scale.recip, 127);
+    let (k, frac) = exponent(l, ya << (30 - scale.bits), below_one == positive);
+    exp2_round(k, frac, scale.value, false, mode)
 }
 
 /// `x^n` in steps of the format, for `x = raw / scale`.
@@ -719,14 +880,9 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     }
     // Not a fraction of two 63-bit integers: then the result is neither a
     // value of the format nor halfway between two, or it is out of range.
-    let log = log2_wide(a);
-    let below_one = log.lt(scale.log);
-    let d = if below_one {
-        scale.log.sub(log)
-    } else {
-        log.sub(scale.log)
-    };
-    let (k, frac) = exponent(d, e, below_one == positive);
+    let (d, below_one) = log2_ratio(a, scale);
+    // The exponent e * d in units of 2^-150.
+    let (k, frac) = exponent(d, (e as u64) << 30, below_one == positive);
     // The magnitude, rounded the other way for a negative result. (A tie
     // cannot reach this path, so the nearest modes need no mirror.)
     let mode = match (negative, mode) {
@@ -782,30 +938,28 @@ pub(crate) const fn powi_exact(
 
 /// `x^n` for `x = raw / 2^f`, as a raw value of the same format.
 pub(crate) const fn fx_powi(raw: i32, n: i32, f: u32, mode: Rounding) -> Option<i32> {
-    let scale = Scale {
-        value: 1 << f,
-        twos: f,
-        fives: 0,
-        log: U128 {
-            hi: (f as u64) << 56,
-            lo: 0,
-        },
-    };
-    powi(raw, n, scale, mode)
+    powi(raw, n, fx_scale(f), mode)
 }
 
 /// `x^n` for `x = raw / 10^d`.
 pub(crate) const fn dec_powi(raw: i32, n: i32, d: usize, mode: Rounding) -> Option<i32> {
-    let (Some(value), Some(log)) = (at(&POW10, d), at(&WIDE_LOG2_POW10, d)) else {
-        return None;
-    };
-    let scale = Scale {
-        value,
-        twos: d as u32,
-        fives: d as u32,
-        log,
-    };
-    powi(raw, n, scale, mode)
+    match dec_scale(d) {
+        Some(scale) => powi(raw, n, scale, mode),
+        None => None,
+    }
+}
+
+/// `x^y` for `x = raw / 2^f` and `y = exp / 2^f`.
+pub(crate) const fn fx_pow(raw: i32, exp: i32, f: u32, mode: Rounding) -> Option<i32> {
+    pow(raw, exp, fx_scale(f), mode)
+}
+
+/// `x^y` for `x = raw / 10^d` and `y = exp / 10^d`.
+pub(crate) const fn dec_pow(raw: i32, exp: i32, d: usize, mode: Rounding) -> Option<i32> {
+    match dec_scale(d) {
+        Some(scale) => pow(raw, exp, scale, mode),
+        None => None,
+    }
 }
 
 #[cfg(test)]
@@ -869,6 +1023,13 @@ mod tests {
             let want = round_at(&log2_10.mul_u64(d), 120);
             assert_eq!(WIDE_LOG2_POW10[d as usize], wide(want), "LOG2_POW10 {d}");
             assert_eq!(POW10[d as usize] as u64, 10u64.pow(d as u32));
+            let ten = 10u128.pow(d as u32);
+            let bits = ten.ilog2();
+            assert_eq!(BITS_POW10[d as usize], bits);
+            // 2^(127 + bits) / 10^d, by long division.
+            let (q, r) = ((1u128 << 127) / ten, (1u128 << 127) % ten);
+            let recip = (q << bits) + (r << bits) / ten;
+            assert_eq!(WIDE_RECIP_POW10[d as usize], wide(recip), "RECIP {d}");
         }
     }
 
@@ -964,21 +1125,18 @@ mod tests {
     }
 
     fn dec_scale(d: usize) -> Scale {
-        Scale {
+        let scale = Scale {
             value: POW10[d],
             twos: d as u32,
             fives: d as u32,
             log: WIDE_LOG2_POW10[d],
-        }
-    }
-
-    fn fx_scale(f: u32) -> Scale {
-        Scale {
-            value: 1 << f,
-            twos: f,
-            fives: 0,
-            log: wide((f as u128) << 120),
-        }
+            bits: BITS_POW10[d],
+            recip: WIDE_RECIP_POW10[d],
+        };
+        // The same as the one the functions use.
+        let used = super::dec_scale(d);
+        assert!(used.is_some_and(|u| u.value == scale.value && u.recip == scale.recip));
+        scale
     }
 
     #[test]
@@ -1025,6 +1183,8 @@ mod tests {
     #[test]
     fn exponent_is_split_into_integer_and_fraction() {
         let d = |hi, lo| U128 { hi, lo };
+        // A logarithm in units of 2^-120 times an integer.
+        let exponent = |l, e: u64, negate| super::exponent(l, e << 30, negate);
         // 1 * 3 = 3, and -3 = -4 + (1 - 2^-64).
         assert_eq!(exponent(d(1 << 56, 0), 3, false), (3, 0));
         assert_eq!(exponent(d(1 << 56, 0), 3, true), (-4, u64::MAX));
@@ -1040,10 +1200,202 @@ mod tests {
         assert_eq!(exponent(d(1 << 63, 0), 2, false), (256, 0));
         assert_eq!(exponent(d(1 << 63, 0), 2, true), (-257, u64::MAX));
         assert_eq!(exponent(d(u64::MAX / 3, u64::MAX), 3, false), (256, 0));
+        // The carry alone, without the factor 2^30: one unit of the top
+        // word.
+        assert_eq!(
+            super::exponent(d(u64::MAX / 3, u64::MAX), 3, false),
+            (0, 1 << 42)
+        );
+        assert_eq!(super::exponent(d(0, 0), u64::MAX, false), (0, 0));
+        assert_eq!(super::exponent(d(0, 0), u64::MAX, true), (-1, u64::MAX));
         assert_eq!(
             exponent(d(u64::MAX / 3, 0), 3, false),
             (255, 0xffff_ffff_ffff_ff00)
         );
+    }
+
+    #[test]
+    fn scales_are_consistent() {
+        for f in 0..=30 {
+            let s = fx_scale(f);
+            assert_eq!((s.value, s.twos, s.fives, s.bits), (1 << f, f, 0, f));
+            assert_eq!(s.log, wide((f as u128) << 120));
+            // The inverse is exact: the scaled logarithm is the logarithm.
+            let d = wide(0x1234_5678_9abc_def0_0fed_cba9_8765_4321);
+            assert_eq!(d.mul_shr(s.recip, 127), d);
+        }
+        for d in 0..=9usize {
+            let s = dec_scale(d);
+            assert_eq!(
+                (s.value, s.twos, s.fives),
+                (10u32.pow(d as u32), d as u32, d as u32)
+            );
+            assert_eq!(s.bits, s.value.ilog2());
+        }
+        assert!(super::dec_scale(10).is_none());
+    }
+
+    #[test]
+    fn exact_roots() {
+        // One is its own root for every index.
+        for b in [2, 3, 31, 32, 33, 1 << 30] {
+            assert_eq!(root(1, b), Some(1), "{b}");
+            assert_eq!(root(2, b), None, "{b}");
+        }
+        assert_eq!(root(4, 2), Some(2));
+        assert_eq!(root(8, 3), Some(2));
+        assert_eq!(root(9, 2), Some(3));
+        assert_eq!(root(1 << 31, 31), Some(2));
+        assert_eq!(root(1 << 31, 32), None);
+        assert_eq!(root(1 << 30, 30), Some(2));
+        assert_eq!(root(1 << 30, 15), Some(4));
+        assert_eq!(root(1 << 30, 10), Some(8));
+        assert_eq!(root(1 << 30, 4), None);
+        // The largest square, and its neighbours.
+        let big = 65_535u64 * 65_535;
+        assert_eq!(root(big, 2), Some(65_535));
+        assert_eq!(root(big - 1, 2), None);
+        assert_eq!(root(big + 1, 2), None);
+        assert_eq!(root(big, 4), None);
+        assert_eq!(root(u32::MAX as u64, 2), None);
+        // Fifth powers: 73^5 is the largest below 2^31.
+        assert_eq!(root(73u64.pow(5), 5), Some(73));
+        assert_eq!(root(73u64.pow(5) - 1, 5), None);
+        assert_eq!(root(3u64.pow(20), 5), Some(81));
+        assert_eq!(root(3u64.pow(20), 4), Some(243));
+        assert_eq!(root(3u64.pow(20), 10), Some(9));
+        assert_eq!(root(3u64.pow(20), 20), Some(3));
+        assert_eq!(root(3u64.pow(20), 3), None);
+        for s in 1..=1_000u64 {
+            assert_eq!(root(s * s, 2), Some(s));
+            assert_eq!(root(s * s + 1, 2), None);
+            assert_eq!(root(s * s * s, 3), Some(s));
+        }
+    }
+
+    #[test]
+    fn fractional_power_fixed_cases() {
+        for mode in MODES {
+            for s in [
+                fx_scale(0),
+                fx_scale(16),
+                fx_scale(30),
+                dec_scale(0),
+                dec_scale(4),
+                dec_scale(9),
+            ] {
+                let one = s.value as i32;
+                // x^0 = 1, zero included; 1^y = 1.
+                for raw in [0, 1, one, -one, i32::MAX, i32::MIN] {
+                    assert_eq!(pow(raw, 0, s, mode), Some(one));
+                }
+                for exp in [1, -1, 3, one / 2 + 1, i32::MAX, i32::MIN] {
+                    assert_eq!(pow(one, exp, s, mode), Some(one), "{exp}");
+                }
+            }
+            // Zero: to a positive power zero, to a negative one None.
+            let s = dec_scale(2);
+            assert_eq!(pow(0, 1, s, mode), Some(0));
+            assert_eq!(pow(0, 150, s, mode), Some(0));
+            assert_eq!(pow(0, i32::MAX, s, mode), Some(0));
+            assert_eq!(pow(0, -1, s, mode), None);
+            assert_eq!(pow(0, -150, s, mode), None);
+            assert_eq!(pow(0, i32::MIN, s, mode), None);
+            // A negative base: an integer exponent only.
+            assert_eq!(pow(-400, 50, s, mode), None);
+            assert_eq!(pow(-400, -50, s, mode), None);
+            assert_eq!(pow(-1, 1, s, mode), None);
+            assert_eq!(pow(i32::MIN, 150, s, mode), None);
+            assert_eq!(pow(-400, 200, s, mode), Some(1_600));
+            assert_eq!(pow(-400, 300, s, mode), Some(-6_400));
+            assert_eq!(pow(-400, -100, s, mode), Some(-25));
+            // The exponent 1 is an integer: x itself, of either sign.
+            assert_eq!(pow(-12_345, 100, s, mode), Some(-12_345));
+            assert_eq!(pow(i32::MIN, 100, s, mode), Some(i32::MIN));
+        }
+    }
+
+    #[test]
+    fn fractional_power_of_exact_roots_rounds_once() {
+        // Dec32<2>: (raw, exponent), then Floor, Ceil, Trunc, Away, Even,
+        // Up.
+        let cases = [
+            // 0.25^0.5 = 0.5, 4^2.5 = 32, 0.25^-1.5 = 8, 0.01^0.5 = 0.1.
+            ((25, 50), [50; 6]),
+            ((400, 250), [3_200; 6]),
+            ((25, -150), [800; 6]),
+            ((1, 50), [10; 6]),
+            // 32^0.2 = 2, 0.00032 is not a value; 1024^0.1 = 2,
+            // 1024^0.3 = 8, 10.24^0.5 = 3.2.
+            ((3_200, 20), [200; 6]),
+            ((102_400, 10), [200; 6]),
+            ((102_400, 30), [800; 6]),
+            ((1_024, 50), [320; 6]),
+            // 2.25^-0.5 = 2/3: 66.66...
+            ((225, -50), [66, 67, 66, 67, 67, 67]),
+            // 0.25^1.5 = 0.125: a tie, 12.5.
+            ((25, 150), [12, 13, 12, 13, 12, 13]),
+            // 0.25^2.5 = 0.03125: 3.125; 2.25^1.5 = 3.375: a tie, 337.5.
+            ((25, 250), [3, 4, 3, 3, 3, 3]),
+            ((225, 150), [337, 338, 337, 338, 338, 338]),
+            // 0.0625^0.25 = 0.5 and 0.0625^-0.75 = 8; 6.25^0.5 = 2.5.
+            ((625, 50), [250; 6]),
+        ];
+        let s = dec_scale(2);
+        for ((raw, exp), want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(pow(raw, exp, s, mode), Some(w), "{raw}^{exp} {mode:?}");
+            }
+        }
+        // Fx32<4>: 0.0625^0.25 = 0.5, 0.0625^-0.75 = 8, 2.25^0.5 = 1.5,
+        // 0.25^0.5 = 0.5, 2.25^-0.5 = 2/3 (10.66...), 2.25^1.5 = 3.375.
+        let cases = [
+            ((1, 4), [8; 6]),
+            ((1, -12), [128; 6]),
+            ((36, 8), [24; 6]),
+            ((4, 8), [8; 6]),
+            ((36, -8), [10, 11, 10, 11, 11, 11]),
+            ((36, 24), [54; 6]),
+            // 2.25^2.5 = 7.59375: 121.5, a tie.
+            ((36, 40), [121, 122, 121, 122, 122, 122]),
+        ];
+        let s = fx_scale(4);
+        for ((raw, exp), want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(pow(raw, exp, s, mode), Some(w), "{raw}^{exp} {mode:?}");
+            }
+        }
+        // Out of range on the exact path: 4^15.5 = 2^31; 4^14.5 = 2^29.
+        for mode in MODES {
+            assert_eq!(pow(8, 31, fx_scale(1), mode), None);
+            assert_eq!(pow(8, 29, fx_scale(1), mode), Some(1 << 30));
+        }
+    }
+
+    /// The documented behaviour: the square root of 1 + 2k / S lies just
+    /// below S + k, closer than the error allowance in the finest formats,
+    /// and `Ceil` returns the next value. Floor, Ceil, Trunc, Away, Even,
+    /// Up, as offsets from one.
+    #[test]
+    fn square_roots_beside_one_step_outward() {
+        let cases = [
+            (fx_scale(30), 2, [0, 2, 0, 1, 1, 1]),
+            (fx_scale(30), -2, [-2, 0, -2, -1, -1, -1]),
+            (fx_scale(30), 4, [1, 3, 1, 2, 2, 2]),
+            (fx_scale(28), 2, [0, 2, 0, 1, 1, 1]),
+            (dec_scale(9), 2, [0, 2, 0, 1, 1, 1]),
+            (dec_scale(9), -2, [-2, 0, -2, -1, -1, -1]),
+            // Not in a coarser format: the correctly rounded results.
+            (dec_scale(8), 2, [0, 1, 0, 1, 1, 1]),
+            (fx_scale(24), 2, [0, 1, 0, 1, 1, 1]),
+        ];
+        for (s, k, want) in cases {
+            let one = s.value as i32;
+            for (mode, w) in MODES.into_iter().zip(want) {
+                let got = pow(one + k, one / 2, s, mode);
+                assert_eq!(got, Some(one + w), "{} {k} {mode:?}", s.value);
+            }
+        }
     }
 
     #[test]

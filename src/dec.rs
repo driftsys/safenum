@@ -5,7 +5,7 @@ use crate::{
     convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
-    pow::dec_powi,
+    pow::{dec_pow, dec_powi},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -393,6 +393,40 @@ impl<const D: u32> Dec32<D> {
     pub const fn checked_powi(self, n: i32, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match dec_powi(self.0, n, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power `self^exp`, for an exponent of the same format. `None` if
+    /// the result does not fit, for zero to a negative power, and for a
+    /// negative `self` with an exponent that is not an integer.
+    ///
+    /// An exponent that is an integer gives the result of `checked_powi`.
+    /// Otherwise the result is correctly rounded whenever it is a value of
+    /// the format or halfway between two (a rational result of small
+    /// terms, see the book), and faithful elsewhere: a nearest mode is
+    /// within `(1/2 + 2^-25)` of a step of the true value; `Floor` never
+    /// returns a value above it and `Ceil` never one below, within
+    /// `(1 + 2^-24)` of a step.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// // Exact roots are exact: 1.21^0.5 = 1.1, 32^0.2 = 2, 0.25^-1.5 = 8.
+    /// assert_eq!(d("1.21").checked_pow(d("0.5"), Rounding::Floor), Some(d("1.1")));
+    /// assert_eq!(d("32").checked_pow(d("0.2"), Rounding::Ceil), Some(d("2")));
+    /// assert_eq!(d("0.25").checked_pow(d("-1.5"), Rounding::Floor), Some(d("8")));
+    /// // 2^0.5 = 1.41421356...
+    /// assert_eq!(d("2").checked_pow(d("0.5"), Rounding::Floor), Some(d("1.4142")));
+    /// assert_eq!(d("2").checked_pow(d("0.5"), Rounding::Ceil), Some(d("1.4143")));
+    /// // An integer exponent is `checked_powi`.
+    /// assert_eq!(d("-2").checked_pow(d("3"), Rounding::Floor), Some(d("-8")));
+    /// assert_eq!(d("-2").checked_pow(d("0.5"), Rounding::Floor), None);
+    /// ```
+    pub const fn checked_pow(self, exp: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_pow(self.0, exp.0, D as usize, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
@@ -2935,6 +2969,406 @@ mod powi_tests {
     /// Values computed with exact rational arithmetic, or with an
     /// arbitrary-precision library (mpmath) for the exponents above 3000,
     /// one per mode in the order of `MODES`. The rows are `(raw, n)`.
+    /// Values from an independent computation with 600 bits: no result
+    /// here is a value of the format or close to one, so each is the
+    /// correctly rounded one. (Exact results are in `src/pow.rs`.)
+    #[test]
+    fn pow_known_values() {
+        macro_rules! table {
+            ($t:ty, $rows:expr) => {
+                for ((raw, exp), want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(raw)
+                            .checked_pow(<$t>::from_raw(exp), mode)
+                            .map(|x| x.raw());
+                        assert_eq!(got, w, "{} {}^{} {:?}", stringify!($t), raw, exp, mode);
+                    }
+                }
+            };
+        }
+        table!(
+            Dec32<4>,
+            [
+                (
+                    (20000, 5000),
+                    [
+                        Some(14142),
+                        Some(14143),
+                        Some(14142),
+                        Some(14142),
+                        Some(14142),
+                        Some(14142)
+                    ]
+                ),
+                (
+                    (100000, 5000),
+                    [
+                        Some(31622),
+                        Some(31623),
+                        Some(31622),
+                        Some(31623),
+                        Some(31623),
+                        Some(31623)
+                    ]
+                ),
+                (
+                    (20000, 3333),
+                    [
+                        Some(12598),
+                        Some(12599),
+                        Some(12598),
+                        Some(12599),
+                        Some(12599),
+                        Some(12599)
+                    ]
+                ),
+                (
+                    (10500, 105000),
+                    [
+                        Some(16691),
+                        Some(16692),
+                        Some(16691),
+                        Some(16691),
+                        Some(16691),
+                        Some(16691)
+                    ]
+                ),
+                (
+                    (5000, 5000),
+                    [
+                        Some(7071),
+                        Some(7072),
+                        Some(7071),
+                        Some(7071),
+                        Some(7071),
+                        Some(7071)
+                    ]
+                ),
+                (
+                    (30000, -5000),
+                    [
+                        Some(5773),
+                        Some(5774),
+                        Some(5773),
+                        Some(5774),
+                        Some(5774),
+                        Some(5774)
+                    ]
+                ),
+                (
+                    (2000000000, 5000),
+                    [
+                        Some(4472135),
+                        Some(4472136),
+                        Some(4472135),
+                        Some(4472136),
+                        Some(4472136),
+                        Some(4472136)
+                    ]
+                ),
+                ((10001, 2147483647), [None, None, None, None, None, None]),
+                ((9999, -2147483648), [None, None, None, None, None, None]),
+                (
+                    (9999, 2147483647),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (20000, 105000),
+                    [
+                        Some(14481546),
+                        Some(14481547),
+                        Some(14481546),
+                        Some(14481547),
+                        Some(14481547),
+                        Some(14481547)
+                    ]
+                ),
+                ((2147483647, 10001), [None, None, None, None, None, None]),
+                (
+                    (2140000000, 10001),
+                    [
+                        Some(2142628191),
+                        Some(2142628192),
+                        Some(2142628191),
+                        Some(2142628191),
+                        Some(2142628191),
+                        Some(2142628191)
+                    ]
+                ),
+                (
+                    (2147483647, 9999),
+                    [
+                        Some(2144848751),
+                        Some(2144848752),
+                        Some(2144848751),
+                        Some(2144848751),
+                        Some(2144848751),
+                        Some(2144848751)
+                    ]
+                ),
+                (
+                    (1, 1),
+                    [
+                        Some(9990),
+                        Some(9991),
+                        Some(9990),
+                        Some(9991),
+                        Some(9991),
+                        Some(9991)
+                    ]
+                ),
+                (
+                    (2147483647, 1),
+                    [
+                        Some(10012),
+                        Some(10013),
+                        Some(10012),
+                        Some(10012),
+                        Some(10012),
+                        Some(10012)
+                    ]
+                ),
+                (
+                    (2147483647, -1),
+                    [
+                        Some(9987),
+                        Some(9988),
+                        Some(9987),
+                        Some(9988),
+                        Some(9988),
+                        Some(9988)
+                    ]
+                ),
+                (
+                    (3, -1),
+                    [
+                        Some(10008),
+                        Some(10009),
+                        Some(10008),
+                        Some(10008),
+                        Some(10008),
+                        Some(10008)
+                    ]
+                ),
+                (
+                    (20000, 175000),
+                    [
+                        Some(1853638000),
+                        Some(1853638001),
+                        Some(1853638000),
+                        Some(1853638000),
+                        Some(1853638000),
+                        Some(1853638000)
+                    ]
+                ),
+                (
+                    (20000, 176000),
+                    [
+                        Some(1986680018),
+                        Some(1986680019),
+                        Some(1986680018),
+                        Some(1986680018),
+                        Some(1986680018),
+                        Some(1986680018)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            [
+                (
+                    (2000000000, 500000000),
+                    [
+                        Some(1414213562),
+                        Some(1414213563),
+                        Some(1414213562),
+                        Some(1414213562),
+                        Some(1414213562),
+                        Some(1414213562)
+                    ]
+                ),
+                (
+                    (1500000000, 1500000000),
+                    [
+                        Some(1837117307),
+                        Some(1837117308),
+                        Some(1837117307),
+                        Some(1837117307),
+                        Some(1837117307),
+                        Some(1837117307)
+                    ]
+                ),
+                (
+                    (1, 500000000),
+                    [
+                        Some(31622),
+                        Some(31623),
+                        Some(31622),
+                        Some(31623),
+                        Some(31623),
+                        Some(31623)
+                    ]
+                ),
+                (
+                    (2000000000, 1100000000),
+                    [
+                        Some(2143546925),
+                        Some(2143546926),
+                        Some(2143546925),
+                        Some(2143546925),
+                        Some(2143546925),
+                        Some(2143546925)
+                    ]
+                ),
+                (
+                    (2000000000, 1110000000),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (2147483647, 1),
+                    [
+                        Some(1000000000),
+                        Some(1000000001),
+                        Some(1000000000),
+                        Some(1000000001),
+                        Some(1000000001),
+                        Some(1000000001)
+                    ]
+                ),
+                (
+                    (1, 1),
+                    [
+                        Some(999999979),
+                        Some(999999980),
+                        Some(999999979),
+                        Some(999999979),
+                        Some(999999979),
+                        Some(999999979)
+                    ]
+                ),
+                (
+                    (500000000, 2147483647),
+                    [
+                        Some(225705949),
+                        Some(225705950),
+                        Some(225705949),
+                        Some(225705950),
+                        Some(225705950),
+                        Some(225705950)
+                    ]
+                ),
+                (
+                    (500000000, -2147483647),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (1000012345, 2147483647),
+                    [
+                        Some(1000026510),
+                        Some(1000026511),
+                        Some(1000026510),
+                        Some(1000026511),
+                        Some(1000026511),
+                        Some(1000026511)
+                    ]
+                ),
+                (
+                    (999999000, -2147483648),
+                    [
+                        Some(1000002147),
+                        Some(1000002148),
+                        Some(1000002147),
+                        Some(1000002147),
+                        Some(1000002147),
+                        Some(1000002147)
+                    ]
+                ),
+                (
+                    (1500000000, -1000000001),
+                    [
+                        Some(666666666),
+                        Some(666666667),
+                        Some(666666666),
+                        Some(666666666),
+                        Some(666666666),
+                        Some(666666666)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<1>,
+            [
+                (
+                    (20, 5),
+                    [Some(14), Some(15), Some(14), Some(14), Some(14), Some(14)]
+                ),
+                (
+                    (20, -5),
+                    [Some(7), Some(8), Some(7), Some(7), Some(7), Some(7)]
+                ),
+                (
+                    (25, 15),
+                    [Some(39), Some(40), Some(39), Some(40), Some(40), Some(40)]
+                ),
+                (
+                    (2147483647, 5),
+                    [
+                        Some(146542),
+                        Some(146543),
+                        Some(146542),
+                        Some(146543),
+                        Some(146543),
+                        Some(146543)
+                    ]
+                ),
+                (
+                    (15, 25),
+                    [Some(27), Some(28), Some(27), Some(28), Some(28), Some(28)]
+                ),
+                (
+                    (1, 5),
+                    [Some(3), Some(4), Some(3), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (1, -5),
+                    [Some(31), Some(32), Some(31), Some(32), Some(32), Some(32)]
+                ),
+                (
+                    (1, 1),
+                    [Some(7), Some(8), Some(7), Some(8), Some(8), Some(8)]
+                ),
+                (
+                    (1, 3),
+                    [Some(5), Some(6), Some(5), Some(5), Some(5), Some(5)]
+                ),
+                ((2147483647, 15), [None, None, None, None, None, None]),
+                (
+                    (1001, 25),
+                    [
+                        Some(1002501),
+                        Some(1002502),
+                        Some(1002501),
+                        Some(1002502),
+                        Some(1002502),
+                        Some(1002502)
+                    ]
+                ),
+                (
+                    (3, 87),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (3, 89),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                ((3, -177), [None, None, None, None, None, None]),
+                ((3, -179), [None, None, None, None, None, None]),
+            ]
+        );
+    }
+
     #[test]
     fn powi_known_values() {
         macro_rules! table {
