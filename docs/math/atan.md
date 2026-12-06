@@ -44,10 +44,11 @@ S \\) the scale, at most \\( 2^{-34} \\); the stated value is the one common to
 the faithful functions.
 
 **`None`.** For the origin, \\( x = y = 0 \\). Otherwise only when the value
-selected by these rules is outside the format, which needs an angle of 2 radians
-or more in `Fx32<30>`, or above 2.147 483 647 in `Dec32<9>` (on the negative
-side, the last values are \\( -2 \\) and \\( -2.147 483 648 \\)). Every other
-format holds \\( \pi \\).
+selected by these rules is outside the format, which needs a rounded angle of 2
+radians or more in `Fx32<30>`, or above 2.147 483 647 in `Dec32<9>` (on the
+negative side, the last values are \\( -2 \\) and \\( -2.147 483 648 \\)). The
+test is on the rounded value: under `Ceil` an angle above \\( 2 - 2^{-30} \\)
+already rounds to 2. Every other format holds \\( \pi \\).
 
 **`atan`.** `x.atan(mode)` is the angle of the point \\( (1, x) \\), in \\(
 (-\pi/2, \pi/2) \\). It returns a value, not an `Option`: \\( \pi / 2 \\) fits
@@ -138,12 +139,13 @@ zero. The upper bound adds \\( 2^{10} \\) units only in the first case.
 - The coefficients are rounded to \\( 2^{-64} \\) and Horner's rule truncates
   its products, which are scaled by \\( z \\); the product \\( z P \\) keeps its
   high half. Together less than \\( 1.01 \cdot 2^{-64} \\) on \\( z P \\): \\(
-  0.26 S u \\) units.
+  0.2525 S u \\) units.
 - The product by \\( W \\) truncates less than one unit.
 
-In all less than \\( 0.34 S u + 1.4 \\) units. The code takes \\( q + 2 \\)
-units, with \\( q \\) the integer part of \\( S u \\) in steps: since \\( S u <
-q + 1 \\), the error is below \\( 0.34 q + 1.74 \\).
+In all \\( (2^{-11} + 1/12 + 0.2525) S u \\), less than \\( 0.34 S u + 1.4 \\)
+units. The code takes \\( q + 2 \\) units, with \\( q \\) the integer part of
+\\( S u \\) in steps: since \\( S u < q + 1 \\), the error is below \\( 0.34 q +
+1.74 \\).
 
 **The table.** An entry is rounded to \\( 2^{-64} \\): half a unit of the table
 is \\( S / 8 \\) units. The product by the scale is exact and its shift

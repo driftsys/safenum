@@ -101,8 +101,10 @@ it has been established for that function.
 - **64-bit intermediates.** Every operation is on integers of at most 64 bits,
   as in the rest of the library. Where a kernel needs a wider value, it holds it
   as two 64-bit halves and builds the product from 32-bit pieces.
-- **No division in transcendental kernels.** They evaluate polynomials by
-  multiplication and shift, with small constant tables.
+- **Few divisions.** The exponentials, the logarithms, the sine and the cosine
+  evaluate polynomials by multiplication and shift, with small constant tables,
+  and divide nothing. The arctangent has four 64-bit divisions for the ratio of
+  its arguments, and the power with a fractional exponent two in its reduction.
 
 This bounds the work, not the time: the library makes no constant-time claim,
 and a hardware division or multiplication may itself take a time that depends on
