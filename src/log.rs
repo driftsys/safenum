@@ -139,7 +139,9 @@ const LOG_ERR: u64 = 5;
 const fn mul62(a: i64, b: i64) -> i64 {
     // |a| < 2^63 and |b| <= 2^56 at every call: the quotient fits.
     let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs()).shr(62).lo as i64;
-    if (a ^ b) < 0 { -mag } else { mag }
+    // The sign of the product, as 0 or -1: negate by (mag ^ s) - s.
+    let s = (a ^ b) >> 63;
+    (mag ^ s) - s
 }
 
 /// `log2(a) * 2^59` for `a` in `1..2^31`: within 1.25 of the true value,
@@ -256,6 +258,12 @@ const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> 
     exact(if neg { -(mag.lo as i64) } else { mag.lo as i64 })
 }
 
+/// `k` when `v = 10^k`, for `v` positive.
+const fn power_of_ten(v: u32) -> Option<u32> {
+    let k = v.ilog10();
+    if 10u32.pow(k) == v { Some(k) } else { None }
+}
+
 /// An exact result, when it fits.
 const fn exact(v: i64) -> Option<i32> {
     if fits_i32(v) { Some(v as i32) } else { None }
@@ -294,12 +302,8 @@ pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     }
     if raw & ((1 << f) - 1) == 0 {
         // An integer: exact when it is a power of ten.
-        let mut k = 0;
-        while let Some(p) = at(&POW10, k) {
-            if p == (raw >> f) as u32 {
-                return exact((k as i64) << f);
-            }
-            k += 1;
+        if let Some(k) = power_of_ten((raw >> f) as u32) {
+            return exact((k as i64) << f);
         }
     }
     let (mant, shift) = LOG10_2_POW10[0];
@@ -317,18 +321,18 @@ pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
         return None;
     }
     let a = raw as u32;
-    // x = 2^k: exact. Upward, raw = 2^k * 10^d.
-    let q = a / scale;
-    if q * scale == a && q.is_power_of_two() {
-        return exact(q.ilog2() as i64 * scale as i64);
-    }
-    // Downward, raw * 2^k = 10^d, for k up to d.
-    let mut k = 1;
-    while k <= d as u32 {
-        if (a as u64) << k == scale as u64 {
-            return exact(-(k as i64) * scale as i64);
+    // x = 2^k: exact. Upward, raw = 2^k * 10^d; downward, raw * 2^k =
+    // 10^d (then k <= d, since 2^k divides 10^d).
+    if a >= scale {
+        let q = a / scale;
+        if q * scale == a && q.is_power_of_two() {
+            return exact(q.ilog2() as i64 * scale as i64);
         }
-        k += 1;
+    } else {
+        let q = scale / a;
+        if q * a == scale && q.is_power_of_two() {
+            return exact(-(q.ilog2() as i64) * scale as i64);
+        }
     }
     log_scaled(a, off, mant, shift, mode)
 }
@@ -360,12 +364,8 @@ pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
         return None;
     }
     // raw = 10^k: the integer k - d.
-    let mut k = 0;
-    while let Some(p) = at(&POW10, k) {
-        if p == raw as u32 {
-            return exact((k as i64 - d as i64) * scale as i64);
-        }
-        k += 1;
+    if let Some(k) = power_of_ten(raw as u32) {
+        return exact((k as i64 - d as i64) * scale as i64);
     }
     log_scaled(raw as u32, off, mant, shift, mode)
 }
