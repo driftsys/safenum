@@ -234,7 +234,8 @@ impl<const F: u32> Fx32<F> {
     /// fractional bits, before the range check. `None` on a zero divisor
     /// only. A quotient too large for the 64-bit working is returned as
     /// `i64::MAX` or `i64::MIN`, by its sign: it is far outside `i32`
-    /// either way.
+    /// either way. Such a value is a marker to range-check or clamp, not a
+    /// number to compute with.
     const fn div_to_wide<const G: u32, const OUT: u32>(
         self,
         rhs: Fx32<G>,
@@ -265,7 +266,8 @@ impl<const F: u32> Fx32<F> {
         match quotient {
             Some(v) => Some(v),
             // The divisor is not zero, so the quotient left i64 (the product
-            // above, or -2^63 / -1). Its sign is that of a * b.
+            // above, or -2^63 / -1), which only the scaled numerator can do:
+            // a is not zero either. Its sign is that of a * b.
             None if (self.0 ^ rhs.0) >= 0 => Some(i64::MAX),
             None => Some(i64::MIN),
         }
