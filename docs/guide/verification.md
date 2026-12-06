@@ -53,7 +53,7 @@ Proved for all inputs:
 - Signals: decoding is exact for a 32-bit raw integer and a 16-bit factor; the
   answer of a signal description (codes, range, value) is the specified one for
   any range, codes and raw integer; a value is only sent as a raw integer that
-  reads back as a value.
+  reads back as a value (proved for 8-bit values, factors and offsets).
 - The square root is correctly rounded in every mode for every 16-bit raw value
   (`Fx32<8>` and `Dec32<2>`: the non-negative ones, and `None` for the negative
   ones). Its kernel satisfies the definition of the integer root on 16-bit
