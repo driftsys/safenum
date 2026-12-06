@@ -61,9 +61,10 @@ Proved for all inputs:
   for every 32-bit input; a table lookup cannot panic or read out of bounds for
   any table of up to four entries of 8-bit contents.
 
-- The hypotenuse is correctly rounded for 8-bit legs and cannot panic for any
-  pair of 32-bit raw values; the reciprocal cannot panic for any 32-bit raw
-  value.
+- The hypotenuse is correctly rounded for 8-bit legs, and cannot panic when one
+  leg is any 32-bit raw value and the other an extreme or small value; the
+  reciprocal cannot panic for any 32-bit raw value, at the working and at the
+  largest scales.
 
 Not proved, tested only:
 

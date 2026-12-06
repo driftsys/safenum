@@ -445,7 +445,7 @@ fn interp_small_tables() {
 fn recip_small_raws() {
     for raw in -4096i32..=4096 {
         for mode in MODES {
-            let fx = [
+            let all = [
                 (
                     Fx32::<0>::from_raw(raw)
                         .checked_recip(mode)
@@ -483,7 +483,7 @@ fn recip_small_raws() {
                     100_000_000,
                 ),
             ];
-            for (i, (got, num)) in fx.into_iter().enumerate() {
+            for (i, (got, num)) in all.into_iter().enumerate() {
                 if raw == 0 {
                     assert_eq!(got, None);
                 } else {

@@ -208,7 +208,8 @@ macro_rules! recip_hypot {
                     prop_assert_eq!(fx, dec);
                     match fx {
                         Some(r) => prop_assert!(r >= 0 && is_rounded_sqrt(n, m, r as u128)),
-                        // Out of range: no value up to MAX is the rounded root.
+                        // Out of range: the sum exceeds MAX^2 and MAX is not its
+                        // rounded root, so the rounded root is at least 2^31.
                         None => prop_assert!(!is_rounded_sqrt(n, m, i32::MAX as u128) && n > (i32::MAX as u128).pow(2)),
                     }
                 }

@@ -1055,12 +1055,14 @@ fn grid_interp() {
 }
 
 /// Reciprocal over the grid: `None` for zero and out of range, the rounded
-/// quotient otherwise; and antitone on each side of zero.
+/// quotient otherwise; and never increasing on each side of zero.
 fn fx_recip_chk<const F: u32>() {
     let mut g = grid();
     g.sort_unstable();
+    g.dedup();
     for m in MODES {
-        let mut prev: Option<(i32, i128)> = None;
+        // The previous result on the same side of zero.
+        let mut prev: Option<i128> = None;
         for &a in &g {
             let got = Fx32::<F>::from_raw(a)
                 .checked_recip(m)
@@ -1072,18 +1074,30 @@ fn fx_recip_chk<const F: u32>() {
             }
             let exact = rnd(p2(F) * p2(F), a as i128, m);
             assert_eq!(got, fits(exact).then_some(exact), "F={F} a={a} {m:?}");
-            if let Some((_, p)) = prev {
-                assert!(exact <= p, "F={F} a={a} {m:?}: not antitone");
+            // Never increasing as the input grows, on each side of zero.
+            if let (Some(p), Some(r)) = (prev, got) {
+                assert!(r <= p, "F={F} a={a} {m:?}: increasing");
             }
-            prev = Some((a, exact));
+            if got.is_some() {
+                prev = got;
+            }
         }
     }
 }
 fn dec_recip_chk<const D: u32>() {
     let mut g = grid();
+    // The first raw values whose reciprocal fits, and the last that do not,
+    // on both sides: around 10^(2D) / 2^31.
+    let edge = (p10(D) * p10(D) / (1i128 << 31)) as i32;
+    for k in -2..=2 {
+        g.push(edge.saturating_add(k));
+        g.push((-edge).saturating_add(k));
+    }
     g.sort_unstable();
+    g.dedup();
     for m in MODES {
-        let mut prev: Option<(i32, i128)> = None;
+        // The previous result on the same side of zero.
+        let mut prev: Option<i128> = None;
         for &a in &g {
             let got = Dec32::<D>::from_raw(a)
                 .checked_recip(m)
@@ -1095,10 +1109,13 @@ fn dec_recip_chk<const D: u32>() {
             }
             let exact = rnd(p10(D) * p10(D), a as i128, m);
             assert_eq!(got, fits(exact).then_some(exact), "D={D} a={a} {m:?}");
-            if let Some((_, p)) = prev {
-                assert!(exact <= p, "D={D} a={a} {m:?}: not antitone");
+            // Never increasing as the input grows, on each side of zero.
+            if let (Some(p), Some(r)) = (prev, got) {
+                assert!(r <= p, "D={D} a={a} {m:?}: increasing");
             }
-            prev = Some((a, exact));
+            if got.is_some() {
+                prev = got;
+            }
         }
     }
 }

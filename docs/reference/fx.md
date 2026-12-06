@@ -70,8 +70,8 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   [Linear interpolation](../math/interpolation.md).
 
 - **`checked_recip`** and **`checked_hypot`** return the true value rounded
-  once. The hypotenuse forms the sum of squares exactly in 64 bits, so it
-  neither overflows nor loses small values. Derivation in
+  once. The hypotenuse forms the sum of squares exactly in an unsigned 64-bit
+  integer: no intermediate overflow and no loss for small values. Derivation in
   [Reciprocal and hypotenuse](../math/recip-hypot.md).
 
 ## Checked by

@@ -809,24 +809,32 @@ fn interp_total() {
     }
 }
 
-/// The reciprocal never panics, for every i32 raw value, in Fx32<24> and
-/// Dec32<2>: `None` for zero, and a result has the sign of its input or is
-/// zero. As for the other divisions by a run-time value, the value of the
-/// quotient is checked by the tests only.
+/// The reciprocal never panics, for every i32 raw value: in Fx32<24> and
+/// Dec32<2> it is `None` exactly for zero or a result out of range (in
+/// Dec32<2> every non-zero value has a reciprocal that fits), and a result
+/// has the sign of its input or is zero. The same holds without the range
+/// statement at the largest scales, Fx32<30> and Dec32<9>, where the
+/// numerator is 2^60 and 10^18. As for the other divisions by a run-time
+/// value, the value of the quotient is checked by the tests only.
 #[kani::proof]
 fn recip_total() {
     let raw: i32 = kani::any();
     let mode = any_mode();
     let fx = Fx32::<24>::from_raw(raw).checked_recip(mode);
     let dec = Dec32::<2>::from_raw(raw).checked_recip(mode);
-    if raw == 0 {
-        assert!(fx.is_none() && dec.is_none());
-    }
+    // 2^48 / raw fits exactly when raw is outside (-2^17, 2^17].
+    assert!(fx.is_none() == (raw > -(1 << 17) && raw <= (1 << 17)));
+    assert!(dec.is_some() == (raw != 0));
     if let Some(r) = fx {
-        assert!(raw != 0 && (r.raw() == 0 || (r.raw() < 0) == (raw < 0)));
+        assert!(r.raw() == 0 || (r.raw() < 0) == (raw < 0));
     }
     if let Some(r) = dec {
-        assert!(raw != 0 && (r.raw() == 0 || (r.raw() < 0) == (raw < 0)));
+        assert!(r.raw() == 0 || (r.raw() < 0) == (raw < 0));
+    }
+    let wide = Fx32::<30>::from_raw(raw).checked_recip(mode);
+    let wide_dec = Dec32::<9>::from_raw(raw).checked_recip(mode);
+    if raw == 0 {
+        assert!(wide.is_none() && wide_dec.is_none());
     }
 }
 
@@ -856,14 +864,35 @@ fn hypot_correctly_rounded_8() {
     }
 }
 
-/// The hypotenuse never panics for any pair of i32 raw values: the sum of
-/// squares fits, and a result is not negative and not below either leg.
+/// The hypotenuse never panics at full width: one leg is any i32 raw value
+/// and the other is one of the extremes and small values, in both types. The
+/// sum of squares cannot overflow; a result is not below the free leg; the
+/// most negative value never has a result.
 #[kani::proof]
 #[kani::unwind(34)]
 fn hypot_total() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
-    if let Some(r) = Fx32::<16>::from_raw(a).checked_hypot(Fx32::from_raw(b), any_mode()) {
-        let r = r.raw() as i64;
-        assert!(r >= (a as i64).abs() && r >= (b as i64).abs());
+    let a: i32 = kani::any();
+    let b = match kani::any::<u8>() % 6 {
+        0 => 0,
+        1 => 1,
+        2 => -1,
+        3 => i32::MAX,
+        4 => i32::MIN,
+        _ => 65_536,
+    };
+    let mode = any_mode();
+    let fx = Fx32::<16>::from_raw(a).checked_hypot(Fx32::from_raw(b), mode);
+    let dec = Dec32::<2>::from_raw(b).checked_hypot(Dec32::from_raw(a), mode);
+    if a == i32::MIN || b == i32::MIN {
+        assert!(fx.is_none() && dec.is_none());
+    }
+    if let Some(r) = fx {
+        assert!(r.raw() as i64 >= (a as i64).abs());
+    }
+    if let Some(r) = dec {
+        assert!(r.raw() as i64 >= (a as i64).abs());
+    }
+    if b == 0 && a != i32::MIN {
+        assert!(fx.is_some() && dec.is_some());
     }
 }

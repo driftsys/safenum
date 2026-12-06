@@ -651,7 +651,7 @@ mod tests {
                 );
             }
         }
-        // Fx32<0>: 1 / n is 0 or 1 by rounding; Fx32<30>: 1 / 1 = 1.
+        // Fx32<0>: 1 / n is -1, 0 or 1 by rounding; Fx32<30>: 1 / 1 = 1.
         assert_eq!(
             Fx32::<0>::from_raw(1).checked_recip(Floor).map(Fx32::raw),
             Some(1)

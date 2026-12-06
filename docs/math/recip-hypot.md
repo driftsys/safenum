@@ -29,17 +29,19 @@ It returns `None` in two cases:
 
 - **Zero.** There is no value to return.
 - **A result that does not fit.** The reciprocal of a small value is large: in
-  `Fx32<16>` the reciprocal of one raw step is \\( 2^{32} \\) steps. The rounded
-  result must lie in the range of the format.
+  `Fx32<16>` the reciprocal of one raw step is \\( 2^{32} \\) steps. Whether a
+  reciprocal fits does not depend on the mode: no quotient \\( S^2 / a \\) falls
+  strictly between the last value of the range and the next integer.
 
 The error is that of one division: at most half a step for a nearest mode,
 strictly less than one step for a directed mode. Ties can occur and follow the
-mode. On each side of zero the function is decreasing, and so is its rounding.
+mode. On each side of zero \\( 1 / x \\) decreases as \\( x \\) grows, and
+rounding preserves order, so the result never increases.
 
 The reciprocal is exact only when \\( a \\) divides \\( S^2 \\). A second
 reciprocal does not, in general, return the starting value: \\( 1 / (1 / x) \\)
-carries the error of the first rounding, amplified by \\( x^2 \\) (see
-[error propagation](errors.md)).
+carries the error of the first rounding, scaled by \\( x^2 \\) to first order,
+plus the second rounding (see [error propagation](errors.md)).
 
 ## Hypotenuse
 
@@ -80,13 +82,15 @@ length just above the largest value still succeeds with `Floor` and fails with
 
 Properties, for every mode:
 
-- **Symmetric and sign-free**: the order and the signs of the two values do not
-  matter.
-- **Not below either leg**: \\( r \ge \lvert a \rvert \\) and \\( r \ge \lvert b
-  \rvert \\).
+- **Symmetric and sign-free**: the result depends on \\( a^2 + b^2 \\) only, so
+  the order and the signs of the two values do not matter.
+- **Not below either leg**: \\( \sqrt{a^2 + b^2} \ge \lvert a \rvert \\), and
+  \\( \lvert a \rvert \\) is an integer, so every rounding of the root is at
+  least \\( \lvert a \rvert \\). The same holds for \\( b \\).
 - **Exact on Pythagorean triples**, and equal to \\( \lvert a \rvert \\) when
-  \\( b = 0 \\).
-- **Monotonic** in the magnitude of each value.
+  \\( b = 0 \\): the sum is then a perfect square.
+- **Never decreasing** when the magnitude of either value grows: the sum of
+  squares grows, and the rounded root preserves order.
 
 The error is that of the square root: strictly less than half a step for a
 nearest mode, strictly less than one step for a directed mode.
@@ -105,7 +109,8 @@ multiplications, one addition and the 32 fixed steps of the integer root.
 - Grid tests `grid_recip` (every `F` and every `D`, with the order on each side
   of zero) and `grid_hypot` (against a root found by bisection, with symmetry).
 - Exhaustive tests `recip_small_raws` and `hypot_small_raws`.
-- Kani harnesses `recip_total` (every 32-bit raw value: no panic, `None` for
-  zero, sign of the result), `hypot_correctly_rounded_8` (8-bit legs, every
-  mode) and `hypot_total` (every pair of 32-bit raw values: no panic, result not
-  below either leg).
+- Kani harnesses `recip_total` (every 32-bit raw value: no panic, `None` exactly
+  for zero or out of range, sign of the result), `hypot_correctly_rounded_8`
+  (8-bit legs, every mode, both types) and `hypot_total` (one leg any 32-bit raw
+  value, the other an extreme or small value, both types: no panic, result not
+  below the free leg).
