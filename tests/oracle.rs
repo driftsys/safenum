@@ -300,8 +300,15 @@ fn table() -> impl Strategy<Value = (Vec<i32>, Vec<i32>, i32)> {
             let near: Vec<i32> = (0..n)
                 .flat_map(|i| [xs[i].saturating_sub(1), xs[i].saturating_add(1), mid(i)])
                 .collect();
+            // proptest overflows on the range MIN..=MIN: a table of one
+            // entry is its own range.
+            let inside = if lo == hi {
+                Just(lo).boxed()
+            } else {
+                (lo..=hi).boxed()
+            };
             let pick = prop_oneof![
-                3 => lo..=hi,
+                3 => inside,
                 2 => proptest::sample::select(xs.clone()),
                 3 => proptest::sample::select(near),
                 1 => Just(any_x),
