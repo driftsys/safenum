@@ -3744,6 +3744,14 @@ mod powi_tests {
         assert_eq!(x.sin(Floor).raw(), 784_766_458);
         assert_eq!(x.sin(Ceil).raw(), 784_766_460);
         assert_eq!(x.sin(NearestTiesEven).raw(), 784_766_459);
+        // -337 806 298.500 000 000 06 steps: beside the middle of two
+        // values, the nearest modes may take either.
+        let x = Fx32::<30>::from_raw(2_030_272_424);
+        for mode in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(x.cos(mode).raw(), -337_806_298);
+        }
+        assert_eq!(x.cos(Floor).raw(), -337_806_299);
+        assert_eq!(x.cos(Ceil).raw(), -337_806_298);
     }
 
     /// The sine and the cosine, each in the six modes, from an independent

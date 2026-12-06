@@ -179,8 +179,9 @@ width of the interval.
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
-true result lies within \\( 2\eta \\) of a representable value. The nearest
-modes are not concerned.
+true result lies within \\( 2\eta \\) of a representable value. A nearest mode
+has the same freedom within \\( \eta \\) of the middle between two values, where
+either neighbour is within \\( \tfrac{1}{2} + \eta \\).
 
 **By chance, in the finest formats.** The interval is about \\( 2^{-56.7} S \\)
 steps wide at most: \\( 2^{-26.7} \\) in `Fx32<30>`, \\( 2^{-40.7} \\) in
@@ -190,6 +191,10 @@ step below the best one. In the other direction, the sine of the raw argument
 880 035 395 is 784 766 458.999 999 999 0 steps, and `Ceil` returns 784 766 460.
 A search over every positive argument of `Fx32<30>`, \\( 2^{31} \\) values,
 found 8 such cases for the two functions together. A unit test pins these two.
+The same search found one argument where the nearest modes take the further
+neighbour: the cosine of the raw argument 2 030 272 424 is -337 806 298.500 000
+000 06 steps, and the three nearest modes return -337 806 298, at \\(
+\tfrac{1}{2} + 2^{-33.9} \\) of the true value.
 
 **Not beside the fixed values.** The interval is relative to the correction and
 to the leading term, not to one. Beside zero the leading term of the sine is
