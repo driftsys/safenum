@@ -736,6 +736,47 @@ fn grid_dec_mul_to() {
         [0, 1, 2, 3, 6, 9]
     );
 }
+/// The decimal text of a binary value: the exact value rounded once to
+/// DIGITS digits, written as an integer with a point DIGITS from the end.
+fn fx_display_chk<const DIGITS: u32, const F: u32>() {
+    let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
+    for m in MODES {
+        for &r in &s {
+            let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            assert_eq!(
+                shown.scaled() as i128,
+                exact,
+                "F={F} DIGITS={DIGITS} {r} {m:?}"
+            );
+            let mag = exact.abs();
+            let sign = if exact < 0 { "-" } else { "" };
+            let want = if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                let frac = format!("{:09}", mag % p10(DIGITS));
+                let frac = &frac[9 - DIGITS as usize..];
+                format!("{sign}{}.{frac}", mag / p10(DIGITS))
+            };
+            assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            if DIGITS >= F {
+                // Exact: the text holds the value itself.
+                assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
+            }
+        }
+    }
+}
+#[test]
+fn grid_fx_display() {
+    cross2!(
+        fx_display_chk,
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
 #[test]
 fn grid_dec_div_to() {
     cross3!(

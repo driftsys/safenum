@@ -189,6 +189,34 @@ fn fx_add_sub_total() {
     assert!((a < b) == (a.raw() < b.raw()));
 }
 
+/// The decimal value shown for a binary one, every i32: no panic at the
+/// largest scaling (nine digits) and at the largest shift; within one unit
+/// of the last digit on the side of the mode, and exact when the digits
+/// cover the fractional bits.
+#[kani::proof]
+fn fx_display_bound() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    // 30 fractional bits into nine digits: err in units of 10^-9 * 2^-30.
+    let shown = Fx32::<30>::from_raw(raw).display::<9>(mode).scaled();
+    let exact = (raw as i64) * 1_000_000_000;
+    let err = (shown as i128) * (1 << 30) - exact as i128;
+    let step = 1i128 << 30;
+    match mode {
+        Rounding::Floor => assert!(-step < err && err <= 0),
+        Rounding::Ceil => assert!(0 <= err && err < step),
+        Rounding::Trunc if raw >= 0 => assert!(-step < err && err <= 0),
+        Rounding::Trunc => assert!(0 <= err && err < step),
+        _ => assert!(-step / 2 <= err && err <= step / 2),
+    }
+    // Eight fractional bits fit in nine digits: exact.
+    let shown = Fx32::<8>::from_raw(raw).display::<9>(mode).scaled();
+    assert!(shown * 256 == (raw as i64) * 1_000_000_000);
+    // Whole numbers with nine digits: the widest value held.
+    let shown = Fx32::<0>::from_raw(raw).display::<9>(mode).scaled();
+    assert!(shown == (raw as i64) * 1_000_000_000);
+}
+
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
 #[kani::proof]
 fn dec2_round_to_int_bounded() {
