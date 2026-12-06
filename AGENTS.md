@@ -20,7 +20,9 @@ Rules that hold for every change:
 
 - No implicit change of base, and no `+`/`-`/`*` operator impls. Overflow is
   `checked_*` (returns `None`) or `saturating_*` (clamps); name every fallible
-  operation with one of the two prefixes.
+  operation with one of the two prefixes. A constructor that refuses invalid
+  parameters is the exception: it is named `new` and returns an `Option`, as in
+  the standard library.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests

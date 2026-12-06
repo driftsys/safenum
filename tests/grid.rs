@@ -1951,7 +1951,7 @@ fn low_pass_chk(shift: u32) {
     let one = p2(shift);
     for (y0, x) in pairs(0xF117 + shift as u64) {
         for m in MODES {
-            let mut filter = LowPass::<20>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
+            let mut filter = LowPass::<20>::new(shift, Fx32::from_raw(y0), m).unwrap();
             let (lo, hi) = (y0.min(x), y0.max(x));
             let mut state = y0 as i128 * one;
             // The exact filter after n samples, times 2^(n shift).
@@ -1985,7 +1985,7 @@ fn integrator_chk<const G: u32>() {
         let (min, max) = (a.min(0), b.max(0));
         let lo = rnd(min as i128 * one, dt as i128, Ceil);
         let hi = rnd(max as i128 * one, dt as i128, Floor);
-        let built = Integrator::<20>::checked_new(
+        let built = Integrator::<20>::new(
             Fx32::<G>::from_raw(dt),
             Fx32::from_raw(min),
             Fx32::from_raw(max),
@@ -2012,13 +2012,11 @@ fn integrator_chk<const G: u32>() {
     }
     // A step that is not positive, or limits that do not hold zero.
     for dt in [0, -1, i32::MIN] {
-        assert!(
-            Integrator::<20>::checked_new(Fx32::<G>::from_raw(dt), Fx32::MIN, Fx32::MAX).is_none()
-        );
+        assert!(Integrator::<20>::new(Fx32::<G>::from_raw(dt), Fx32::MIN, Fx32::MAX).is_none());
     }
     let dt = Fx32::<G>::from_raw(1);
-    assert!(Integrator::<20>::checked_new(dt, Fx32::from_raw(1), Fx32::MAX).is_none());
-    assert!(Integrator::<20>::checked_new(dt, Fx32::MIN, Fx32::from_raw(-1)).is_none());
+    assert!(Integrator::<20>::new(dt, Fx32::from_raw(1), Fx32::MAX).is_none());
+    assert!(Integrator::<20>::new(dt, Fx32::MIN, Fx32::from_raw(-1)).is_none());
 }
 
 /// The moving average over `N` samples, sliding along the grid.
@@ -2044,7 +2042,7 @@ fn grid_filters() {
     for shift in 0..=30 {
         low_pass_chk(shift);
     }
-    assert!(LowPass::<20>::checked_new(31, Fx32::ZERO, Floor).is_none());
+    assert!(LowPass::<20>::new(31, Fx32::ZERO, Floor).is_none());
     each!(
         integrator_chk,
         [

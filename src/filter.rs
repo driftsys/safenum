@@ -19,7 +19,7 @@ use crate::{
 /// ```
 /// use safenum::{Fx32, LowPass, Rounding};
 /// type Q16 = Fx32<16>;
-/// let mut filter = LowPass::checked_new(3, Q16::ZERO, Rounding::NearestTiesEven).unwrap();
+/// let mut filter = LowPass::new(3, Q16::ZERO, Rounding::NearestTiesEven).unwrap();
 /// let step = Q16::from_raw(100);
 /// assert_eq!(filter.update(step).raw(), 12); // 100 / 8, rounded
 /// assert_eq!(filter.update(step).raw(), 24); // 188 / 8 = 23.5, to even
@@ -44,9 +44,12 @@ impl<const F: u32> LowPass<F> {
     /// and rounds its output per `mode`. `None` if `shift` is above 30.
     /// A shift of zero is no filter: the output is the input.
     ///
+    /// (A constructor that can refuse is named `new`, as in the standard
+    /// library: `checked_` is for arithmetic that can overflow.)
+    ///
     /// The mode belongs to the filter, not to each reading, because the
     /// rounded output is fed back into the state.
-    pub const fn checked_new(shift: u32, initial: Fx32<F>, mode: Rounding) -> Option<Self> {
+    pub const fn new(shift: u32, initial: Fx32<F>, mode: Rounding) -> Option<Self> {
         if shift > 30 {
             return None;
         }
@@ -209,7 +212,7 @@ impl<const F: u32, const N: usize> Default for MovingAverage<F, N> {
 /// // A step of 0.01 s in Q2.30, limits of -1 and 2.
 /// let dt = Fx32::<30>::from_raw(10_737_418); // 0.0099999998
 /// let (min, max) = (Q16::from_raw(-1 << 16), Q16::from_raw(2 << 16));
-/// let mut integral = Integrator::checked_new(dt, min, max).unwrap();
+/// let mut integral = Integrator::new(dt, min, max).unwrap();
 /// for _ in 0..100 {
 ///     integral.saturating_update(Q16::from_raw(3 << 15)); // 1.5 per second
 /// }
@@ -233,11 +236,7 @@ impl<const F: u32> Integrator<F> {
     /// leave room for at least one sample of one step on one side
     /// (`max >= dt` or `min <= -dt` in raw terms): an integrator that could
     /// never leave zero is a mistake in the limits.
-    pub const fn checked_new<const G: u32>(
-        dt: Fx32<G>,
-        min: Fx32<F>,
-        max: Fx32<F>,
-    ) -> Option<Self> {
+    pub const fn new<const G: u32>(dt: Fx32<G>, min: Fx32<F>, max: Fx32<F>) -> Option<Self> {
         if dt.raw() <= 0 || min.raw() > 0 || max.raw() < 0 {
             return None;
         }
@@ -317,7 +316,7 @@ mod tests {
     type Q16 = Fx32<16>;
 
     fn low_pass(shift: u32, initial: i32, mode: Rounding) -> LowPass<16> {
-        match LowPass::checked_new(shift, Q16::from_raw(initial), mode) {
+        match LowPass::new(shift, Q16::from_raw(initial), mode) {
             Some(filter) => filter,
             None => unreachable!("shift {shift}"),
         }
@@ -326,9 +325,9 @@ mod tests {
     #[test]
     fn low_pass_shift_range() {
         for mode in MODES {
-            assert!(LowPass::checked_new(30, Q16::MAX, mode).is_some());
-            assert_eq!(LowPass::checked_new(31, Q16::ZERO, mode), None);
-            assert_eq!(LowPass::checked_new(u32::MAX, Q16::ZERO, mode), None);
+            assert!(LowPass::new(30, Q16::MAX, mode).is_some());
+            assert_eq!(LowPass::new(31, Q16::ZERO, mode), None);
+            assert_eq!(LowPass::new(u32::MAX, Q16::ZERO, mode), None);
             // A shift of zero is no filter.
             let mut plain = low_pass(0, 7, mode);
             assert_eq!(plain.value().raw(), 7);
@@ -532,7 +531,7 @@ mod tests {
     }
 
     fn integrator<const G: u32>(dt: i32, min: i32, max: i32) -> Integrator<16> {
-        match Integrator::checked_new(
+        match Integrator::new(
             Fx32::<G>::from_raw(dt),
             Q16::from_raw(min),
             Q16::from_raw(max),
@@ -545,7 +544,7 @@ mod tests {
     #[test]
     fn integrator_needs_a_step_and_limits_around_zero() {
         let new = |dt: i32, min: i32, max: i32| {
-            Integrator::checked_new(
+            Integrator::new(
                 Fx32::<8>::from_raw(dt),
                 Q16::from_raw(min),
                 Q16::from_raw(max),

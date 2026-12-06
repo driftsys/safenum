@@ -9,12 +9,12 @@
 
 `Y += (x - Y) / 2^shift`, with the state `s = 2^shift * Y` kept exactly.
 
-| Function                            | Result                                              | Fails                   |
-| ----------------------------------- | --------------------------------------------------- | ----------------------- |
-| `checked_new(shift, initial, mode)` | a filter whose output is `initial`                  | `None` for `shift > 30` |
-| `value()`                           | `round(s / 2^shift, mode)`                          | never                   |
-| `saturating_update(x)`              | sets `s = s - value() + x`, returns the new value   | never                   |
-| `reset(value)`                      | sets `s = value * 2^shift`; shift and mode are kept | never                   |
+| Function                    | Result                                              | Fails                   |
+| --------------------------- | --------------------------------------------------- | ----------------------- |
+| `new(shift, initial, mode)` | a filter whose output is `initial`                  | `None` for `shift > 30` |
+| `value()`                   | `round(s / 2^shift, mode)`                          | never                   |
+| `saturating_update(x)`      | sets `s = s - value() + x`, returns the new value   | never                   |
+| `reset(value)`              | sets `s = value * 2^shift`; shift and mode are kept | never                   |
 
 - **Range**: every output lies between the smallest and the largest of the
   initial value and the samples received. `|s| <= 2^61`.
@@ -24,8 +24,8 @@
 - **Constant input**: the output moves towards it, never back or beyond, equals
   it after at most `45 * 2^shift` samples and stays.
 - **Cost** per sample: two shifts with rounding, two additions.
-- The mode is given once, to `checked_new`, because the rounded output is fed
-  back into the state. Two filters compare equal when their states do.
+- The mode is given once, to `new`, because the rounded output is fed back into
+  the state. Two filters compare equal when their states do.
 
 ## MovingAverage\<F, N\>
 
@@ -51,13 +51,13 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 
 `dt * (x_1 + ... + x_n)`, with `dt` an `Fx32<G>` of raw value `T`.
 
-| Function                    | Result                                                                       | Fails                                                       |
-| --------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `checked_new(dt, min, max)` | an integrator at zero                                                        | `None` unless `dt > 0`, `min <= 0 <= max` and one step fits |
-| `saturating_update(x)`      | adds `x` to the sum, clamped to `ceil(min * 2^G / T)..=floor(max * 2^G / T)` | never                                                       |
-| `value(mode)`               | `round(sum * T / 2^G, mode)`                                                 | never                                                       |
-| `is_saturated()`            | whether the sum is at one of its limits                                      | never                                                       |
-| `reset()`                   | sets the sum to zero                                                         | never                                                       |
+| Function               | Result                                                                       | Fails                                                       |
+| ---------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `new(dt, min, max)`    | an integrator at zero                                                        | `None` unless `dt > 0`, `min <= 0 <= max` and one step fits |
+| `saturating_update(x)` | adds `x` to the sum, clamped to `ceil(min * 2^G / T)..=floor(max * 2^G / T)` | never                                                       |
+| `value(mode)`          | `round(sum * T / 2^G, mode)`                                                 | never                                                       |
+| `is_saturated()`       | whether the sum is at one of its limits                                      | never                                                       |
+| `reset()`              | sets the sum to zero                                                         | never                                                       |
 
 - The value is the exact integral rounded once, as long as no clamping has
   occurred; it is always within `min..=max`. `|sum * T| <= 2^61`.

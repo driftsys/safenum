@@ -39,7 +39,7 @@ back at the next sample.
 use safenum::{Fx32, LowPass, Rounding};
 
 // A quarter of the distance at each sample, from 0 towards 100.
-let mut filter = LowPass::<8>::checked_new(2, Fx32::ZERO, Rounding::NearestTiesEven).unwrap();
+let mut filter = LowPass::<8>::new(2, Fx32::ZERO, Rounding::NearestTiesEven).unwrap();
 let x = Fx32::<8>::from_raw(100);
 let out: Vec<i32> = (0..6).map(|_| filter.update(x).raw()).collect();
 assert_eq!(out, [25, 44, 58, 68, 76, 82]);
@@ -110,8 +110,8 @@ it (`Ceil` from above) shows \\( x + 1 \\) for up to \\( 2^k \\) more samples. A
 nearest mode is in between. All of them respect F2.
 
 The shift is at most 30, so that \\( s \\) fits 62 bits for every 32-bit sample;
-`LowPass::checked_new` returns `None` beyond. A shift of zero is no filter: the
-output is the last sample.
+`LowPass::new` returns `None` beyond. A shift of zero is no filter: the output
+is the last sample.
 
 ## The moving average
 
@@ -175,7 +175,7 @@ use safenum::{Fx32, Integrator, Rounding};
 
 // A step of 1/1024 s, limits -50 and 50 (raw, any format).
 let dt = Fx32::<10>::from_raw(1);
-let mut integral = Integrator::<0>::checked_new(dt, Fx32::from_raw(-50), Fx32::from_raw(50)).unwrap();
+let mut integral = Integrator::<0>::new(dt, Fx32::from_raw(-50), Fx32::from_raw(50)).unwrap();
 // Each product 3 / 1024 would round to zero; the sum does not.
 for _ in 0..2048 {
     integral.saturating_update(Fx32::from_raw(3));
@@ -193,16 +193,16 @@ assert_eq!(integral.value(Rounding::Floor).raw(), 49);
 
 **The limits.** An integrator without limits overflows, and one that is clamped
 only when read keeps accumulating beyond the limit and takes as long to come
-back (wind-up). `Integrator::checked_new` takes the limits \\( m \le 0 \le M \\)
-of the value and derives the limits of the sum,
+back (wind-up). `Integrator::new` takes the limits \\( m \le 0 \le M \\) of the
+value and derives the limits of the sum,
 
 \\[ \sigma_{\min} = \left\lceil \frac{2^G m}{T} \right\rceil, \qquad
 \sigma_{\max} = \left\lfloor \frac{2^G M}{T} \right\rfloor, \\]
 
 the extreme sums whose integral is inside \\( [m, M] \\). Each update clamps the
 sum to them, hence its name, `saturating_update`. If both are zero, no sample of
-one step fits on either side and the integrator could never leave zero:
-`checked_new` returns `None`.
+one step fits on either side and the integrator could never leave zero: `new`
+returns `None`.
 
 **F5 (the integral is exact up to one rounding, inside its limits).** As long as
 no clamping has occurred, the value read is \\( \rho(I_n) \\), the exact
@@ -216,9 +216,9 @@ the value between the integers \\( m \\) and \\( M \\). For the sizes: \\(
 \lvert \sigma T \rvert \le 2^G \cdot 2^{31} \le 2^{61} \\), \\( \lvert \sigma
 \rvert \le 2^{61} \\) since \\( T \ge 1 \\), and a sample adds at most \\(
 2^{31} \\) before the clamping. The limits of the sum are of opposite signs or
-zero because \\( m \le 0 \le M \\), and not both zero; `checked_new` returns
-`None` otherwise, and for a step that is not positive. A sum at one limit is
-therefore not at the other, and a sample of the opposite sign moves it. ∎
+zero because \\( m \le 0 \le M \\), and not both zero; `new` returns `None`
+otherwise, and for a step that is not positive. A sum at one limit is therefore
+not at the other, and a sample of the opposite sign moves it. ∎
 
 The limits are those of the sum, so the value at a limit is the largest multiple
 of \\( \Delta t \\) inside it, rounded: with \\( \Delta t = 0.75 \\) and \\( M =

@@ -1470,20 +1470,12 @@ fn integrator_within_limits() {
     let (min, max) = (Fx32::<16>::from_raw(min), Fx32::<16>::from_raw(max));
     let (built, step, bits) = match kani::any::<u8>() % 3 {
         0 => (
-            Integrator::checked_new(Fx32::<10>::from_raw(1), min, max),
+            Integrator::new(Fx32::<10>::from_raw(1), min, max),
             1i64,
             10u32,
         ),
-        1 => (
-            Integrator::checked_new(Fx32::<2>::from_raw(3), min, max),
-            3,
-            2,
-        ),
-        _ => (
-            Integrator::checked_new(Fx32::<0>::from_raw(1), min, max),
-            1,
-            0,
-        ),
+        1 => (Integrator::new(Fx32::<2>::from_raw(3), min, max), 3, 2),
+        _ => (Integrator::new(Fx32::<0>::from_raw(1), min, max), 1, 0),
     };
     // Refused exactly when no whole step fits on either side.
     let room = (max.raw() as i64) << bits >= step || (min.raw() as i64) << bits <= -step;
@@ -1522,7 +1514,7 @@ fn integrator_within_limits() {
 fn integrator_total() {
     let (dt, min, max, x): (i32, i32, i32, i32) =
         (kani::any(), kani::any(), kani::any(), kani::any());
-    let built = Integrator::checked_new(
+    let built = Integrator::new(
         Fx32::<30>::from_raw(dt),
         Fx32::<16>::from_raw(min),
         Fx32::<16>::from_raw(max),
@@ -1552,7 +1544,7 @@ fn integrator_total() {
 #[kani::proof]
 fn low_pass_new_total() {
     let (shift, y0, y1): (u32, i32, i32) = (kani::any(), kani::any(), kani::any());
-    let Some(mut filter) = LowPass::<16>::checked_new(shift, Fx32::from_raw(y0), any_mode()) else {
+    let Some(mut filter) = LowPass::<16>::new(shift, Fx32::from_raw(y0), any_mode()) else {
         assert!(shift > 30);
         return;
     };

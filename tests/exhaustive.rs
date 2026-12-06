@@ -738,8 +738,7 @@ fn low_pass_small_steps() {
         for y0 in -40..=40 {
             for x in -40..=40 {
                 for mode in MODES {
-                    let mut filter =
-                        LowPass::<8>::checked_new(shift, Fx32::from_raw(y0), mode).unwrap();
+                    let mut filter = LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
                     let (mut last, mut steps) = (y0, 0u32);
                     while last != x {
                         let y = filter.update(Fx32::from_raw(x)).raw();
@@ -772,7 +771,7 @@ fn low_pass_small_sequences() {
                     for b in values {
                         for c in values {
                             let mut filter =
-                                LowPass::<8>::checked_new(shift, Fx32::from_raw(y0), mode).unwrap();
+                                LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
                             let (mut lo, mut hi) = (y0, y0);
                             for x in [a, b, c] {
                                 let y = filter.update(Fx32::from_raw(x)).raw();
@@ -821,7 +820,7 @@ fn integrator_small_cases() {
             let mut built = Vec::new();
             built.push((
                 1i128,
-                Integrator::<8>::checked_new(
+                Integrator::<8>::new(
                     Fx32::<0>::from_raw(dt),
                     Fx32::from_raw(min),
                     Fx32::from_raw(max),
@@ -830,7 +829,7 @@ fn integrator_small_cases() {
             ));
             built.push((
                 4,
-                Integrator::<8>::checked_new(
+                Integrator::<8>::new(
                     Fx32::<2>::from_raw(dt),
                     Fx32::from_raw(min),
                     Fx32::from_raw(max),
@@ -875,7 +874,7 @@ fn integrator_small_cases() {
     for dt in 1..=6i32 {
         for min in -7..=0 {
             for max in 0..=7 {
-                let built = Integrator::<8>::checked_new(
+                let built = Integrator::<8>::new(
                     Fx32::<1>::from_raw(dt),
                     Fx32::from_raw(min),
                     Fx32::from_raw(max),

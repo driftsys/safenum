@@ -1111,7 +1111,7 @@ proptest! {
     /// rounded state, and the state moves by the sample minus the output.
     #[test]
     fn low_pass(shift in 0u32..=30, y0 in raw(), xs in samples(60), m in mode()) {
-        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
         let mut state = (y0 as i128) << shift;
         let (mut lo, mut hi) = (y0, y0);
         prop_assert_eq!(filter.value().raw(), y0);
@@ -1134,7 +1134,7 @@ proptest! {
     fn low_pass_follows_the_exact_filter(
         shift in 0u32..=4, y0 in raw(), xs in samples(20), m in mode(),
     ) {
-        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
         // The exact output is num / 2^bits.
         let (mut num, mut bits) = (y0 as i128, 0u32);
         for x in xs {
@@ -1156,7 +1156,7 @@ proptest! {
     /// A constant input is reached exactly, without overshoot, and kept.
     #[test]
     fn low_pass_reaches_its_input(shift in 0u32..=8, y0 in raw(), x in raw(), m in mode()) {
-        let mut filter = LowPass::<12>::checked_new(shift, Fx32::from_raw(y0), m).unwrap();
+        let mut filter = LowPass::<12>::new(shift, Fx32::from_raw(y0), m).unwrap();
         let (mut last, mut steps) = (y0, 0u32);
         while last != x {
             let y = filter.update(Fx32::from_raw(x)).raw();
@@ -1225,7 +1225,7 @@ macro_rules! integrator {
                 xs in samples(40), m in mode(),
             ) {
                 let (lo_raw, hi_raw) = (Fx32::<12>::from_raw(min), Fx32::<12>::from_raw(max));
-                let built = Integrator::checked_new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw);
+                let built = Integrator::new(Fx32::<$g>::from_raw(dt), lo_raw, hi_raw);
                 let one: i128 = 1 << $g;
                 let lo = exact_round(min as i128 * one, dt as i128, Rounding::Ceil);
                 let hi = exact_round(max as i128 * one, dt as i128, Rounding::Floor);
