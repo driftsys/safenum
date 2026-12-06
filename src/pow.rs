@@ -679,16 +679,17 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         // x^0 = 1, for zero too.
         return Some(scale.value as i32);
     }
+    let positive = n.is_positive();
     if raw == 0 {
-        return if n > 0 { Some(0) } else { None };
+        return if positive { Some(0) } else { None };
     }
     let a = raw.unsigned_abs();
     let e = n.unsigned_abs();
-    let negative = raw < 0 && n & 1 == 1;
+    let negative = raw.is_negative() && n & 1 == 1;
     // x = p / q in lowest terms, and |x|^n = (u / v)^e.
     let g = common(a as u64, scale);
     let (p, q) = (a as u64 / g, scale.value as u64 / g);
-    let (u, v) = if n > 0 { (p, q) } else { (q, p) };
+    let (u, v) = if positive { (p, q) } else { (q, p) };
     if let Some(r) = powi_exact(u, v, e, negative, scale, mode) {
         return r;
     }
@@ -711,7 +712,7 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     } else {
         ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
     };
-    let (k, frac) = if below_one == (n > 0) {
+    let (k, frac) = if below_one == positive {
         // A negative exponent: -(int + frac) = -(int + 1) + (1 - frac),
         // with 1 - frac taken one unit of 2^-64 short (the bits dropped
         // above make up for part of it).
@@ -756,7 +757,8 @@ pub(crate) const fn powi_exact(
         return None;
     };
     let den = den / g;
-    if num > i64::MAX as u64 || den > i64::MAX as u64 {
+    // Both below 2^63.
+    if (num | den) >> 63 != 0 {
         return None;
     }
     let num = if negative { -(num as i64) } else { num as i64 };
@@ -994,6 +996,21 @@ mod tests {
     }
 
     /// The exact path: one column per mode, both signs.
+    #[test]
+    fn exact_path_stops_at_63_bits() {
+        let s = fx_scale(0);
+        let floor = Rounding::Floor;
+        // Numerator 2^62: decided, and out of range. Numerator 2^63: not
+        // decided.
+        assert_eq!(powi_exact(1 << 31, 1, 2, false, s, floor), Some(None));
+        assert_eq!(powi_exact(1 << 63, 1, 1, false, s, floor), None);
+        // Denominator 3^39 < 2^63 <= 3^40 < 2^64.
+        assert_eq!(powi_exact(1, 3, 39, false, s, floor), Some(Some(0)));
+        assert_eq!(powi_exact(1, 3, 39, true, s, floor), Some(Some(-1)));
+        assert_eq!(powi_exact(1, 3, 40, false, s, floor), None);
+        assert_eq!(powi_exact(1, 3, 41, false, s, floor), None);
+    }
+
     #[test]
     fn exact_path_rounds_once() {
         let s = dec_scale(2);
