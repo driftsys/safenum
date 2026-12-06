@@ -546,6 +546,56 @@ fn fx_div_to_total() {
     }
 }
 
+/// The clamped quotient against the checked one, every pair of i32
+/// operands, on the path that can leave `i64` (numerator scaled up by
+/// 2^60) and in a working format: `None` exactly on a zero divisor; equal
+/// to the checked quotient when there is one; otherwise the end of the
+/// range on the side of the sign of the quotient.
+#[kani::proof]
+fn fx_saturating_div_clamps() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let end = if (a < 0) == (b < 0) {
+        i32::MAX
+    } else {
+        i32::MIN
+    };
+    let (x, y) = (Fx32::<0>::from_raw(a), Fx32::<30>::from_raw(b));
+    let checked: Option<Fx32<30>> = x.checked_div_to(y, mode);
+    let clamped: Option<Fx32<30>> = x.saturating_div_to(y, mode);
+    match (checked, clamped) {
+        (_, None) => assert!(b == 0),
+        (Some(c), Some(s)) => assert!(b != 0 && c.raw() == s.raw()),
+        (None, Some(s)) => assert!(b != 0 && a != 0 && s.raw() == end),
+    }
+    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
+    match (x.checked_div(y, mode), x.saturating_div(y, mode)) {
+        (_, None) => assert!(b == 0),
+        (Some(c), Some(s)) => assert!(b != 0 && c.raw() == s.raw()),
+        (None, Some(s)) => assert!(b != 0 && a != 0 && s.raw() == end),
+    }
+}
+
+/// Dec32 division across formats, every pair of i32 operands: no panic on
+/// either scaling path, and `None` on a zero divisor. As for the binary
+/// quotient, the value is checked by the tests only.
+#[kani::proof]
+fn dec_div_to_total() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    // Numerator scaled up by 10^18, the largest factor.
+    let up: Option<Dec32<9>> =
+        Dec32::<0>::from_raw(a).checked_div_to(Dec32::<9>::from_raw(b), mode);
+    // Divisor scaled up by 10^9, the largest factor on that side.
+    let down: Option<Dec32<0>> =
+        Dec32::<9>::from_raw(a).checked_div_to(Dec32::<0>::from_raw(b), mode);
+    // The working format.
+    let mid = Dec32::<2>::from_raw(a).checked_div(Dec32::<2>::from_raw(b), mode);
+    if b == 0 {
+        assert!(up.is_none() && down.is_none() && mid.is_none());
+    }
+}
+
 /// Dec32<2> * Dec32<2> -> Dec32<2>: no panic; a result lies within one
 /// step of the exact product (`err` is in units of `10^-4`), on the side
 /// the mode prescribes; `None` only when the exact product is itself

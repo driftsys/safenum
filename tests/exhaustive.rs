@@ -140,6 +140,11 @@ fn fx4_mul_div_window() {
                         fit(exact_round(n, d << 2, mode))
                     );
                 }
+                // Clamped: every quotient of the window is in range, so the
+                // same values.
+                let same: Option<Fx32<6>> = x.saturating_div_to(z, mode);
+                assert_eq!(same, up);
+                assert_eq!(x.saturating_div(y, mode), x.checked_div(y, mode));
                 let narrow: Fx32<0> = x.saturating_mul_to(z, mode);
                 assert_eq!(
                     narrow.raw() as i128,
@@ -205,7 +210,9 @@ fn dec2_rounding_window() {
 }
 
 /// Every pair of Dec32<1> in a 9-bit window: the decimal product into the
-/// same format, into an integer, and (exactly) into three digits.
+/// same format, into an integer, and (exactly) into three digits; the
+/// decimal quotient into the same three formats and with the divisor
+/// scaled up.
 #[test]
 fn dec1_mul_window() {
     for a in -256i32..=255 {
@@ -225,6 +232,29 @@ fn dec1_mul_window() {
                 );
                 let wide: Option<Dec32<3>> = x.checked_mul_to(y, mode);
                 assert_eq!(wide.map(|v| v.raw() as i128), Some(prod * 10));
+                // The quotient into the same format, into integers (the
+                // divisor scaled up) and into three digits.
+                let (n, d) = (a as i128, b as i128);
+                let same = x.checked_div(y, mode).map(|v| v.raw() as i128);
+                let int: Option<Dec32<0>> = x.checked_div_to(y, mode);
+                let wide: Option<Dec32<3>> = x.checked_div_to(y, mode);
+                if b == 0 {
+                    assert_eq!((same, int, wide), (None, None, None));
+                } else {
+                    assert_eq!(same, Some(exact_round(n * 10, d, mode)));
+                    assert_eq!(int.map(|v| v.raw() as i128), Some(exact_round(n, d, mode)));
+                    assert_eq!(
+                        wide.map(|v| v.raw() as i128),
+                        Some(exact_round(n * 1000, d, mode))
+                    );
+                }
+                // Dec32<2> / Dec32<0> -> Dec32<1>: the divisor times ten.
+                let down: Option<Dec32<1>> =
+                    Dec32::<2>::from_raw(a).checked_div_to(Dec32::<0>::from_raw(b), mode);
+                assert_eq!(
+                    down.map(|v| v.raw() as i128),
+                    (b != 0).then(|| exact_round(n, d * 10, mode))
+                );
             }
         }
     }

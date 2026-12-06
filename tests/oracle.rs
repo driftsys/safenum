@@ -531,6 +531,16 @@ macro_rules! div_to {
                     let want = exact_round((a as i128) << up, (b as i128) << f, m);
                     prop_assert_eq!(got, fit(want));
                 }
+                // The clamped quotient: the same value, or the end beyond
+                // which it lies.
+                let clamped: Option<Fx32<$out>> = Fx32::<$f>::from_raw(a).saturating_div_to(Fx32::<$g>::from_raw(b), m);
+                if b == 0 {
+                    prop_assert_eq!(clamped, None);
+                } else {
+                    let (f, up): (u32, u32) = ($f, $g + $out);
+                    let want = exact_round((a as i128) << up, (b as i128) << f, m);
+                    prop_assert_eq!(clamped.map(|x| x.raw() as i128), Some(sat(want)));
+                }
             }
         }
     };
@@ -575,6 +585,59 @@ dec_mul_to!(dec_mul_to_9_9_0, 9u32, 9u32, 0u32);
 dec_mul_to!(dec_mul_to_9_9_9, 9u32, 9u32, 9u32);
 dec_mul_to!(dec_mul_to_1_2_6, 1u32, 2u32, 6u32);
 dec_mul_to!(dec_mul_to_4_4_3, 4u32, 4u32, 3u32);
+
+macro_rules! dec_div_to {
+    ($name:ident, $d:literal, $d2:literal, $out:literal) => {
+        proptest! {
+            #[test]
+            fn $name(a in raw(), b in divisor(), m in mode()) {
+                let got: Option<Dec32<$out>> = Dec32::<$d>::from_raw(a).checked_div_to(Dec32::<$d2>::from_raw(b), m);
+                let got = got.map(|x| x.raw() as i128);
+                if b == 0 {
+                    prop_assert_eq!(got, None);
+                } else {
+                    // (a / 10^d) / (b / 10^d2) * 10^out = a * 10^(d2 + out) / (b * 10^d)
+                    let (d, up): (u32, u32) = ($d, $d2 + $out);
+                    let want = exact_round((a as i128) * 10i128.pow(up), (b as i128) * 10i128.pow(d), m);
+                    prop_assert_eq!(got, fit(want));
+                }
+            }
+        }
+    };
+}
+
+dec_div_to!(dec_div_to_2_2_2, 2u32, 2u32, 2u32);
+dec_div_to!(dec_div_to_1_2_3, 1u32, 2u32, 3u32);
+dec_div_to!(dec_div_to_0_0_0, 0u32, 0u32, 0u32);
+dec_div_to!(dec_div_to_0_0_9, 0u32, 0u32, 9u32);
+dec_div_to!(dec_div_to_0_9_9, 0u32, 9u32, 9u32);
+dec_div_to!(dec_div_to_9_0_0, 9u32, 0u32, 0u32);
+dec_div_to!(dec_div_to_9_9_9, 9u32, 9u32, 9u32);
+dec_div_to!(dec_div_to_9_1_0, 9u32, 1u32, 0u32);
+dec_div_to!(dec_div_to_4_2_6, 4u32, 2u32, 6u32);
+
+/// Same format in and out, for both types: the two-argument forms.
+macro_rules! div_same {
+    ($name:ident, $f:literal, $d:literal) => {
+        proptest! {
+            #[test]
+            fn $name(a in raw(), b in divisor(), m in mode()) {
+                let (x, y) = (Fx32::<$f>::from_raw(a), Fx32::<$f>::from_raw(b));
+                let want = (b != 0).then(|| exact_round((a as i128) << $f, b as i128, m));
+                prop_assert_eq!(x.checked_div(y, m).map(|v| v.raw() as i128), want.and_then(fit));
+                prop_assert_eq!(x.saturating_div(y, m).map(|v| v.raw() as i128), want.map(sat));
+                let (x, y) = (Dec32::<$d>::from_raw(a), Dec32::<$d>::from_raw(b));
+                let want = (b != 0).then(|| exact_round((a as i128) * 10i128.pow($d), b as i128, m));
+                prop_assert_eq!(x.checked_div(y, m).map(|v| v.raw() as i128), want.and_then(fit));
+            }
+        }
+    };
+}
+
+div_same!(div_same_0_0, 0u32, 0u32);
+div_same!(div_same_16_2, 16u32, 2u32);
+div_same!(div_same_24_4, 24u32, 4u32);
+div_same!(div_same_30_9, 30u32, 9u32);
 
 macro_rules! parse {
     ($name:ident, $d:literal) => {
