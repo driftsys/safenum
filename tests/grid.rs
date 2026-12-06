@@ -14,7 +14,7 @@ mod faithful;
 
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
-use faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, powi_spec};
+use faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec};
 use safenum::{Dec32, Fx32, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
@@ -1784,4 +1784,118 @@ fn grid_div_round() {
             }
         }
     }
+}
+
+/// Exponents for the fractional power of `raw / den`: simple fractions,
+/// integers, the smallest steps, and those that bring a base beside one to
+/// the middle and to the end of the range.
+fn pow_exponents(raw: i32, den: u64) -> Vec<i32> {
+    let d = den as i64;
+    let mut v = vec![
+        0,
+        1,
+        3,
+        d / 2,
+        d / 4,
+        d / 5,
+        d / 3,
+        d / 10,
+        d + 1,
+        d * 3 / 2,
+        d * 2,
+        d * 5 / 2,
+    ];
+    v.extend([d * 7, i32::MAX as i64]);
+    let k = (raw as i64 - d).abs().max(1);
+    for mult in [1, 21] {
+        v.push((mult as i128 * d as i128 * d as i128 / k as i128).min(i64::MAX as i128) as i64);
+    }
+    let neg: Vec<i64> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i32::MIN as i64);
+    v.retain(|&x| x >= i32::MIN as i64 && x <= i32::MAX as i64);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+/// Bases for the fractional power: those of the integer power that are
+/// not below -3, and perfect squares, fourth and fifth powers.
+fn pow_bases(den: u64, seed: u64) -> Vec<i32> {
+    let mut v: Vec<i64> = powi_bases(den, seed)
+        .into_iter()
+        .map(i64::from)
+        .filter(|&x| x >= -3)
+        .collect();
+    let d = den as i64;
+    v.extend([
+        4,
+        9,
+        16,
+        32,
+        81,
+        243,
+        1024,
+        d * 4,
+        d * 9,
+        d / 4,
+        d * 9 / 4,
+        d * 16,
+        d * 32,
+        d / 16,
+        d * 121 / 100,
+    ]);
+    v.retain(|&x| x <= i32::MAX as i64);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+fn fx_pow_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in pow_bases(den, F as u64 * 2909 + 3) {
+        for exp in pow_exponents(raw, den) {
+            let x = Fx32::<F>::from_raw(raw);
+            let call = |m| x.checked_pow(Fx32::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx32<{F}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk(&format!("Fx32<{F}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+fn dec_pow_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in pow_bases(den, D as u64 * 4517 + 5) {
+        for exp in pow_exponents(raw, den) {
+            let x = Dec32::<D>::from_raw(raw);
+            let call = |m| x.checked_pow(Dec32::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec32<{D}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk(&format!("Dec32<{D}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+/// The power with an exponent of the same format, in every format and
+/// every mode, against its contract; and the six results of one power
+/// against each other.
+#[test]
+fn grid_pow() {
+    each!(
+        fx_pow_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_pow_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }

@@ -3,7 +3,9 @@
 
 mod common;
 use common::big::{Base, exp_ref, log_ref};
-use common::faithful::{check_faithful, check_faithful_signed, check_powi, exp_window, log_eta};
+use common::faithful::{
+    check_faithful, check_faithful_signed, check_pow, check_powi, exp_window, log_eta,
+};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding, div_round};
@@ -949,3 +951,81 @@ powi!(powi_dec9_fx30, 9, 30);
 powi!(powi_dec4_fx16, 4, 16);
 powi!(powi_dec1_fx1, 1, 1);
 powi!(powi_dec7_fx27, 7, 27);
+
+/// Arguments for the power with an exponent of the same format: any
+/// positive base with a moderate exponent, any pair, bases beside one with
+/// exponents that reach the whole range, and exact powers (a base
+/// `(s / t)^b` with an exponent `n / b`).
+fn pow_arg(den: u64) -> impl Strategy<Value = (i32, i32)> {
+    let one = den as i64;
+    let fit = |x: i64| x.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    let beside_one = (-3000i64..=3000, any::<u32>(), any::<bool>()).prop_map(move |(k, u, neg)| {
+        let k = if k == 0 { 1 } else { k };
+        // |y ln x| up to about 22: y up to 22 * den / |k|.
+        let span = (22 * one / k.abs())
+            .saturating_mul(one)
+            .clamp(1, i32::MAX as i64);
+        let exp = (u as i64 % (span + 1)) as i32;
+        (fit((one + k).max(1)), if neg { -exp } else { exp })
+    });
+    let exact = (1u64..=30, 1u64..=12, 0usize..6, -12i64..=12).prop_map(move |(s, t, b, n)| {
+        let b = [2u32, 2, 4, 5, 8, 10][b];
+        // (s / t)^b * den and n / b * den, truncated when they are not
+        // exact: any pair is a valid argument.
+        let raw = (s as u128).pow(b) * den as u128 / (t as u128).pow(b).max(1);
+        (
+            fit(raw.min(i32::MAX as u128) as i64),
+            fit(n * one / b as i64),
+        )
+    });
+    prop_oneof![
+        3 => ((1i32..=i32::MAX), (-4 * one..=4 * one).prop_map(fit)),
+        2 => (0i32..=300, (-3 * one..=3 * one).prop_map(fit)),
+        3 => beside_one,
+        2 => exact,
+        1 => (raw(), any::<i32>()),
+        1 => (raw(), -200i32..=200),
+    ]
+}
+
+macro_rules! pow {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_pow((r, e) in pow_arg(FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_pow(Fx32::from_raw(e), m);
+                    prop_assert_eq!(check_pow(got.map(|x| x.raw()), r, e, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_pow((r, e) in pow_arg(DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_pow(Dec32::from_raw(e), m);
+                    prop_assert_eq!(check_pow(got.map(|x| x.raw()), r, e, DEC, m), Ok(()));
+                }
+
+                /// An integer exponent gives the integer power.
+                #[test]
+                fn integer_exponent(r in raw(), n in -40i32..=40, m in mode()) {
+                    if let Some(e) = n.checked_mul(FX as i32) {
+                        let x = Fx32::<$f>::from_raw(r);
+                        prop_assert_eq!(x.checked_pow(Fx32::from_raw(e), m), x.checked_powi(n, m));
+                    }
+                    if let Some(e) = n.checked_mul(DEC as i32) {
+                        let x = Dec32::<$d>::from_raw(r);
+                        prop_assert_eq!(x.checked_pow(Dec32::from_raw(e), m), x.checked_powi(n, m));
+                    }
+                }
+            }
+        }
+    };
+}
+pow!(pow_dec2_fx24, 2, 24);
+pow!(pow_dec0_fx0, 0, 0);
+pow!(pow_dec9_fx30, 9, 30);
+pow!(pow_dec4_fx16, 4, 16);
+pow!(pow_dec1_fx1, 1, 1);
+pow!(pow_dec7_fx27, 7, 27);

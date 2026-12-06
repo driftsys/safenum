@@ -8,7 +8,7 @@
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
-use crate::pow::{exponent, log2_wide, pow_u64};
+use crate::pow::{exponent, log2_wide, pow_u64, root};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
@@ -1178,7 +1178,7 @@ fn pow_u64_small_exponents() {
 }
 
 /// The exponent of the approximate path never panics, for every 128-bit
-/// logarithm and every 32-bit multiplier, of either sign: the integer part
+/// logarithm and every 64-bit multiplier, of either sign: the integer part
 /// is within -257..=256.
 #[kani::proof]
 fn pow_exponent_total() {
@@ -1247,5 +1247,71 @@ fn powi_small_total() {
     }
     if raw == 0 && n < 0 {
         assert!(fx.is_none() && dec.is_none());
+    }
+}
+
+/// The exact root is a root, and `None` only when there is none, for every
+/// 8-bit radicand and the indices 2 to 4.
+#[kani::proof]
+#[kani::unwind(17)]
+fn pow_root_small() {
+    let p = kani::any::<u8>() as u64;
+    let b: u32 = kani::any();
+    kani::assume(p >= 1 && b >= 2 && b <= 4);
+    let t = (kani::any::<u8>() & 15) as u64;
+    match root(p, b) {
+        Some(s) => assert!(s.pow(b) == p),
+        // No integer up to 15 is a root (16^2 is above every radicand).
+        None => assert!(t.pow(b) != p),
+    }
+}
+
+/// The scaling of the logarithm by the inverse of the scale never panics:
+/// the shifted 128-bit product, for every pair and every shift.
+#[kani::proof]
+fn wide_mul_shr_total() {
+    let a = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let b = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let n: u32 = kani::any();
+    kani::assume(n >= 1 && n <= 127);
+    let _ = a.mul_shr(b, n);
+}
+
+/// Zero to a power of the same format, for every exponent and every
+/// mode: zero for a positive exponent, `None` for a negative one, one for
+/// zero. (A symbolic base makes the solver follow the whole approximate
+/// path: the other fixed cases are left to the tests.)
+#[kani::proof]
+fn pow_of_zero() {
+    let exp: i32 = kani::any();
+    let zero = Fx32::<16>::ZERO.checked_pow(Fx32::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 1 << 16);
+    }
+}
+
+/// The same in decimal, for 8-bit exponents: the reduction of the exponent
+/// against a decimal scale.
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow_of_zero_dec() {
+    let exp = kani::any::<i8>() as i32;
+    let zero = Dec32::<2>::ZERO.checked_pow(Dec32::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 100);
     }
 }

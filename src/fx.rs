@@ -3,7 +3,7 @@ use crate::{
     convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round},
     exp::{fx_exp, fx_exp2, fx_exp10},
     log::{fx_ln, fx_log2, fx_log10},
-    pow::fx_powi,
+    pow::{fx_pow, fx_powi},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -535,6 +535,40 @@ impl<const F: u32> Fx32<F> {
     pub const fn checked_powi(self, n: i32, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match fx_powi(self.0, n, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power `self^exp`, for an exponent of the same format. `None` if
+    /// the result does not fit, for zero to a negative power, and for a
+    /// negative `self` with an exponent that is not an integer.
+    ///
+    /// An exponent that is an integer gives the result of `checked_powi`.
+    /// Otherwise the result is correctly rounded whenever it is a value of
+    /// the format or halfway between two (a rational result of small
+    /// terms, see the book), and faithful elsewhere: a nearest mode is
+    /// within `(1/2 + 2^-25)` of a step of the true value; `Floor` never
+    /// returns a value above it and `Ceil` never one below, within
+    /// `(1 + 2^-24)` of a step.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let q = |i| Fx32::<16>::checked_from_int(i).unwrap();
+    /// let half = Fx32::<16>::from_raw(1 << 15);
+    /// // 4^0.5 = 2 and 4^-0.5 = 0.5, exactly.
+    /// assert_eq!(q(4).checked_pow(half, Rounding::Floor), Some(q(2)));
+    /// assert_eq!(q(4).checked_pow(half.checked_neg().unwrap(), Rounding::Ceil), Some(half));
+    /// // 2^0.5 = 1.41421356..., that is 92681.9 steps.
+    /// assert_eq!(q(2).checked_pow(half, Rounding::Floor).unwrap().raw(), 92_681);
+    /// assert_eq!(q(2).checked_pow(half, Rounding::Ceil).unwrap().raw(), 92_682);
+    /// // An integer exponent is `checked_powi`.
+    /// assert_eq!(q(-3).checked_pow(q(3), Rounding::Floor), Some(q(-27)));
+    /// assert_eq!(q(-3).checked_pow(half, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_pow(self, exp: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_pow(self.0, exp.0, F, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
@@ -3073,6 +3107,428 @@ mod powi_tests {
         Rounding::NearestTiesEven,
         Rounding::NearestTiesUp,
     ];
+
+    /// Values from an independent computation with 600 bits, one per mode
+    /// in the order of `MODES`: no result here is within 10^-6 of a value
+    /// of the format or of a tie, zero excepted, so each is the correctly
+    /// rounded one. The rows are `(raw, raw exponent)`. (Exact results are
+    /// in `src/pow.rs`.)
+    #[test]
+    fn pow_known_values() {
+        macro_rules! table {
+            ($t:ty, $rows:expr) => {
+                for ((raw, exp), want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(raw)
+                            .checked_pow(<$t>::from_raw(exp), mode)
+                            .map(|x| x.raw());
+                        assert_eq!(got, w, "{} {}^{} {:?}", stringify!($t), raw, exp, mode);
+                    }
+                }
+            };
+        }
+        table!(
+            Fx32<16>,
+            [
+                (
+                    (131072, 32768),
+                    [
+                        Some(92681),
+                        Some(92682),
+                        Some(92681),
+                        Some(92682),
+                        Some(92682),
+                        Some(92682)
+                    ]
+                ),
+                (
+                    (196608, 32768),
+                    [
+                        Some(113511),
+                        Some(113512),
+                        Some(113511),
+                        Some(113512),
+                        Some(113512),
+                        Some(113512)
+                    ]
+                ),
+                (
+                    (655360, 16384),
+                    [
+                        Some(116541),
+                        Some(116542),
+                        Some(116541),
+                        Some(116541),
+                        Some(116541),
+                        Some(116541)
+                    ]
+                ),
+                (
+                    (32768, 32768),
+                    [
+                        Some(46340),
+                        Some(46341),
+                        Some(46340),
+                        Some(46341),
+                        Some(46341),
+                        Some(46341)
+                    ]
+                ),
+                (
+                    (98304, 163840),
+                    [
+                        Some(180595),
+                        Some(180596),
+                        Some(180595),
+                        Some(180596),
+                        Some(180596),
+                        Some(180596)
+                    ]
+                ),
+                (
+                    (131072, -32768),
+                    [
+                        Some(46340),
+                        Some(46341),
+                        Some(46340),
+                        Some(46341),
+                        Some(46341),
+                        Some(46341)
+                    ]
+                ),
+                (
+                    (475136, 114688),
+                    [
+                        Some(2099285),
+                        Some(2099286),
+                        Some(2099285),
+                        Some(2099285),
+                        Some(2099285),
+                        Some(2099285)
+                    ]
+                ),
+                (
+                    (1966080000, 32768),
+                    [
+                        Some(11351168),
+                        Some(11351169),
+                        Some(11351168),
+                        Some(11351168),
+                        Some(11351168),
+                        Some(11351168)
+                    ]
+                ),
+                (
+                    (178145, 205887),
+                    [
+                        Some(1516530),
+                        Some(1516531),
+                        Some(1516530),
+                        Some(1516530),
+                        Some(1516530),
+                        Some(1516530)
+                    ]
+                ),
+                (
+                    (65537, 2147483647),
+                    [
+                        Some(108050),
+                        Some(108051),
+                        Some(108050),
+                        Some(108050),
+                        Some(108050),
+                        Some(108050)
+                    ]
+                ),
+                (
+                    (65535, -2147483648),
+                    [
+                        Some(108051),
+                        Some(108052),
+                        Some(108051),
+                        Some(108051),
+                        Some(108051),
+                        Some(108051)
+                    ]
+                ),
+                (
+                    (65535, 2147483647),
+                    [
+                        Some(39749),
+                        Some(39750),
+                        Some(39749),
+                        Some(39749),
+                        Some(39749),
+                        Some(39749)
+                    ]
+                ),
+                (
+                    (131072, 950272),
+                    [
+                        Some(1518500249),
+                        Some(1518500250),
+                        Some(1518500249),
+                        Some(1518500250),
+                        Some(1518500250),
+                        Some(1518500250)
+                    ]
+                ),
+                ((131072, 1015808), [None, None, None, None, None, None]),
+                ((7, -98304), [None, None, None, None, None, None]),
+                (
+                    (32768, 1343488),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (2147483647, 32768),
+                    [
+                        Some(11863283),
+                        Some(11863284),
+                        Some(11863283),
+                        Some(11863283),
+                        Some(11863283),
+                        Some(11863283)
+                    ]
+                ),
+                ((2147483647, 65537), [None, None, None, None, None, None]),
+                (
+                    (2147483647, 65535),
+                    [
+                        Some(2147142978),
+                        Some(2147142979),
+                        Some(2147142978),
+                        Some(2147142978),
+                        Some(2147142978),
+                        Some(2147142978)
+                    ]
+                ),
+                (
+                    (1, 1),
+                    [
+                        Some(65524),
+                        Some(65525),
+                        Some(65524),
+                        Some(65525),
+                        Some(65525),
+                        Some(65525)
+                    ]
+                ),
+                (
+                    (2147483647, 1),
+                    [
+                        Some(65546),
+                        Some(65547),
+                        Some(65546),
+                        Some(65546),
+                        Some(65546),
+                        Some(65546)
+                    ]
+                ),
+                (
+                    (2147483647, -1),
+                    [
+                        Some(65525),
+                        Some(65526),
+                        Some(65525),
+                        Some(65526),
+                        Some(65526),
+                        Some(65526)
+                    ]
+                ),
+                (
+                    (3, -1),
+                    [
+                        Some(65545),
+                        Some(65546),
+                        Some(65545),
+                        Some(65546),
+                        Some(65546),
+                        Some(65546)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Fx32<30>,
+            [
+                (
+                    (1610612736, 536870912),
+                    [
+                        Some(1315059792),
+                        Some(1315059793),
+                        Some(1315059792),
+                        Some(1315059792),
+                        Some(1315059792),
+                        Some(1315059792)
+                    ]
+                ),
+                (
+                    (536870912, 536870912),
+                    [
+                        Some(759250124),
+                        Some(759250125),
+                        Some(759250124),
+                        Some(759250125),
+                        Some(759250125),
+                        Some(759250125)
+                    ]
+                ),
+                (
+                    (2147483647, 536870912),
+                    [
+                        Some(1518500249),
+                        Some(1518500250),
+                        Some(1518500249),
+                        Some(1518500250),
+                        Some(1518500250),
+                        Some(1518500250)
+                    ]
+                ),
+                (
+                    (2147483647, 1073741825),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (1, 1),
+                    [
+                        Some(1073741803),
+                        Some(1073741804),
+                        Some(1073741803),
+                        Some(1073741803),
+                        Some(1073741803),
+                        Some(1073741803)
+                    ]
+                ),
+                (
+                    (536870912, 2147483647),
+                    [
+                        Some(268435456),
+                        Some(268435457),
+                        Some(268435456),
+                        Some(268435456),
+                        Some(268435456),
+                        Some(268435456)
+                    ]
+                ),
+                (
+                    (536870912, -2147483647),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (1073754169, 2147483647),
+                    [
+                        Some(1073766514),
+                        Some(1073766515),
+                        Some(1073766514),
+                        Some(1073766514),
+                        Some(1073766514),
+                        Some(1073766514)
+                    ]
+                ),
+                (
+                    (1073741000, -2147483648),
+                    [
+                        Some(1073743472),
+                        Some(1073743473),
+                        Some(1073743472),
+                        Some(1073743472),
+                        Some(1073743472),
+                        Some(1073743472)
+                    ]
+                ),
+                (
+                    (805306368, -1073741825),
+                    [
+                        Some(1431655765),
+                        Some(1431655766),
+                        Some(1431655765),
+                        Some(1431655766),
+                        Some(1431655766),
+                        Some(1431655766)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Fx32<1>,
+            [
+                (
+                    (4, 1),
+                    [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (4, -1),
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (5, 3),
+                    [Some(7), Some(8), Some(7), Some(8), Some(8), Some(8)]
+                ),
+                (
+                    (2147483647, 1),
+                    [
+                        Some(65535),
+                        Some(65536),
+                        Some(65535),
+                        Some(65536),
+                        Some(65536),
+                        Some(65536)
+                    ]
+                ),
+                (
+                    (3, 5),
+                    [Some(5), Some(6), Some(5), Some(6), Some(6), Some(6)]
+                ),
+                (
+                    (1, 1),
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    (1, -1),
+                    [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    (1, -41),
+                    [
+                        Some(2965820),
+                        Some(2965821),
+                        Some(2965820),
+                        Some(2965821),
+                        Some(2965821),
+                        Some(2965821)
+                    ]
+                ),
+                (
+                    (1, 61),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1, 63),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1, 65),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1, 67),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                ((2147483647, 3), [None, None, None, None, None, None]),
+                (
+                    (2001, 5),
+                    [
+                        Some(63324639),
+                        Some(63324640),
+                        Some(63324639),
+                        Some(63324640),
+                        Some(63324640),
+                        Some(63324640)
+                    ]
+                ),
+            ]
+        );
+    }
 
     /// Values computed with exact rational arithmetic, or with an
     /// arbitrary-precision library (mpmath) for the exponents above 3000,

@@ -3,7 +3,9 @@
 
 mod common;
 use common::big::{Base, exp_ref, log_ref};
-use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, powi_spec};
+use common::faithful::{
+    check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec,
+};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
@@ -659,4 +661,40 @@ fn powi_small_arguments() {
     fx::<5>();
     dec::<0>();
     dec::<1>();
+}
+
+/// Every small base with every small exponent, fractional ones included,
+/// in four small formats.
+#[test]
+fn pow_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec(raw, exp, 1 << F);
+                for mode in MODES {
+                    let got = Fx32::<F>::from_raw(raw).checked_pow(Fx32::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx32<{F}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec(raw, exp, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec32::<D>::from_raw(raw).checked_pow(Dec32::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec32<{D}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<3>();
+    fx::<5>();
+    dec::<1>();
+    dec::<2>();
 }

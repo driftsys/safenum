@@ -6,36 +6,37 @@ soon as a value is constructed. The sign bit counts in the integer part:
 integer. There is no `Display`: a binary fraction is shown by converting to
 `Dec32` with an explicit rounding mode.
 
-| Operation                             | Result                                                                                  | Fails / saturates when                                              |
-| ------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `from_raw`, `raw`                     | the raw integer, unchanged                                                              | never                                                               |
-| `checked_from_int(int)`               | the value equal to `int`                                                                | `None` if `int * 2^F` does not fit in `i32`                         |
-| `checked_add`, `checked_sub`          | exact sum or difference                                                                 | `None` if it does not fit in `i32`                                  |
-| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                                                          | clamps                                                              |
-| `checked_neg`, `checked_abs`          | exact                                                                                   | `None` for `Fx32::MIN`                                              |
-| `==`, `<`, `cmp`                      | order of the values (same `F` only)                                                     | never                                                               |
-| `checked_mul_int(k)`                  | exact product with the integer `k`                                                      | `None` if it does not fit in `i32`                                  |
-| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                                                                  | `None` if `k == 0`, or for `MIN / -1`                               |
-| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                                                         | clamps to `MIN` or `MAX` by the sign of the product                 |
-| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                                                              | `None` if the rounded product does not fit                          |
-| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`                                             | clamps to the range of `Fx32<OUT>`                                  |
-| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                                                           | `None` if it does not fit in `Fx32<OUT>`                            |
-| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`                                             | `None` if `b == 0` or the quotient does not fit                     |
-| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                                                              | `None` if `b == 0` or the quotient does not fit                     |
-| `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded                                       | `None` for a negative value only                                    |
-| `checked_recip(mode)`                 | `round(2^(2F) / raw, mode)`, correctly rounded                                          | `None` for zero, or if the result does not fit                      |
-| `checked_hypot(rhs, mode)`            | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded                         | `None` if the rounded result does not fit                           |
-| `checked_exp(mode)`                   | `e^x * 2^F`, faithful (error bound `2^-25` of a step)                                   | `None` if the result does not fit                                   |
-| `checked_exp2(mode)`                  | `2^x * 2^F`, faithful; exact power rounded once for an integer `x`                      | `None` if the result does not fit                                   |
-| `checked_exp10(mode)`                 | `10^x * 2^F`, faithful; exact for an integer `x >= 0`                                   | `None` if the result does not fit                                   |
-| `checked_ln(mode)`                    | `ln(x) * 2^F`, faithful (error bound `2^-26` of a step)                                 | `None` for zero or a negative value, or if the result does not fit  |
-| `checked_log2(mode)`                  | `log2(x) * 2^F`, faithful; exact for a power of two                                     | `None` for zero or a negative value, or if the result does not fit  |
-| `checked_log10(mode)`                 | `log10(x) * 2^F`, faithful; exact for a power of ten                                    | `None` for zero or a negative value, or if the result does not fit  |
-| `checked_powi(n, mode)`               | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise | `None` if the result does not fit, and for zero to a negative power |
-| `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                   | `None` if `t` is outside `[0, 1]`                                   |
-| `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once                                    | `None` outside the table, or for an empty or mismatched table       |
-| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                       | never                                                               |
-| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                    | `None` if the result does not fit                                   |
+| Operation                             | Result                                                                                                                                             | Fails / saturates when                                                                                             |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `from_raw`, `raw`                     | the raw integer, unchanged                                                                                                                         | never                                                                                                              |
+| `checked_from_int(int)`               | the value equal to `int`                                                                                                                           | `None` if `int * 2^F` does not fit in `i32`                                                                        |
+| `checked_add`, `checked_sub`          | exact sum or difference                                                                                                                            | `None` if it does not fit in `i32`                                                                                 |
+| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
+| `checked_neg`, `checked_abs`          | exact                                                                                                                                              | `None` for `Fx32::MIN`                                                                                             |
+| `==`, `<`, `cmp`                      | order of the values (same `F` only)                                                                                                                | never                                                                                                              |
+| `checked_mul_int(k)`                  | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
+| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
+| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                                                                                                                    | clamps to `MIN` or `MAX` by the sign of the product                                                                |
+| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                                                                                                                         | `None` if the rounded product does not fit                                                                         |
+| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`                                                                                                        | clamps to the range of `Fx32<OUT>`                                                                                 |
+| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                                                                                                                      | `None` if it does not fit in `Fx32<OUT>`                                                                           |
+| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
+| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                                                                                                                         | `None` if `b == 0` or the quotient does not fit                                                                    |
+| `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded                                                                                                  | `None` for a negative value only                                                                                   |
+| `checked_recip(mode)`                 | `round(2^(2F) / raw, mode)`, correctly rounded                                                                                                     | `None` for zero, or if the result does not fit                                                                     |
+| `checked_hypot(rhs, mode)`            | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded                                                                                    | `None` if the rounded result does not fit                                                                          |
+| `checked_exp(mode)`                   | `e^x * 2^F`, faithful (error bound `2^-25` of a step)                                                                                              | `None` if the result does not fit                                                                                  |
+| `checked_exp2(mode)`                  | `2^x * 2^F`, faithful; exact power rounded once for an integer `x`                                                                                 | `None` if the result does not fit                                                                                  |
+| `checked_exp10(mode)`                 | `10^x * 2^F`, faithful; exact for an integer `x >= 0`                                                                                              | `None` if the result does not fit                                                                                  |
+| `checked_ln(mode)`                    | `ln(x) * 2^F`, faithful (error bound `2^-26` of a step)                                                                                            | `None` for zero or a negative value, or if the result does not fit                                                 |
+| `checked_log2(mode)`                  | `log2(x) * 2^F`, faithful; exact for a power of two                                                                                                | `None` for zero or a negative value, or if the result does not fit                                                 |
+| `checked_log10(mode)`                 | `log10(x) * 2^F`, faithful; exact for a power of ten                                                                                               | `None` for zero or a negative value, or if the result does not fit                                                 |
+| `checked_powi(n, mode)`               | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
+| `checked_pow(exp, mode)`              | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+| `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                              | `None` if `t` is outside `[0, 1]`                                                                                  |
+| `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
+| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
+| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -108,7 +109,18 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   faithful, with the bound of the exponentials: a nearest mode within
   `1/2 + 2^-25` of a step, `Floor` never above the true value and `Ceil` never
   below it, within `1 + 2^-24` of a step. Derivation in
-  [Integer powers](../math/pow.md).
+  [Powers](../math/pow.md).
+- **`checked_pow`** computes `x^y` for an exponent of the same format. An
+  exponent that is an integer gives the result of `checked_powi`. Otherwise zero
+  to a positive power is zero and to a negative one `None`, a negative `x` gives
+  `None`, and one to any power is one. With `y = n / b` in lowest terms, the
+  result is rational only when `x = (s / t)^b`; it is then correctly rounded
+  when `s^|n|` and `t^|n|` are below `2^33`, and whenever it is a value of the
+  format or halfway between two (`4^0.5 = 2` in every mode). Elsewhere it is
+  faithful, with the bound of `checked_powi`. A directed mode can return the
+  next value outward when the true result is within the error allowance of a
+  representable value; for a square root, `checked_sqrt` is correctly rounded.
+  Derivation in [Powers](../math/pow.md#a-fractional-exponent).
 
 ## Checked by
 
@@ -157,3 +169,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
   `powi_known_values` and those of `src/pow.rs`; oracle tests `powi_*`; grid
   test `grid_powi`; exhaustive test `powi_small_arguments`.
+- `checked_pow`: harnesses `pow_of_zero`, `pow_of_zero_dec`, `pow_root_small`,
+  `wide_mul_shr_total`, and those of `checked_powi` for the shared stages; unit
+  tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
+  test `grid_pow`; exhaustive test `pow_small_arguments`.

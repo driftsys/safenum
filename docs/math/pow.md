@@ -1,7 +1,13 @@
-# Integer powers
+# Powers
 
-`checked_powi` computes \\( x^n \\) for an integer \\( n \\) of either sign, on
-both types. It has two paths. When the powers of the numerator and of the
+`checked_powi` computes \\( x^n \\) for an integer \\( n \\) of either sign, and
+`checked_pow` computes \\( x^y \\) for an exponent of the same format as \\( x
+\\). Both exist on both types, and `checked_pow` with an exponent that is an
+integer is `checked_powi`. This page treats the integer power first, then
+[the fractional exponent](#a-fractional-exponent), which adds one step to the
+same method.
+
+The integer power has two paths. When the powers of the numerator and of the
 denominator of \\( x \\) fit in 64 bits, and the result is then a fraction of
 two 63-bit integers, it is computed exactly and rounded once. Otherwise it is a
 faithful function of the [precision contract](functions.md), and this page
@@ -193,6 +199,131 @@ coefficients and 10 decimal constants: about 2.4 kilobytes.
 
 Monotonicity is not claimed.
 
+## A fractional exponent
+
+`checked_pow(exp, mode)` takes an exponent \\( y \\) of the same format as \\( x
+\\).
+
+```rust
+use safenum::{Dec32, Rounding};
+
+let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+// 2^0.5 = 1.41421356...
+assert_eq!(d("2").checked_pow(d("0.5"), Rounding::Floor), Some(d("1.4142")));
+assert_eq!(d("2").checked_pow(d("0.5"), Rounding::Ceil), Some(d("1.4143")));
+// A rational result is exact: 1.21^0.5 = 1.1 and 0.25^-1.5 = 8.
+assert_eq!(d("1.21").checked_pow(d("0.5"), Rounding::Ceil), Some(d("1.1")));
+assert_eq!(d("0.25").checked_pow(d("-1.5"), Rounding::Floor), Some(d("8")));
+// No real power of a negative number, unless the exponent is an integer.
+assert_eq!(d("-2").checked_pow(d("0.5"), Rounding::Floor), None);
+assert_eq!(d("-2").checked_pow(d("3"), Rounding::Floor), Some(d("-8")));
+```
+
+### The stated bound
+
+**Fixed cases.** If \\( y \\) is an integer, the result is that of
+`checked_powi`, with all its guarantees; so \\( x^0 = 1 \\) for every \\( x \\).
+Otherwise: \\( 0^y = 0 \\) for \\( y > 0 \\) and `None` for \\( y < 0 \\); a
+negative \\( x \\) gives `None`; \\( 1^y = 1 \\).
+
+**Correctly rounded cases.** Write \\( y = n / b \\) in lowest terms, with \\( b
+\ge 2 \\). The result is rational exactly when \\( x = (s / t)^b \\) for a
+fraction \\( s / t \\) in lowest terms, and it is then \\( (s / t)^n \\). In
+that case the result is the exact value rounded once when \\( s^{\lvert n
+\rvert} \\) and \\( t^{\lvert n \rvert} \\) are below \\( 2^{33} \\), and
+whenever it is a value of the format or lies halfway between two. So \\( 4^{1/2}
+= 2 \\), \\( 0.25^{-3/2} = 8 \\) and \\( 32^{1/5} = 2 \\) are exact in every
+mode.
+
+**Faithful cases.** Everywhere else the bound is that of the integer power, with
+the same \\( \eta \\) and the same rule for `None`. The result is positive, so
+`Trunc` is `Floor`.
+
+### The method
+
+Let \\( a \\) be the raw value of \\( x \\) and \\( c \\) that of \\( y \\). The
+common divisor of \\( \lvert c \rvert \\) and \\( S \\) gives \\( n / b \\); if
+\\( b = 1 \\) the integer power is called.
+
+**Exact path.** \\( a / S \\) is reduced to \\( p / q \\). The integer \\( b
+\\)-th roots of \\( p \\) and \\( q \\) are searched bit by bit from the top,
+with the exact integer power: a root of a 32-bit integer is below \\( 2^{32 / b}
+\\), so the search is at most 16 steps for a square root and a single one from
+\\( b = 32 \\) on, where only 1 has a root. If both exist, the exact path of the
+integer power is taken with \\( s / t \\) and the exponent \\( n \\).
+
+**Why the other cases can be approximated.** If one of the roots does not exist,
+\\( x^y \\) is irrational: by unique factorisation, \\( (p / q)^{n / b} \\) with
+\\( n \\) and \\( b \\) coprime is rational only if every prime of \\( p \\) and
+of \\( q \\) has an exponent divisible by \\( b \\). An irrational result is
+neither a value of the format nor halfway between two. If the roots exist and
+the exact path does not conclude, the argument of the integer power applies to
+\\( (s / t)^n \\). So here too no exact value and no tie reaches the
+approximation.
+
+**Approximate path.** \\( x^y S = 2^{t} S \\) with \\( t = c \log_2 (a / S) / S
+\\).
+
+1. **Logarithm.** The same as for the integer power.
+2. **Division by the scale.** In binary the inverse is \\( 2^{127} \\) and the
+   product is the logarithm itself; the division is the position of the binary
+   point. In decimal the logarithm is multiplied by a 128-bit inverse of \\(
+   10^D \\), rounded down, and the product truncated: no division. With \\(
+   2^\beta \le S < 2^{\beta + 1} \\), the quotient is kept in units of \\(
+   2^{-120 - \beta} \\), so it has the relative precision of the logarithm.
+3. **Exponent.** The quotient is multiplied by \\( \lvert c \rvert \\), shifted
+   left by \\( 30 - \beta \\) bits so that the product is in units of \\(
+   2^{-150} \\) in every format. The integer power uses the same routine, with
+   \\( e \cdot 2^{30} \\). The product is exact; it is split into an integer and
+   a fraction on 64 bits.
+4. **Exponential.** As for the integer power.
+
+### The derivation
+
+The error of the logarithm, at most 760.5 units of \\( 2^{-120} \\), is divided
+by \\( S \\) and multiplied by \\( \lvert c \rvert \le 2^{31} \\): at most \\(
+2^{-79} \\), as for the integer power (and less by a factor \\( S \\)). The
+truncation of the quotient is below one unit of \\( 2^{-120 - \beta} \\), and
+the relative error of the inverse of the scale, below \\( 2^{-126} \\), adds a
+quarter of a unit; multiplied by \\( \lvert c \rvert \le 2^{31} \\), they add
+less than \\( 2^{-88} \\). The fraction is truncated and complemented as before:
+the exponent error stays below \\( 2.01 \cdot 2^{-64} \\), and the result
+inherits the bound of the exponentials.
+
+### Measured worst case
+
+| Quantity                             | Derived bound | Measured worst case | Sample                                                                                        |
+| ------------------------------------ | ------------- | ------------------- | --------------------------------------------------------------------------------------------- |
+| Logarithm divided by a decimal scale | 762 units     | 635 units           | every `D` from 1 to 9; the worst argument of the logarithm, the values beside one, 300 random |
+
+A unit is \\( 2^{-120 - \beta} \\). In binary the division is exact, and the
+measurement is that of the logarithm above.
+
+### Directed modes near a representable value
+
+An irrational result can lie within \\( 2\eta \\) of a representable value, and
+a directed mode then returns the next value outward. This is systematic for
+square roots of values beside one in the finest formats:
+
+\\[ \sqrt{1 + 2k/S} \cdot S = S + k - \frac{k^2}{2S} + \dots \\]
+
+lies just below the integer \\( S + k \\). In `Fx32<30>` with \\( k = 1 \\), the
+distance is \\( 2^{-31} \\): `Ceil` returns \\( S + 2 \\), `Floor` and the
+nearest modes are right. The same happens for the exponent of one raw step
+beside one, \\( (1 \pm 1/S)^{\pm 1/S} S = S \pm 1/S + \dots \\), from `Fx32<19>`
+and `Dec32<6>` up. A nearest mode can also apply its tie rule to a result that
+is within \\( \eta \\) of a tie without being one: the three nearest modes may
+then differ, each within its bound. A test pins these cases. `checked_sqrt` is
+correctly rounded and has no such case: prefer it for a square root.
+
+### Cost
+
+Two root searches (\\( \lfloor 31 / b \rfloor + 2 \\) integer powers each: 17
+for a square root, 2 from \\( b = 32 \\) on), then either the exact path of the
+integer power, or its approximate path with one more 128-bit product for the
+division by the scale. The constants add ten 128-bit inverses and their ten bit
+counts: 200 bytes.
+
 ## Checked by
 
 - Unit tests in `src/pow.rs`: every constant is recomputed by the reference
@@ -218,6 +349,16 @@ Monotonicity is not claimed.
   one power checked against each other.
 - Exhaustive test `powi_small_arguments`: every raw value from -120 to 120 with
   every exponent from -24 to 24, in four small formats.
+- For the fractional exponent: unit tests `exact_roots`,
+  `scales_are_consistent`, `scaled_logarithm_is_within_its_derived_bound`,
+  `fractional_power_fixed_cases`, `fractional_power_of_exact_roots_rounds_once`
+  (one column per mode) and `square_roots_beside_one_step_outward` in
+  `src/pow.rs`; `pow_known_values` (`src/fx.rs`, `src/dec.rs`), from an
+  independent computation with 600 bits; oracle tests `pow_*` (any pair, bases
+  beside one with exponents that reach the whole range, exact powers, and the
+  agreement with `checked_powi` on integers); grid test `grid_pow` (every `F`
+  and `D`, every mode); exhaustive test `pow_small_arguments` (every raw base
+  from -8 to 130 with every raw exponent from -70 to 70, in four small formats).
 - Kani harnesses: see [Proofs and their limits](../guide/proofs.md).
 
 The reference (`tests/common/big.rs`) shares nothing with the implementation: it
