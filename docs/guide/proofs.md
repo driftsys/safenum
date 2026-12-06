@@ -161,7 +161,7 @@ that takes a mode.
 
 | Harness                     | Formats                            | Inputs                                                  | Property                                                                                                               |
 | --------------------------- | ---------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `wide_div_round_small`      | the 128-bit division kernel        | every 16-bit dividend, divisors 1 to 255                | the rounding each mode defines, read on the remainder                                                                  |
+| `wide_div_round_small`      | the 128-bit division kernel        | every 8-bit dividend, divisors 1 to 15                  | the rounding each mode defines, read on the remainder                                                                  |
 | `wide_shr_round_definition` | the 128-bit shift kernel           | every dividend of up to 126 bits, every shift up to 126 | the rounding each mode defines for a division by a power of two                                                        |
 | `wide_fit_and_sat`          | the two range functions            | all `i128`                                              | `Some` exactly inside the `i64` range; clamped to the end on the side of the sign                                      |
 | `wide_exact_ops_total`      | `Fx64<32>`, `Dec64<9>`, `Fx64<30>` | all `i64` pairs                                         | no panic; a checked sum is `None` exactly where the saturating one clamps; narrowing then widening keeps the raw value |

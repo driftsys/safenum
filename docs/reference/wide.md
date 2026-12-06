@@ -65,8 +65,8 @@ interpolation exist for the 32-bit types only.
 
 ## Checked by
 
-- Harnesses `wide_div_round_small` (the 128-bit division kernel: every 16-bit
-  dividend, divisors 1 to 255, against the definition of each mode),
+- Harnesses `wide_div_round_small` (the 128-bit division kernel: every 8-bit
+  dividend, divisors 1 to 15, against the definition of each mode),
   `wide_shr_round_definition` (the shift kernel: every dividend of up to 126
   bits and every shift), `wide_fit_and_sat` (every `i128`),
   `wide_exact_ops_total` (sums, negation, widening and narrowing, integer
