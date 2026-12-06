@@ -837,6 +837,223 @@ fn dec_sqrt_chk<const D: u32>() {
         }
     }
 }
+/// Interpolation with a weight in `Fx32<T>`: every end pair of the small
+/// grid, weights at 0, 1, the middle and around them; the result against the
+/// reference, between the ends, and monotonic in the weight.
+fn fx_lerp_chk<const F: u32, const T: u32>() {
+    let one = 1i64 << T;
+    let mut ts: Vec<i64> = vec![
+        0,
+        1,
+        2,
+        one / 3,
+        one / 2 - 1,
+        one / 2,
+        one / 2 + 1,
+        one - 2,
+        one - 1,
+        one,
+    ];
+    ts.retain(|t| (0..=one).contains(t));
+    ts.sort_unstable();
+    ts.dedup();
+    let g = small_grid();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i32> = None;
+                for &t in &ts {
+                    let got = Fx32::<F>::from_raw(a)
+                        .checked_lerp(Fx32::from_raw(b), Fx32::<T>::from_raw(t as i32), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = rnd(
+                        a as i128 * one as i128 + (b as i128 - a as i128) * t as i128,
+                        one as i128,
+                        m,
+                    );
+                    assert_eq!(got as i128, want, "F={F} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Fx32::<F>::from_raw(1), Fx32::<F>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(-1), m), None);
+        assert_eq!(
+            a.checked_lerp(b, Fx32::<T>::from_raw(one as i32 + 1), m),
+            None
+        );
+        assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(i32::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Fx32::<T>::from_raw(i32::MIN), m), None);
+    }
+}
+fn dec_lerp_chk<const D: u32, const T: u32>() {
+    let one = p10(T) as i64;
+    let mut ts: Vec<i64> = vec![
+        0,
+        1,
+        2,
+        one / 3,
+        one / 2 - 1,
+        one / 2,
+        one / 2 + 1,
+        one - 2,
+        one - 1,
+        one,
+    ];
+    ts.retain(|t| (0..=one).contains(t));
+    ts.sort_unstable();
+    ts.dedup();
+    let g = small_grid();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i32> = None;
+                for &t in &ts {
+                    let got = Dec32::<D>::from_raw(a)
+                        .checked_lerp(Dec32::from_raw(b), Dec32::<T>::from_raw(t as i32), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = rnd(
+                        a as i128 * one as i128 + (b as i128 - a as i128) * t as i128,
+                        one as i128,
+                        m,
+                    );
+                    assert_eq!(got as i128, want, "D={D} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Dec32::<D>::from_raw(1), Dec32::<D>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Dec32::<T>::from_raw(-1), m), None);
+        assert_eq!(
+            a.checked_lerp(b, Dec32::<T>::from_raw(one as i32 + 1), m),
+            None
+        );
+        assert_eq!(a.checked_lerp(b, Dec32::<T>::from_raw(i32::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Dec32::<T>::from_raw(i32::MIN), m), None);
+    }
+}
+#[test]
+fn grid_lerp() {
+    cross2!(
+        fx_lerp_chk,
+        [0, 1, 16, 24, 30],
+        [0, 1, 2, 7, 8, 15, 16, 24, 29, 30]
+    );
+    cross2!(dec_lerp_chk, [0, 2, 9], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// Table lookup on pseudo-random tables of many lengths (powers of two and
+/// their neighbours included). Points are distinct or, for `dups`, repeated;
+/// they span the whole range or a narrow window; values are wide or within a
+/// few steps, so that slopes rise and fall and ties occur. Every point, its
+/// two neighbours, every midpoint and both sides outside are read in every
+/// mode, against a linear scan for the last point not above the abscissa.
+fn interp_chk<const F: u32, const G: u32, const D: u32, const D2: u32>(seed: u64) {
+    let mut r = Rng(seed | 1);
+    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 64, 300] {
+        for variant in 0..6 {
+            let (narrow, small_y, dups) =
+                (variant & 1 == 1, (2..4).contains(&variant), variant >= 4);
+            let mut px: Vec<i32> = (0..n)
+                .map(|_| if narrow { r.i32() >> 20 } else { r.i32() })
+                .collect();
+            px.sort_unstable();
+            if dups {
+                // Repeat some points: a non-decreasing table.
+                for k in 1..n {
+                    if r.next().is_multiple_of(3) {
+                        px[k] = px[k - 1];
+                    }
+                }
+                px.sort_unstable();
+            } else {
+                px.dedup();
+            }
+            let n = px.len();
+            let py: Vec<i32> = (0..n)
+                .map(|_| {
+                    if small_y {
+                        (r.next() % 7) as i32 - 3
+                    } else {
+                        r.i32()
+                    }
+                })
+                .collect();
+            let fx: Vec<Fx32<F>> = px.iter().map(|&v| Fx32::from_raw(v)).collect();
+            let fy: Vec<Fx32<G>> = py.iter().map(|&v| Fx32::from_raw(v)).collect();
+            let dx: Vec<Dec32<D>> = px.iter().map(|&v| Dec32::from_raw(v)).collect();
+            let dy: Vec<Dec32<D2>> = py.iter().map(|&v| Dec32::from_raw(v)).collect();
+            let mut probes = vec![i32::MIN, i32::MAX, 0];
+            for &p in &px {
+                probes.extend([p.saturating_sub(1), p, p.saturating_add(1)]);
+            }
+            for w in px.windows(2) {
+                probes.push(((w[0] as i64 + w[1] as i64) / 2) as i32);
+                probes.push(((w[0] as i64 + w[1] as i64 + 1) / 2) as i32);
+            }
+            for &x in &probes {
+                for m in MODES {
+                    let want = if x < px[0] || x > px[n - 1] {
+                        None
+                    } else {
+                        let i = px.iter().rposition(|&p| p <= x).unwrap();
+                        if px[i] == x {
+                            Some(py[i] as i128)
+                        } else {
+                            let den = px[i + 1] as i128 - px[i] as i128;
+                            let num = py[i] as i128 * den
+                                + (py[i + 1] as i128 - py[i] as i128) * (x as i128 - px[i] as i128);
+                            Some(rnd(num, den, m))
+                        }
+                    };
+                    let got = Fx32::<F>::from_raw(x).checked_interp(&fx, &fy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                    let got = Dec32::<D>::from_raw(x).checked_interp(&dx, &dy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                }
+            }
+            // Mismatched lengths and the empty table.
+            assert_eq!(fx[0].checked_interp(&fx, &fy[..n - 1], Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..n - 1], &fy, Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..0], &fy[..0], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx, &dy[..n - 1], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..n - 1], &dy, Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..0], &dy[..0], Floor), None);
+        }
+    }
+}
+#[test]
+fn grid_interp() {
+    interp_chk::<0, 0, 0, 0>(1);
+    interp_chk::<16, 24, 2, 4>(0x9E37_79B9);
+    interp_chk::<30, 0, 9, 0>(0xDEAD_BEEF_0001);
+    interp_chk::<8, 30, 1, 9>(77_777);
+}
+
 #[test]
 fn grid_sqrt() {
     each!(

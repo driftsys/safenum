@@ -1,6 +1,6 @@
 use crate::{
     Dec32, Rounding,
-    convert::{div_round, fits_i32, sat_i32, shr_round, sqrt_round},
+    convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -317,6 +317,116 @@ impl<const F: u32> Fx32<F> {
         Some(Self(sqrt_round((self.0 as u64) << F, mode) as i32))
     }
 
+    /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):
+    /// `self + (to - self) * t`, rounded once per `mode`. `None` if `t` is
+    /// outside `[0, 1]`.
+    ///
+    /// The result is the exact interpolated value rounded once. It lies
+    /// between the two ends, so it always fits, and it does not decrease
+    /// when `t` moves towards the larger end. The weight has its own format.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let a = Fx32::<16>::checked_from_int(10).unwrap();
+    /// let b = Fx32::<16>::checked_from_int(20).unwrap();
+    /// let quarter = Fx32::<8>::from_raw(64); // 0.25
+    /// let x = a.checked_lerp(b, quarter, Rounding::NearestTiesEven).unwrap();
+    /// assert_eq!(x.raw(), 12 << 16 | 1 << 15); // 12.5
+    /// let two = Fx32::<8>::checked_from_int(2).unwrap();
+    /// assert_eq!(a.checked_lerp(b, two, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_lerp<const T: u32>(
+        self,
+        to: Self,
+        t: Fx32<T>,
+        mode: Rounding,
+    ) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        let () = Fx32::<T>::SCALE_OK;
+        if t.0 < 0 || t.0 as i64 > Fx32::<T>::SCALE {
+            return None;
+        }
+        let den = Fx32::<T>::SCALE as u32;
+        Some(Self(interp_round(self.0, to.0, t.0 as u32, den, mode)))
+    }
+
+    /// Piecewise-linear table lookup: the value at `self` of the function
+    /// that takes the values `ys` at the points `xs`, rounded once per
+    /// `mode`.
+    ///
+    /// `xs` must be strictly increasing. Returns `None` if the table is
+    /// empty, if the two slices differ in length, or if `self` is outside
+    /// `[xs[0], xs[last]]`: there is no extrapolation. To hold the end values
+    /// instead, clamp the input to the table's range first.
+    ///
+    /// The result is the exact value on the segment, rounded once; at a
+    /// point of the table it is the table's value. The segment is found by
+    /// bisection. If `xs` is not increasing the call still cannot panic, and
+    /// returns an interpolation between two adjacent entries whose points
+    /// bracket `self`. In a non-decreasing table with repeated points, the
+    /// last of the equal points gives the value at that abscissa.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// type X = Fx32<8>;
+    /// type Y = Fx32<16>;
+    /// let xs = [X::from_raw(0), X::from_raw(256), X::from_raw(1024)]; // 0, 1, 4
+    /// let ys = [Y::from_raw(0), Y::from_raw(1 << 16), Y::from_raw(2 << 16)]; // 0, 1, 2
+    /// let y = X::from_raw(640).checked_interp(&xs, &ys, Rounding::Floor).unwrap(); // x = 2.5
+    /// assert_eq!(y.raw(), 3 << 15); // 1.5
+    /// assert_eq!(X::from_raw(1025).checked_interp(&xs, &ys, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_interp<const G: u32>(
+        self,
+        xs: &[Self],
+        ys: &[Fx32<G>],
+        mode: Rounding,
+    ) -> Option<Fx32<G>> {
+        let () = Self::SCALE_OK;
+        let () = Fx32::<G>::SCALE_OK;
+        let n = xs.len();
+        if n == 0 || ys.len() != n {
+            return None;
+        }
+        let (Some(first), Some(last)) = (at(xs, 0), at(xs, n - 1)) else {
+            return None;
+        };
+        if self.0 < first.0 || self.0 > last.0 {
+            return None;
+        }
+        // The last index whose point is not above `self`, built one binary
+        // digit at a time from the top: a fixed number of steps for a given
+        // table length. `xs[lo] <= self` holds throughout.
+        let mut lo = 0;
+        let mut bit = match n.checked_ilog2() {
+            Some(k) => 1usize << k,
+            None => 0,
+        };
+        while bit != 0 {
+            if let Some(p) = at(xs, lo + bit)
+                && p.0 <= self.0
+            {
+                lo += bit;
+            }
+            bit >>= 1;
+        }
+        let (Some(x0), Some(y0)) = (at(xs, lo), at(ys, lo)) else {
+            return None;
+        };
+        if self.0 == x0.0 {
+            return Some(y0);
+        }
+        // `self` is above xs[lo], so lo is not the last index. Index lo + 1
+        // is the candidate the search rejected at the lowest zero bit of lo:
+        // xs[lo + 1] > self, whatever the order of the table, and den > 0.
+        let (Some(x1), Some(y1)) = (at(xs, lo + 1), at(ys, lo + 1)) else {
+            return None;
+        };
+        let den = (x1.0 as i64 - x0.0 as i64) as u32;
+        let num = (self.0 as i64 - x0.0 as i64) as u32;
+        Some(Fx32(interp_round(y0.0, y1.0, num, den, mode)))
+    }
+
     /// Round to an integer per `mode`. Never fails: the magnitude of the
     /// result cannot exceed that of `raw`.
     #[inline]
@@ -430,6 +540,153 @@ mod tests {
     }
     const ONE: i32 = 1 << 24;
     const HALF: i32 = 1 << 23;
+
+    #[test]
+    fn lerp_known_values() {
+        // Q16.16 ends 10 and 20; weight in Q.8.
+        let (a, b) = (q16(10 << 16), q16(20 << 16));
+        let w = |raw| Fx32::<8>::from_raw(raw);
+        for mode in MODES {
+            assert_eq!(a.checked_lerp(b, w(0), mode), Some(a));
+            assert_eq!(a.checked_lerp(b, w(256), mode), Some(b));
+            assert_eq!(a.checked_lerp(b, w(128), mode), Some(q16(15 << 16)));
+            assert_eq!(b.checked_lerp(a, w(64), mode), Some(q16(35 << 15)));
+            assert_eq!(a.checked_lerp(a, w(77), mode), Some(a));
+            // The weight must be in [0, 1].
+            assert_eq!(a.checked_lerp(b, w(-1), mode), None);
+            assert_eq!(a.checked_lerp(b, w(257), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i32::MIN), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i32::MAX), mode), None);
+            // The widest pair of ends never overflows.
+            let (lo, hi) = (q16(i32::MIN), q16(i32::MAX));
+            assert_eq!(lo.checked_lerp(hi, w(256), mode), Some(hi));
+            assert_eq!(hi.checked_lerp(lo, w(256), mode), Some(lo));
+        }
+        // Raw ends 0 and 1, weight 1/4, 1/2, 3/4: 0.25, 0.5, 0.75 of a step.
+        // Columns follow MODES.
+        let (z, one) = (q16(0), q16(1));
+        for (t, want) in [
+            (64, [0, 1, 0, 0, 0, 0]),
+            (128, [0, 1, 0, 1, 0, 1]),
+            (192, [0, 1, 0, 1, 1, 1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    z.checked_lerp(one, w(t), mode),
+                    Some(q16(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // Raw ends 0 and -1: -0.25, -0.5, -0.75 of a step.
+        for (t, want) in [
+            (64, [-1, 0, 0, 0, 0, 0]),
+            (128, [-1, 0, 0, -1, 0, 0]),
+            (192, [-1, 0, 0, -1, -1, -1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    z.checked_lerp(q16(-1), w(t), mode),
+                    Some(q16(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // A weight format with no fractional bit only has 0 and 1.
+        let w0 = |raw| Fx32::<0>::from_raw(raw);
+        assert_eq!(a.checked_lerp(b, w0(0), Floor), Some(a));
+        assert_eq!(a.checked_lerp(b, w0(1), Floor), Some(b));
+        assert_eq!(a.checked_lerp(b, w0(2), Floor), None);
+    }
+
+    #[test]
+    fn interp_known_values() {
+        // x in Q.8 at 0, 1, 4; y in Q16.16 at 0, 3, -3 (raw values).
+        let xs = [
+            Fx32::<8>::from_raw(0),
+            Fx32::from_raw(256),
+            Fx32::from_raw(1024),
+        ];
+        let ys = [q16(0), q16(3), q16(-3)];
+        let at = |x: i32, mode| Fx32::<8>::from_raw(x).checked_interp(&xs, &ys, mode);
+        for mode in MODES {
+            // The points of the table.
+            assert_eq!(at(0, mode), Some(q16(0)));
+            assert_eq!(at(256, mode), Some(q16(3)));
+            assert_eq!(at(1024, mode), Some(q16(-3)));
+            // An exact interior point: the middle of the second segment.
+            assert_eq!(at(640, mode), Some(q16(0)));
+            // Outside: no extrapolation.
+            assert_eq!(at(-1, mode), None);
+            assert_eq!(at(1025, mode), None);
+            assert_eq!(at(i32::MIN, mode), None);
+            assert_eq!(at(i32::MAX, mode), None);
+            // Malformed tables.
+            assert_eq!(
+                Fx32::<8>::from_raw(0).checked_interp(&xs[..0], &ys[..0], mode),
+                None
+            );
+            assert_eq!(
+                Fx32::<8>::from_raw(0).checked_interp(&xs, &ys[..2], mode),
+                None
+            );
+            assert_eq!(
+                Fx32::<8>::from_raw(0).checked_interp(&xs[..2], &ys, mode),
+                None
+            );
+            // One point: only that point is inside.
+            assert_eq!(
+                Fx32::<8>::from_raw(0).checked_interp(&xs[..1], &ys[..1], mode),
+                Some(q16(0))
+            );
+            assert_eq!(
+                Fx32::<8>::from_raw(1).checked_interp(&xs[..1], &ys[..1], mode),
+                None
+            );
+        }
+        // First segment at x = 0.5: 1.5 steps. Second at x = 1 + 1/256:
+        // 3 - 6/768 steps = 2.992, and at x = 4 - 1/256: -2.992. Columns
+        // follow MODES.
+        for (x, want) in [
+            (128, [1, 2, 1, 2, 2, 2]),
+            (257, [2, 3, 2, 3, 3, 3]),
+            (1023, [-3, -2, -2, -3, -3, -3]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(at(x, mode), Some(q16(want)), "{x} {mode:?}");
+            }
+        }
+        // The last segment is used for its right end, and the first for its
+        // left end, with full-range points.
+        let xs = [Fx32::<8>::from_raw(i32::MIN), Fx32::from_raw(i32::MAX)];
+        let ys = [q16(i32::MAX), q16(i32::MIN)];
+        assert_eq!(xs[0].checked_interp(&xs, &ys, Floor), Some(ys[0]));
+        assert_eq!(xs[1].checked_interp(&xs, &ys, Floor), Some(ys[1]));
+        assert_eq!(
+            Fx32::<8>::from_raw(i32::MAX - 1).checked_interp(&xs, &ys, Floor),
+            Some(q16(i32::MIN + 1))
+        );
+        // Repeated points: no panic, and a table value comes back.
+        let xs = [Fx32::<8>::from_raw(5), Fx32::from_raw(5)];
+        let ys = [q16(1), q16(9)];
+        assert_eq!(xs[0].checked_interp(&xs, &ys, Floor), Some(q16(9)));
+        // Points out of order: two adjacent entries that bracket the abscissa.
+        let xs = [
+            Fx32::<8>::from_raw(0),
+            Fx32::from_raw(9),
+            Fx32::from_raw(4),
+            Fx32::from_raw(10),
+        ];
+        let ys = [q16(0), q16(90), q16(40), q16(100)];
+        assert_eq!(
+            Fx32::<8>::from_raw(6).checked_interp(&xs, &ys, Floor),
+            Some(q16(60))
+        );
+        assert_eq!(
+            Fx32::<8>::from_raw(2).checked_interp(&xs, &ys, Floor),
+            Some(q16(20))
+        );
+    }
 
     #[test]
     fn sqrt_known_values() {
