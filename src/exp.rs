@@ -166,12 +166,34 @@ const fn exp2_reduce(neg: bool, mag: u32, mant: u64, shift: u32) -> (i64, u64) {
 }
 
 /// `2^(k + frac / 2^64) * scale`, rounded per `mode`; `None` if the result
-/// is above `i32::MAX`. `scale` is below 2^31. With `exact`, the exponent is
-/// the true one and `frac` is zero: the result is correctly rounded.
-/// Otherwise the exponent is within 2^-57 of the true one, and the result
-/// is faithful: the directed modes round the lower or the upper end of the
-/// error interval.
-const fn exp2_round(k: i64, frac: u64, scale: u32, exact: bool, mode: Rounding) -> Option<i32> {
+/// is above `i32::MAX`. See [`exp2_magnitude`].
+pub(crate) const fn exp2_round(
+    k: i64,
+    frac: u64,
+    scale: u32,
+    exact: bool,
+    mode: Rounding,
+) -> Option<i32> {
+    match exp2_magnitude(k, frac, scale, exact, mode) {
+        Some(r) if r <= i32::MAX as u64 => Some(r as i32),
+        _ => None,
+    }
+}
+
+/// `2^(k + frac / 2^64) * scale`, rounded per `mode`; `None` if the result
+/// does not fit in 64 bits (the caller checks the range). The result is
+/// below 2^32 times the scale.
+/// `scale` is below 2^31. With `exact`, the exponent is the true one and
+/// `frac` is zero: the result is correctly rounded. Otherwise the exponent
+/// is within 66 * 2^-64 of the true one, and the result is faithful: the
+/// directed modes round the lower or the upper end of the error interval.
+pub(crate) const fn exp2_magnitude(
+    k: i64,
+    frac: u64,
+    scale: u32,
+    exact: bool,
+    mode: Rounding,
+) -> Option<u64> {
     if k >= 32 {
         // At least 2^32 * (1 - 2^-30): above the range in every mode.
         return None;
@@ -200,11 +222,7 @@ const fn exp2_round(k: i64, frac: u64, scale: u32, exact: bool, mode: Rounding) 
         _ => wide,
     };
     let r = wide.shr_round((62 - k) as u32, mode);
-    if r.hi == 0 && r.lo <= i32::MAX as u64 {
-        Some(r.lo as i32)
-    } else {
-        None
-    }
+    if r.hi == 0 { Some(r.lo) } else { None }
 }
 
 /// The general path: `2^(raw * c) * scale`, for the constant

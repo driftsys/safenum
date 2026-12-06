@@ -3,7 +3,7 @@
 
 mod common;
 use common::big::{Base, exp_ref, log_ref};
-use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta};
+use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, powi_spec};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
@@ -623,4 +623,40 @@ fn log_small_arguments() {
         dec::<0>(base);
         dec::<2>(base);
     }
+}
+
+/// Every power of every raw value from -120 to 120 with an exponent from
+/// -24 to 24, in four small formats and every mode.
+#[test]
+fn powi_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec(raw, n, 1 << F);
+                for mode in MODES {
+                    let got = Fx32::<F>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx32<{F}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec(raw, n, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec32::<D>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec32<{D}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<5>();
+    dec::<0>();
+    dec::<1>();
 }

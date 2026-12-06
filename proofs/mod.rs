@@ -6,7 +6,9 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::exp::exp2_magnitude;
 use crate::log::{log_round, log2_int};
+use crate::pow::{exponent, log2_wide, pow_u64};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
@@ -1139,4 +1141,111 @@ fn log_round_total() {
     kani::assume(mant >= 1 << 63);
     kani::assume(shift >= 33 && shift <= 65);
     let _ = log_round(log, off, mant, shift, any_mode());
+}
+
+/// The wide logarithm behind the powers never panics, for every magnitude
+/// of a raw value: no overflow in the two reductions, no index out of the
+/// tables. Its result is at most 31, in units of 2^-120. (Its value is
+/// established by the tests.)
+#[kani::proof]
+#[kani::unwind(10)]
+fn pow_log_total() {
+    let a: u32 = kani::any();
+    kani::assume(a >= 1 && a <= 1 << 31);
+    let log = log2_wide(a);
+    assert!(log.hi <= 31 << 56);
+}
+
+/// The exact integer power agrees with repeated multiplication, for every
+/// 8-bit base, alone or times 2^12, and every exponent up to 5: the value
+/// when it fits, `None` when a product overflows.
+#[kani::proof]
+#[kani::unwind(7)]
+fn pow_u64_small_exponents() {
+    let base = (kani::any::<u8>() as u64) << if kani::any() { 12 } else { 0 };
+    let e: u32 = kani::any();
+    kani::assume(e >= 1 && e <= 5);
+    let mut want = Some(1u64);
+    let mut i = 0;
+    while i < e {
+        want = match want {
+            Some(w) => w.checked_mul(base),
+            None => None,
+        };
+        i += 1;
+    }
+    assert!(pow_u64(base, e) == want);
+}
+
+/// The exponent of the approximate path never panics, for every 128-bit
+/// logarithm and every 32-bit multiplier, of either sign: the integer part
+/// is within -257..=256.
+#[kani::proof]
+fn pow_exponent_total() {
+    let d = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let (k, _) = exponent(d, kani::any(), kani::any());
+    assert!(k >= -257 && k <= 256);
+}
+
+/// The rounding of the approximate path never panics, for every exponent
+/// the harness above can produce, every fraction and every mode, at the
+/// largest scales.
+#[kani::proof]
+fn pow_round_total() {
+    let k: i64 = kani::any();
+    kani::assume(k >= -257 && k <= 256);
+    let scale = if kani::any() { 1 << 30 } else { 1_000_000_000 };
+    let _ = exp2_magnitude(k, kani::any(), scale, false, any_mode());
+}
+
+/// The fixed powers, for every mode: `x^0` is one for every raw value;
+/// zero to a positive power is zero and to a negative one `None`, for
+/// every exponent.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi_trivial() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let fx = Fx32::<16>::from_raw(raw);
+    let dec = Dec32::<2>::from_raw(raw);
+    assert!(fx.checked_powi(0, mode).unwrap().raw() == 1 << 16);
+    assert!(dec.checked_powi(0, mode).unwrap().raw() == 100);
+    let n: i32 = kani::any();
+    kani::assume(n != 0);
+    let zero = Dec32::<2>::from_raw(0).checked_powi(n, mode);
+    if n > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else {
+        assert!(zero.is_none());
+    }
+}
+
+/// Small powers never panic and have the sign of the exact result, for
+/// every 8-bit raw value, every exponent from -8 to 8 and every mode, in
+/// one binary and one decimal format; `x^1` is `x`.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi_small_total() {
+    let raw = kani::any::<i8>() as i32;
+    let n = kani::any::<i8>() as i32;
+    kani::assume(n >= -8 && n <= 8);
+    let mode = any_mode();
+    let negative = raw < 0 && n % 2 != 0;
+    let fx = Fx32::<4>::from_raw(raw).checked_powi(n, mode);
+    let dec = Dec32::<1>::from_raw(raw).checked_powi(n, mode);
+    if let Some(r) = fx {
+        assert!(if negative { r.raw() <= 0 } else { r.raw() >= 0 });
+    }
+    if let Some(r) = dec {
+        assert!(if negative { r.raw() <= 0 } else { r.raw() >= 0 });
+    }
+    if n == 1 {
+        assert!(fx.unwrap().raw() == raw && dec.unwrap().raw() == raw);
+    }
+    if raw == 0 && n < 0 {
+        assert!(fx.is_none() && dec.is_none());
+    }
 }
