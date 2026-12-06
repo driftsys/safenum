@@ -134,7 +134,7 @@ between two decimals; convert to `Fx32`.
   `exp_exact_points`, `wide_matches_u128`, `wide_shr_round_spec`; unit tests
   `exp_known_values` and those of `src/exp.rs` and `src/wide.rs`; oracle tests
   `exp_*`; grid test `grid_exp`; exhaustive test `exp_whole_window`.
-- `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log_total`,
-  `log_exact_points`, `log_of_non_positive_is_none`; unit tests
-  `log_known_values` and those of `src/log.rs`; oracle tests `log_*`; grid test
-  `grid_log`; exhaustive test `log_small_arguments`.
+- `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log_kernel_total`,
+  `log_round_total`, `log_exact_points`, `log_of_non_positive_is_none`; unit
+  tests `log_known_values` and those of `src/log.rs`; oracle tests `log_*`; grid
+  test `grid_log`; exhaustive test `log_small_arguments`.

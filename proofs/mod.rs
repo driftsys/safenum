@@ -6,6 +6,7 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::log::{log_round, log2_int};
 use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
@@ -1112,22 +1113,30 @@ fn log_of_non_positive_is_none() {
     assert!(dec.checked_log10(mode).is_none());
 }
 
-/// The three logarithms never panic, for every positive raw argument of
-/// the working formats and every mode. This covers every overflow, shift
-/// and index of the kernel and of the final rounding; the value of the
-/// result is not proved.
+/// The kernel of the logarithms never panics, for every positive raw
+/// value: no overflow in the reduction or in the polynomial, no index out
+/// of the tables. Its result is below 31, in units of 2^-59. (Its value
+/// is established by the tests.)
 #[kani::proof]
 #[kani::unwind(12)]
-fn log_total() {
-    let raw: i32 = kani::any();
-    kani::assume(raw > 0);
-    let mode = any_mode();
-    let fx = Fx32::<30>::from_raw(raw);
-    let dec = Dec32::<9>::from_raw(raw);
-    let _ = fx.checked_ln(mode);
-    let _ = fx.checked_log2(mode);
-    let _ = fx.checked_log10(mode);
-    let _ = dec.checked_ln(mode);
-    let _ = dec.checked_log2(mode);
-    let _ = dec.checked_log10(mode);
+fn log_kernel_total() {
+    let a: u32 = kani::any();
+    kani::assume(a >= 1 && a <= i32::MAX as u32);
+    assert!(log2_int(a) < 31 << 59);
+}
+
+/// The scaling and the rounding of the logarithms never panic, for every
+/// kernel result below 31, every offset below 31, every normalised
+/// constant, every shift the formats use (33 to 65) and every mode. With
+/// `log_kernel_total` this covers the six functions in every format.
+#[kani::proof]
+fn log_round_total() {
+    let log: u64 = kani::any();
+    let off: u64 = kani::any();
+    let mant: u64 = kani::any();
+    let shift: u32 = kani::any();
+    kani::assume(log < 31 << 59 && off < 31 << 59);
+    kani::assume(mant >= 1 << 63);
+    kani::assume(shift >= 33 && shift <= 65);
+    let _ = log_round(log, off, mant, shift, any_mode());
 }

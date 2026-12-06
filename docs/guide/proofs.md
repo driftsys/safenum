@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries fifty-three proof harnesses, run by the Kani model checker
-on every change. This page says what such a proof is, what it rests on, and
-where each one stops. The previous page places the proofs among the other means
-of checking.
+The library carries fifty-four proof harnesses, run by the Kani model checker on
+every change. This page says what such a proof is, what it rests on, and where
+each one stops. The previous page places the proofs among the other means of
+checking.
 
 ## What a Kani proof is
 
@@ -119,15 +119,16 @@ that takes a mode.
 
 ### Wide arithmetic, exponentials and logarithms
 
-| Harness                       | Formats                | Inputs                                         | Property                                                                                                                                                                |
-| ----------------------------- | ---------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wide_matches_u128`           | two-limb helper        | all pairs of 128-bit values, every shift count | addition, subtraction, comparison and both shifts equal native 128-bit arithmetic                                                                                       |
-| `wide_shr_round_spec`         | two-limb helper        | all 128-bit values, shifts 1 to 130            | the rounded shift meets the definition of every mode                                                                                                                    |
-| `exp_exact_points`            | `Fx32<24>`, `Dec32<2>` | every integer argument from -128 to 127        | no panic; `2^n` and decimal `10^n` exact when representable, `None` above the range; `e^0` and `10^0` one.                                                              |
-| `exp_total`                   | `Fx32<24>`, `Dec32<2>` | all `i32`, the three functions                 | no panic anywhere in the reduction, the kernel and the rounding; never negative; zero gives one; `MIN` gives zero or one step; `MAX` gives `None`. **Value not proved** |
-| `log_exact_points`            | `Fx32<16>`, `Dec32<2>` | every power of two and of ten of the formats   | `log2` of a power of two and `log10` of a power of ten are the exact integer, `ln 1` is zero, in every mode                                                             |
-| `log_of_non_positive_is_none` | `Fx32<30>`, `Dec32<9>` | all `i32` up to zero, the three functions      | `None`                                                                                                                                                                  |
-| `log_total`                   | `Fx32<30>`, `Dec32<9>` | all positive `i32`, the three functions        | no panic anywhere in the kernel, the offset and the rounding. **Value not proved.**                                                                                     |
+| Harness                       | Formats                                         | Inputs                                                                              | Property                                                                                                                                                                |
+| ----------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wide_matches_u128`           | two-limb helper                                 | all pairs of 128-bit values, every shift count                                      | addition, subtraction, comparison and both shifts equal native 128-bit arithmetic                                                                                       |
+| `wide_shr_round_spec`         | two-limb helper                                 | all 128-bit values, shifts 1 to 130                                                 | the rounded shift meets the definition of every mode                                                                                                                    |
+| `exp_exact_points`            | `Fx32<24>`, `Dec32<2>`                          | every integer argument from -128 to 127                                             | no panic; `2^n` and decimal `10^n` exact when representable, `None` above the range; `e^0` and `10^0` one.                                                              |
+| `exp_total`                   | `Fx32<24>`, `Dec32<2>`                          | all `i32`, the three functions                                                      | no panic anywhere in the reduction, the kernel and the rounding; never negative; zero gives one; `MIN` gives zero or one step; `MAX` gives `None`. **Value not proved** |
+| `log_exact_points`            | `Fx32<16>`, `Dec32<2>`                          | every power of two and of ten of the formats                                        | `log2` of a power of two and `log10` of a power of ten are the exact integer, `ln 1` is zero, in every mode                                                             |
+| `log_of_non_positive_is_none` | `Fx32<30>`, `Dec32<9>`                          | all `i32` up to zero, the three functions                                           | `None`                                                                                                                                                                  |
+| `log_kernel_total`            | the kernel shared by every format               | all positive `i32`                                                                  | no panic in the reduction, the table lookups and the polynomial; the result is below 31. **Value not proved.**                                                          |
+| `log_round_total`             | the scaling and rounding shared by every format | every kernel result and offset below 31, every normalised constant, shifts 33 to 65 | no panic. With the harness above: no logarithm can panic, in any format                                                                                                 |
 
 ### Conversions
 

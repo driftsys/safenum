@@ -146,7 +146,7 @@ const fn mul62(a: i64, b: i64) -> i64 {
 
 /// `log2(a) * 2^59` for `a` in `1..2^31`: within 1.25 of the true value,
 /// and exact when `a` is a power of two.
-const fn log2_int(a: u32) -> u64 {
+pub(crate) const fn log2_int(a: u32) -> u64 {
     // a = 2^e * m with m in [1, 2).
     let e = a.ilog2();
     if a.is_power_of_two() {
@@ -176,12 +176,11 @@ const fn log2_int(a: u32) -> u64 {
     ((e as u64) << 59) + (frac >> 3)
 }
 
-/// `(log2(a) - off) * mant` as a sign (`true` for negative) and a
-/// magnitude, where `off` is a multiple of 2^-59 and the product is in
+/// `(log - off) * mant` as a sign (`true` for negative) and a
+/// magnitude, where `log` is `log2_int(a)`, `off` is a multiple of 2^-59 and the product is in
 /// units of 2^-59 of the constant: within `LOG_ERR * mant` of the true
 /// value.
-const fn log_wide(a: u32, off: u64, mant: u64) -> (bool, U128) {
-    let log = log2_int(a);
+const fn log_wide(log: u64, off: u64, mant: u64) -> (bool, U128) {
     let neg = log < off;
     let mag = if neg { off - log } else { log - off };
     (neg, U128::mul(mag, mant))
@@ -192,7 +191,19 @@ const fn log_wide(a: u32, off: u64, mant: u64) -> (bool, U128) {
 /// the lower or the upper end of the error interval. `None` if the result
 /// does not fit.
 const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> Option<i32> {
-    let (neg, wide) = log_wide(a, off, mant);
+    log_round(log2_int(a), off, mant, shift, mode)
+}
+
+/// The scaling and the rounding of `log_scaled`, for a logarithm `log` in
+/// units of 2^-59.
+pub(crate) const fn log_round(
+    log: u64,
+    off: u64,
+    mant: u64,
+    shift: u32,
+    mode: Rounding,
+) -> Option<i32> {
+    let (neg, wide) = log_wide(log, off, mant);
     let err = U128::mul(LOG_ERR, mant);
     let n = 59 + shift;
     // The lower end of the interval, as a sign and a magnitude. (An
@@ -517,7 +528,7 @@ mod tests {
                         2 => 3,
                         _ => ((x >> 33) as u32 >> (x % 31) as u32) | 1,
                     };
-                    let (neg, wide) = log_wide(a, LOG2_POW10[d], mant);
+                    let (neg, wide) = log_wide(log2_int(a), LOG2_POW10[d], mant);
                     // The true value of (log2(a) - d log2(10)) * c, and the
                     // computed one, both in steps; then in units of the
                     // constant, 2^-59 * c of a step.

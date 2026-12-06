@@ -71,8 +71,8 @@ Proved for all inputs:
   of every mode, for every value. The exponentials return their exact points for
   every integer argument of the working formats, and cannot panic for any 32-bit
   raw value. The logarithms return their exact points in the working formats,
-  and give `None` for every value up to zero and cannot panic for any positive
-  32-bit raw value at the largest scales.
+  give `None` for every value up to zero at the largest scales, and cannot panic
+  for any raw value in any format.
 
 Not proved, tested only:
 
