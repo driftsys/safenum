@@ -16,6 +16,7 @@
   - [The square root](math/sqrt.md)
   - [Linear interpolation](math/interpolation.md)
   - [Reciprocal and hypotenuse](math/recip-hypot.md)
+  - [The exponentials](math/exp.md)
 
 # Using the library
 

@@ -50,8 +50,10 @@
 
 mod convert;
 mod dec;
+mod exp;
 mod fx;
 mod rounding;
+mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
@@ -61,6 +63,16 @@ pub use rounding::Rounding;
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
 mod proofs;
+
+#[cfg(test)]
+extern crate std;
+
+/// The high-precision reference of the integration tests, shared with the
+/// unit tests of the kernels.
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+#[path = "../tests/common/big.rs"]
+mod big;
 
 /// The examples of the README and of the book, compiled and run as doctests.
 #[cfg(doctest)]
@@ -78,5 +90,6 @@ mod proofs;
 #[doc = include_str!("../docs/math/sqrt.md")]
 #[doc = include_str!("../docs/math/interpolation.md")]
 #[doc = include_str!("../docs/math/recip-hypot.md")]
+#[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;

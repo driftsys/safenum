@@ -3,6 +3,7 @@ use core::fmt;
 use crate::{
     Fx32, Rounding,
     convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
+    exp::{dec_exp, dec_exp2, dec_exp10},
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -219,6 +220,76 @@ impl<const D: u32> Dec32<D> {
             Some(Self(r as i32))
         } else {
             None
+        }
+    }
+
+    /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
+    /// the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-25)` of a step; `Floor` and
+    /// `Trunc` never return a value above the true result, `Ceil` never one
+    /// below, within `(1 + 2^-24)` of a step. `e^0` is exactly one.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let one = Dec32::<6>::ONE;
+    /// // e = 2.718281828...
+    /// assert_eq!(one.checked_exp(Rounding::Floor).unwrap().to_string(), "2.718281");
+    /// assert_eq!(one.checked_exp(Rounding::Ceil).unwrap().to_string(), "2.718282");
+    /// assert_eq!(Dec32::<6>::ZERO.checked_exp(Rounding::Ceil), Some(one));
+    /// assert_eq!(Dec32::<6>::MAX.checked_exp(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of two `2^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For an integer argument the result is the exact power, rounded
+    /// once.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<3>>().unwrap();
+    /// assert_eq!(d("10").checked_exp2(Rounding::Floor), Some(d("1024")));
+    /// assert_eq!(d("-3").checked_exp2(Rounding::Floor), Some(d("0.125")));
+    /// // 2^-4 = 0.0625
+    /// assert_eq!(d("-4").checked_exp2(Rounding::NearestTiesEven), Some(d("0.062")));
+    /// // 2^0.5 = 1.41421356...
+    /// assert_eq!(d("0.5").checked_exp2(Rounding::Ceil), Some(d("1.415")));
+    /// ```
+    pub const fn checked_exp2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp2(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of ten `10^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For an integer argument the result is exact whenever it is
+    /// representable.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<3>>().unwrap();
+    /// assert_eq!(d("2").checked_exp10(Rounding::Ceil), Some(d("100")));
+    /// assert_eq!(d("-3").checked_exp10(Rounding::Ceil), Some(d("0.001")));
+    /// // 10^0.5 = 3.16227766...
+    /// assert_eq!(d("0.5").checked_exp10(Rounding::Floor), Some(d("3.162")));
+    /// assert_eq!(d("7").checked_exp10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp10(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
         }
     }
 
@@ -1626,6 +1697,604 @@ mod tests {
             let (zero, nine) = (Dec32::<0>::from_raw(raw), Dec32::<9>::from_raw(raw));
             assert_eq!(Dec32::parse(&format!("{zero}")), Ok(zero));
             assert_eq!(Dec32::parse(&format!("{nine}")), Ok(nine));
+        }
+    }
+
+    /// Values from an independent high-precision computation, one column
+    /// per mode in the order of `MODES`. None of these results is within
+    /// 2^-18 of a rounding boundary, except the exact ones.
+    #[test]
+    fn exp_known_values() {
+        macro_rules! table {
+            ($t:ty, $f:ident, $rows:expr) => {
+                for (raw, want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(raw).$f(mode).map(|x| x.raw());
+                        assert_eq!(got, w, "{} {} {:?}", stringify!($t::$f), raw, mode);
+                    }
+                }
+            };
+        }
+        table!(
+            Dec32<4>,
+            checked_exp,
+            [
+                (
+                    1,
+                    [
+                        Some(10_001),
+                        Some(10_002),
+                        Some(10_001),
+                        Some(10_001),
+                        Some(10_001),
+                        Some(10_001)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(9_999),
+                        Some(10_000),
+                        Some(9_999),
+                        Some(9_999),
+                        Some(9_999),
+                        Some(9_999)
+                    ]
+                ),
+                (
+                    10_000,
+                    [
+                        Some(27_182),
+                        Some(27_183),
+                        Some(27_182),
+                        Some(27_183),
+                        Some(27_183),
+                        Some(27_183)
+                    ]
+                ),
+                (
+                    -10_000,
+                    [
+                        Some(3_678),
+                        Some(3_679),
+                        Some(3_678),
+                        Some(3_679),
+                        Some(3_679),
+                        Some(3_679)
+                    ]
+                ),
+                (
+                    5_000,
+                    [
+                        Some(16_487),
+                        Some(16_488),
+                        Some(16_487),
+                        Some(16_487),
+                        Some(16_487),
+                        Some(16_487)
+                    ]
+                ),
+                (
+                    100_000,
+                    [
+                        Some(220_264_657),
+                        Some(220_264_658),
+                        Some(220_264_657),
+                        Some(220_264_658),
+                        Some(220_264_658),
+                        Some(220_264_658)
+                    ]
+                ),
+                (
+                    -100_000,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (122_776, [None, None, None, None, None, None]),
+                (122_777, [None, None, None, None, None, None]),
+                (
+                    -99_035,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    31_416,
+                    [
+                        Some(231_408),
+                        Some(231_409),
+                        Some(231_408),
+                        Some(231_409),
+                        Some(231_409),
+                        Some(231_409)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<4>,
+            checked_exp2,
+            [
+                (
+                    1,
+                    [
+                        Some(10_000),
+                        Some(10_001),
+                        Some(10_000),
+                        Some(10_001),
+                        Some(10_001),
+                        Some(10_001)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(9_999),
+                        Some(10_000),
+                        Some(9_999),
+                        Some(9_999),
+                        Some(9_999),
+                        Some(9_999)
+                    ]
+                ),
+                (
+                    5_000,
+                    [
+                        Some(14_142),
+                        Some(14_143),
+                        Some(14_142),
+                        Some(14_142),
+                        Some(14_142),
+                        Some(14_142)
+                    ]
+                ),
+                (
+                    -5_000,
+                    [
+                        Some(7_071),
+                        Some(7_072),
+                        Some(7_071),
+                        Some(7_071),
+                        Some(7_071),
+                        Some(7_071)
+                    ]
+                ),
+                (
+                    170_000,
+                    [
+                        Some(1_310_720_000),
+                        Some(1_310_720_000),
+                        Some(1_310_720_000),
+                        Some(1_310_720_000),
+                        Some(1_310_720_000),
+                        Some(1_310_720_000)
+                    ]
+                ),
+                (177_123, [None, None, None, None, None, None]),
+                (177_124, [None, None, None, None, None, None]),
+                (
+                    -40_000,
+                    [
+                        Some(625),
+                        Some(625),
+                        Some(625),
+                        Some(625),
+                        Some(625),
+                        Some(625)
+                    ]
+                ),
+                (
+                    -50_000,
+                    [
+                        Some(312),
+                        Some(313),
+                        Some(312),
+                        Some(313),
+                        Some(312),
+                        Some(313)
+                    ]
+                ),
+                (
+                    -140_000,
+                    [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    -150_000,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    12_345,
+                    [
+                        Some(23_529),
+                        Some(23_530),
+                        Some(23_529),
+                        Some(23_530),
+                        Some(23_530),
+                        Some(23_530)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<4>,
+            checked_exp10,
+            [
+                (
+                    1,
+                    [
+                        Some(10_002),
+                        Some(10_003),
+                        Some(10_002),
+                        Some(10_002),
+                        Some(10_002),
+                        Some(10_002)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(9_997),
+                        Some(9_998),
+                        Some(9_997),
+                        Some(9_998),
+                        Some(9_998),
+                        Some(9_998)
+                    ]
+                ),
+                (
+                    5_000,
+                    [
+                        Some(31_622),
+                        Some(31_623),
+                        Some(31_622),
+                        Some(31_623),
+                        Some(31_623),
+                        Some(31_623)
+                    ]
+                ),
+                (
+                    -10_000,
+                    [
+                        Some(1_000),
+                        Some(1_000),
+                        Some(1_000),
+                        Some(1_000),
+                        Some(1_000),
+                        Some(1_000)
+                    ]
+                ),
+                (
+                    -50_000,
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    50_000,
+                    [
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000)
+                    ]
+                ),
+                (
+                    53_318,
+                    [
+                        Some(2_146_841_589),
+                        Some(2_146_841_590),
+                        Some(2_146_841_589),
+                        Some(2_146_841_589),
+                        Some(2_146_841_589),
+                        Some(2_146_841_589)
+                    ]
+                ),
+                (
+                    53_319,
+                    [
+                        Some(2_147_335_974),
+                        Some(2_147_335_975),
+                        Some(2_147_335_974),
+                        Some(2_147_335_975),
+                        Some(2_147_335_975),
+                        Some(2_147_335_975)
+                    ]
+                ),
+                (60_000, [None, None, None, None, None, None]),
+                (
+                    -12_345,
+                    [
+                        Some(582),
+                        Some(583),
+                        Some(582),
+                        Some(583),
+                        Some(583),
+                        Some(583)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Dec32<9>,
+            checked_exp,
+            [
+                (
+                    500_000_000,
+                    [
+                        Some(1_648_721_270),
+                        Some(1_648_721_271),
+                        Some(1_648_721_270),
+                        Some(1_648_721_271),
+                        Some(1_648_721_271),
+                        Some(1_648_721_271)
+                    ]
+                ),
+                (
+                    -1_000_000_000,
+                    [
+                        Some(367_879_441),
+                        Some(367_879_442),
+                        Some(367_879_441),
+                        Some(367_879_441),
+                        Some(367_879_441),
+                        Some(367_879_441)
+                    ]
+                ),
+                (
+                    764_204_094,
+                    [
+                        Some(2_147_284_657),
+                        Some(2_147_284_658),
+                        Some(2_147_284_657),
+                        Some(2_147_284_658),
+                        Some(2_147_284_658),
+                        Some(2_147_284_658)
+                    ]
+                ),
+                (
+                    764_204_095,
+                    [
+                        Some(2_147_284_659),
+                        Some(2_147_284_660),
+                        Some(2_147_284_659),
+                        Some(2_147_284_660),
+                        Some(2_147_284_660),
+                        Some(2_147_284_660)
+                    ]
+                ),
+                (
+                    -2_147_483_648,
+                    [
+                        Some(116_777_642),
+                        Some(116_777_643),
+                        Some(116_777_642),
+                        Some(116_777_642),
+                        Some(116_777_642),
+                        Some(116_777_642)
+                    ]
+                ),
+                (2_147_483_647, [None, None, None, None, None, None]),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_exp,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (1, [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]),
+                (-1, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (2, [Some(7), Some(8), Some(7), Some(7), Some(7), Some(7)]),
+                (
+                    9,
+                    [
+                        Some(8_103),
+                        Some(8_104),
+                        Some(8_103),
+                        Some(8_103),
+                        Some(8_103),
+                        Some(8_103)
+                    ]
+                ),
+                (
+                    10,
+                    [
+                        Some(22_026),
+                        Some(22_027),
+                        Some(22_026),
+                        Some(22_026),
+                        Some(22_026),
+                        Some(22_026)
+                    ]
+                ),
+                (
+                    21,
+                    [
+                        Some(1_318_815_734),
+                        Some(1_318_815_735),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734)
+                    ]
+                ),
+                (22, [None, None, None, None, None, None]),
+                (30, [None, None, None, None, None, None]),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_exp2,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (1, [Some(2), Some(2), Some(2), Some(2), Some(2), Some(2)]),
+                (-1, [Some(0), Some(1), Some(0), Some(1), Some(0), Some(1)]),
+                (2, [Some(4), Some(4), Some(4), Some(4), Some(4), Some(4)]),
+                (
+                    9,
+                    [
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512)
+                    ]
+                ),
+                (
+                    10,
+                    [
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024)
+                    ]
+                ),
+                (
+                    21,
+                    [
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152)
+                    ]
+                ),
+                (
+                    22,
+                    [
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304)
+                    ]
+                ),
+                (
+                    30,
+                    [
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824)
+                    ]
+                ),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (-31, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        table!(
+            Dec32<0>,
+            checked_exp10,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (
+                    1,
+                    [Some(10), Some(10), Some(10), Some(10), Some(10), Some(10)]
+                ),
+                (-1, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (
+                    2,
+                    [
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100)
+                    ]
+                ),
+                (
+                    9,
+                    [
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000)
+                    ]
+                ),
+                (10, [None, None, None, None, None, None]),
+                (21, [None, None, None, None, None, None]),
+                (22, [None, None, None, None, None, None]),
+                (30, [None, None, None, None, None, None]),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        // e^x for x one step from zero in Dec32<9> is 10^9 ± 1 + 5e-10: the
+        // true value is closer to a representable value than the error
+        // bound, so a directed mode steps one value outward.
+        let one = 1_000_000_000;
+        table!(
+            Dec32<9>,
+            checked_exp,
+            [
+                (
+                    1,
+                    [
+                        Some(one),
+                        Some(one + 2),
+                        Some(one),
+                        Some(one + 1),
+                        Some(one + 1),
+                        Some(one + 1)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(one - 2),
+                        Some(one),
+                        Some(one - 2),
+                        Some(one - 1),
+                        Some(one - 1),
+                        Some(one - 1)
+                    ]
+                ),
+            ]
+        );
+        for mode in MODES {
+            // Exact points.
+            assert_eq!(Dec32::<4>::ZERO.checked_exp(mode), Some(Dec32::<4>::ONE));
+            assert_eq!(Dec32::<4>::ZERO.checked_exp2(mode), Some(Dec32::<4>::ONE));
+            assert_eq!(Dec32::<4>::ZERO.checked_exp10(mode), Some(Dec32::<4>::ONE));
+            assert_eq!(
+                Dec32::<4>::from_raw(-40_000).checked_exp2(mode),
+                Some(Dec32::from_raw(625))
+            );
+            assert_eq!(
+                Dec32::<4>::from_raw(-40_000).checked_exp10(mode),
+                Some(Dec32::from_raw(1))
+            );
+            assert_eq!(
+                Dec32::<4>::from_raw(50_000).checked_exp10(mode),
+                Some(Dec32::from_raw(one))
+            );
+            assert_eq!(Dec32::<4>::from_raw(60_000).checked_exp10(mode), None);
+            assert_eq!(Dec32::<9>::ZERO.checked_exp(mode), Some(Dec32::<9>::ONE));
+            assert_eq!(
+                Dec32::<0>::from_raw(30).checked_exp2(mode),
+                Some(Dec32::from_raw(1 << 30))
+            );
+            assert_eq!(
+                Dec32::<0>::from_raw(9).checked_exp10(mode),
+                Some(Dec32::from_raw(one))
+            );
+            // Far below and far above the range.
+            let zero_or_one = Some(Dec32::<4>::from_raw((mode == Ceil) as i32));
+            assert_eq!(Dec32::<4>::MIN.checked_exp(mode), zero_or_one);
+            assert_eq!(Dec32::<4>::MIN.checked_exp2(mode), zero_or_one);
+            assert_eq!(Dec32::<4>::MIN.checked_exp10(mode), zero_or_one);
+            assert_eq!(Dec32::<4>::MAX.checked_exp(mode), None);
+            assert_eq!(Dec32::<4>::MAX.checked_exp2(mode), None);
+            assert_eq!(Dec32::<4>::MAX.checked_exp10(mode), None);
         }
     }
 }

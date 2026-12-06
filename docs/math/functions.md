@@ -9,7 +9,9 @@ is built and checked against it, and gets a page that derives its own error.
 > **Status.** No function of this chapter is in release 0.1. The algebraic ones
 > are written: the [square root](sqrt.md),
 > [linear interpolation](interpolation.md), and the
-> [reciprocal and hypotenuse](recip-hypot.md). The faithful ones are not.
+> [reciprocal and hypotenuse](recip-hypot.md). Of the faithful ones, the
+> [exponentials](exp.md) are written; the logarithms, the powers and the
+> trigonometric functions are not.
 
 ## Notation
 
@@ -95,8 +97,9 @@ it has been established for that function.
 - **A fixed sequence of steps.** No loop runs until convergence and there is no
   retry at a higher precision. The number of iterations of every loop is a
   constant of the function.
-- **64-bit intermediates.** Every intermediate fits a 64-bit integer, as in the
-  rest of the library.
+- **64-bit intermediates.** Every operation is on integers of at most 64 bits,
+  as in the rest of the library. Where a kernel needs a wider value, it holds it
+  as two 64-bit halves and builds the product from 32-bit pieces.
 - **No division in transcendental kernels.** They evaluate polynomials by
   multiplication and shift, with small constant tables.
 
