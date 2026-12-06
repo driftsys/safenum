@@ -144,8 +144,8 @@ u \\) in steps.
 **The table.** An entry is rounded to \\( 2^{-64} \\): half a unit of the table
 is \\( S / 8 \\) units. The product by the scale is exact and its shift
 truncates less than one unit. The code takes \\( \lfloor S / 8 \rfloor + 2 \\)
-units on each side. For \\( i = 0 \\) the entry is zero and nothing is added: \\(
-\varphi \\) is the interval of step 4 alone.
+units on each side. For \\( i = 0 \\) the entry is zero and nothing is added:
+\\( \varphi \\) is the interval of step 4 alone.
 
 **The quarter turn.** \\( \pi / 2 \\) is stored on 128 bits, rounded down, and
 its product by the scale is truncated: \\( S \pi / 2 \\) is above the computed
@@ -165,14 +165,14 @@ The interval is twice as wide, within \\( 2\eta \\). Since the true magnitude is
 inside the interval, a directed mode never returns a value on the wrong side.
 
 **The sign and the range.** The kernel works on magnitudes, and the sign of \\(
-y \\) is applied last: the result cannot have the opposite sign. For `atan`,
-the angle is below \\( \pi / 2 \\), at most \\( 1.58 \cdot 10^9 \\) steps,
-which fits. Its magnitude is at most that of the raw argument \\( a \\): for
-\\( \lvert a \rvert < S / 128 \\) the upper end of the interval is at most
-the exact quotient, \\( \lvert a \rvert \\) steps; beyond, up to one, \\(
-\arctan x \\) is below \\( x \\) by more than \\( x^3 / 8 \\), which is
-\\( 2^{-17} \\) step at least in every format, far more than the width of the
-interval; and above one it is below \\( \pi / 2 \\).
+y \\) is applied last: the result cannot have the opposite sign. For `atan`, the
+angle is below \\( \pi / 2 \\), at most \\( 1.58 \cdot 10^9 \\) steps, which
+fits. Its magnitude is at most that of the raw argument \\( a \\): for \\(
+\lvert a \rvert < S / 128 \\) the upper end of the interval is at most the exact
+quotient, \\( \lvert a \rvert \\) steps; beyond, up to one, \\( \arctan x \\) is
+below \\( x \\) by more than \\( x^3 / 8 \\), which is \\( 2^{-17} \\) step at
+least in every format, far more than the width of the interval; and above one it
+is below \\( \pi / 2 \\).
 
 ## Directed modes near a representable value
 
@@ -196,10 +196,10 @@ Against a reference computed with 256 fractional bits, on the sample of the unit
 test (another sample can give a slightly different worst case, within the
 derived bound):
 
-| Quantity                                     | Derived bound                         | Measured worst case | Sample                                                                                             |
-| -------------------------------------------- | ------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
-| Middle of the interval, scales below 2^20    | \\( S / 8 + S / 128 + 520 \\) units   | 98.5 % of the bound | every format: the axes, the diagonals, the ends of the range, the ends of the 64 table intervals,  |
-| Middle of the interval, scales from 2^20     | the same                              | 93.5 % of the bound | and 180 random points                                                                              |
+| Quantity                                  | Derived bound                       | Measured worst case | Sample                                                                                            |
+| ----------------------------------------- | ----------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------- |
+| Middle of the interval, scales below 2^20 | \\( S / 8 + S / 128 + 520 \\) units | 98.5 % of the bound | every format: the axes, the diagonals, the ends of the range, the ends of the 64 table intervals, |
+| Middle of the interval, scales from 2^20  | the same                            | 93.5 % of the bound | and 180 random points                                                                             |
 
 In the coarse formats the bound is the last bit of the quotient, \\( 2^{-52} \\)
 step, and the middle of the interval is half of it away when the quotient ends
@@ -231,8 +231,8 @@ Monotonicity is not claimed for these functions.
   intervals.
 - Oracle tests `atan_*`: random points in six formats of each type, small
   coordinates, multiples of a common factor; the faithful bound is checked
-  against the reference, with the symmetry, the common factor and `atan`
-  against `checked_atan2`.
+  against the reference, with the symmetry, the common factor and `atan` against
+  `checked_atan2`.
 - Grid test `grid_atan`: every `F` and every `D`, every mode; the six results of
   one point checked against each other.
 - Exhaustive test `atan2_small_arguments`: every pair of coordinates up to 48 in

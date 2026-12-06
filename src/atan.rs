@@ -194,7 +194,11 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let wide = match mode {
         Rounding::Floor | Rounding::Trunc => low,
         Rounding::Ceil => high,
-        _ => low.add(high).shr(1),
+        // The middle of the interval; the tie rule is applied to the
+        // magnitude. No true result is a tie.
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            low.add(high).shr(1)
+        }
     };
     // At most pi * 2^30 steps.
     let r = wide.shr_round(62, mode).lo as i64;

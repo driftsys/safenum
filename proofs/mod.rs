@@ -1483,6 +1483,7 @@ fn trig_small_total() {
         dec_sin_cos(raw, 0, cosine, mode)
     };
     assert!(r >= -1 && r <= 1);
+}
 
 /// The fixed cases of the arctangent, in the working formats and every
 /// mode: `None` at the origin, and zero for every point of the positive
