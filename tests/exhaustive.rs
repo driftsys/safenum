@@ -731,7 +731,7 @@ fn pow_small_arguments() {
 
 /// Every small coding against every raw integer of a 10-bit window and
 /// every value around it: exact decoding, the rounded quotient in the six
-/// modes, and the three answers of a signal with reserved codes.
+/// modes, and the four answers of a signal with reserved codes.
 #[test]
 fn signal_small_codings() {
     for f in (-8i32..=8).filter(|f| *f != 0) {
@@ -742,7 +742,7 @@ fn signal_small_codings() {
                 raw_min: -100,
                 raw_max: 250,
                 not_available: Some(255),
-                error: Some(-100),
+                error: Some(-50),
             };
             for raw in -512i64..=511 {
                 let want = raw as i128 * f as i128 + o as i128;
@@ -751,8 +751,8 @@ fn signal_small_codings() {
                 let signal = def.decode(raw);
                 match raw {
                     255 => assert_eq!(signal, Signal::NotAvailable),
-                    -100 => assert_eq!(signal, Signal::Error),
-                    -99..=250 => assert_eq!(Some(signal), value.map(Signal::Valid)),
+                    -50 => assert_eq!(signal, Signal::Error),
+                    -100..=250 => assert_eq!(Some(signal), value.map(Signal::Valid)),
                     _ => assert_eq!(signal, Signal::OutOfRange),
                 }
             }
@@ -761,7 +761,7 @@ fn signal_small_codings() {
                     let x = Dec32::<1>::from_raw(v);
                     let want = exact_round((v - o) as i128, f as i128, mode);
                     assert_eq!(coding.encode(x, mode) as i128, want);
-                    let sendable = (-99..=250).contains(&want);
+                    let sendable = (-100..=250).contains(&want) && want != -50;
                     assert_eq!(
                         def.checked_encode(x, mode).map(|q| q as i128),
                         sendable.then_some(want)

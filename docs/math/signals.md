@@ -57,8 +57,9 @@ A factor of zero would break S2 and make encoding a division by zero:
 \\[ r = \rho\left(\frac{V - O}{F}\right). \\]
 
 It cannot fail: \\( \lvert V - O \rvert \lt 2^{32} \\) is exact in 64 bits, \\(
-F \ne 0 \\), and \\( \lvert r \rvert \lt 2^{32} + 1 \\). A negative \\( F \\) is
-handled by dividing \\( -(V - O) \\) by \\( -F \\), which is the same rational.
+F \ne 0 \\), and \\( \lvert r \rvert \le \lvert V - O \rvert \lt 2^{32} \\). A
+negative \\( F \\) is handled by dividing \\( -(V - O) \\) by \\( -F \\), which
+is the same rational.
 
 **S3 (encoding inverts decoding).** For every raw integer whose value fits and
 every mode, `encode(decode(r)) = r`.
@@ -70,7 +71,10 @@ every mode leaves an integer unchanged ([R1](rounding.md)). ∎
 = r f + o \\). Then \\( \lvert v' - v \rvert \lt \lvert f \rvert \\) for a
 directed mode and \\( \lvert v' - v \rvert \le \lvert f \rvert / 2 \\) for a
 nearest mode, and \\( v' = v \\) exactly when \\( v \\) is on the grid of the
-signal, that is when \\( F \\) divides \\( V - O \\).
+signal, that is when \\( F \\) divides \\( V - O \\). Beside the ends of the
+format \\( v' \\) may be outside it: with \\( f = 3 \\) and no digit, the
+largest value 2 147 483 647 rounds up to a raw integer worth 2 147 483 649,
+which `checked_decode` refuses.
 
 _Proof._ Let \\( q = (V - O) / F \\). Then \\( v' - v = (r - q) f \\), and \\(
 \lvert r - q \rvert \\) is below 1 or at most 1/2 by the definition of the
@@ -93,13 +97,15 @@ itself, whose `None` (the value does not fit `Dec32<D>`) is reported as
 `OutOfRange`. The codes are tested first because they are often outside the
 range (254 and 255 for a byte whose values stop at 250), and sometimes inside.
 
-**S5 (a value is never a code).** `decode` returns `Valid` only for a raw
-integer inside the range that is not a reserved code. `checked_encode` returns
-only such raw integers, and `None` otherwise: rounding can never turn a value
-into "not available" or "error", nor push it out of the range silently.
+**S5 (what is sent can be read).** `decode` returns `Valid` only for a raw
+integer inside the range that is not a reserved code and whose value fits the
+format. `checked_encode(v, mode)` returns the rounded raw integer exactly when
+`decode` reads it back as `Valid`, and `None` otherwise. So rounding can never
+turn a value into "not available" or "error", send it outside the range, or send
+a raw integer the same description cannot read.
 
-_Proof._ Both functions apply the same test to the raw integer, `decode` before
-decoding it and `checked_encode` after the rounded division. ∎
+_Proof._ `checked_encode` passes the rounded raw integer to `decode` and keeps
+it only for the answer `Valid`. ∎
 
 ```rust
 use safenum::{Dec32, Linear, Rounding, Signal, SignalDef};

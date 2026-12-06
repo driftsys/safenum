@@ -684,7 +684,7 @@ macro_rules! signal {
                 #[test]
                 fn def(
                     r in -300i64..600, v in -700i32..1400, f in prop_oneof![1i32..6, -5i32..0],
-                    o in -50i32..50, lo in -10i64..300, len in 0i64..300,
+                    o in -50i32..50, lo in -10i64..300, len in -5i64..300,
                     na in proptest::option::of(-10i64..520), err in proptest::option::of(-10i64..520),
                     m in mode(),
                 ) {
@@ -709,6 +709,23 @@ macro_rules! signal {
                     prop_assert_eq!(sent, sendable.then_some(q));
                     if let Some(q) = sent {
                         prop_assert!(def.decode(q).is_valid());
+                    }
+                }
+
+                /// Any value and coding, a range wider than 32 bits: the
+                /// rounded raw integer is sent only if its own value fits.
+                #[test]
+                fn def_wide(v in raw(), f in factor(), o in raw(), m in mode()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let def = SignalDef {
+                        coding, raw_min: -(1i64 << 33), raw_max: 1i64 << 33, not_available: None, error: None,
+                    };
+                    let q = exact_round((v as i128) - (o as i128), f as i128, m);
+                    let back = fit(q * (f as i128) + (o as i128));
+                    let sent = def.checked_encode(Dec32::from_raw(v), m);
+                    prop_assert_eq!(sent.map(|q| q as i128), back.map(|_| q));
+                    if let Some(sent) = sent {
+                        prop_assert_eq!(def.decode(sent).valid().map(|x| x.raw() as i128), back);
                     }
                 }
             }
