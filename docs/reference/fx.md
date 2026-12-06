@@ -35,6 +35,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `checked_log10(mode)`                 | `log10(x) * 2^F`, faithful; exact for a power of ten                                                                                               | `None` for zero or a negative value, or if the result does not fit                                                 |
 | `checked_powi(n, mode)`               | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
 | `checked_pow(exp, mode)`              | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+| `sin(mode)`, `cos(mode)`              | `sin(x) * 2^F` and `cos(x) * 2^F` for an angle in radians, faithful; `sin(0) = 0` and `cos(0) = 1` exactly; never above one in magnitude           | never: the result always fits                                                                                      |
 | `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                              | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
@@ -131,6 +132,16 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   next value outward when the true result is within the error allowance of a
   representable value; for a square root, `checked_sqrt` is correctly rounded.
   Derivation in [Powers](../math/pow.md#a-fractional-exponent).
+- **`sin`** and **`cos`** take an angle in radians and return a value, not an
+  `Option`. The result is faithful: a nearest mode within `1/2 + 2^-25` of a
+  step, `Floor` never above the true value and `Ceil` never below it, within
+  `1 + 2^-24` of a step. `sin(0) = 0` and `cos(0) = 1` in every mode; no other
+  result is representable. No result is above one in magnitude, the sine is
+  never above its argument in magnitude, and the sign is never the opposite of
+  the true one. The results beside zero are correctly rounded. A directed mode
+  can return the next value outward when the true result is within the error
+  allowance of a representable value. Derivation in
+  [Sine and cosine](../math/trig.md).
 
 ## Checked by
 
@@ -189,3 +200,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `wide_mul_shr_total`, and those of `checked_powi` for the shared stages; unit
   tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
   test `grid_pow`; exhaustive test `pow_small_arguments`.
+- `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
+  `trig_magnitude_total`, `trig_zero`; unit tests `trig_known_values` and those
+  of `src/trig.rs`; oracle tests `trig_*`; grid test `grid_trig`; exhaustive
+  test `trig_small_arguments`.

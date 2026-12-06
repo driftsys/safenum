@@ -3727,6 +3727,25 @@ mod powi_tests {
         );
     }
 
+    /// Documented behaviour: a true result within the allowance of a
+    /// representable value makes a directed mode step outward. Two of the
+    /// eight such positive arguments of `sin` and `cos` in `Fx32<30>`.
+    #[test]
+    fn trig_directed_modes_step_outward_by_chance() {
+        use Rounding::*;
+        let x = Fx32::<30>::from_raw(791_898_973);
+        // 794 722 457.000 000 002 5 steps: just above a value.
+        assert_eq!(x.cos(Floor).raw(), 794_722_456);
+        assert_eq!(x.cos(Trunc).raw(), 794_722_456);
+        assert_eq!(x.cos(Ceil).raw(), 794_722_458);
+        assert_eq!(x.cos(NearestTiesEven).raw(), 794_722_457);
+        let x = Fx32::<30>::from_raw(880_035_395);
+        // 784 766 458.999 999 999 0 steps: just below a value.
+        assert_eq!(x.sin(Floor).raw(), 784_766_458);
+        assert_eq!(x.sin(Ceil).raw(), 784_766_460);
+        assert_eq!(x.sin(NearestTiesEven).raw(), 784_766_459);
+    }
+
     /// The sine and the cosine, each in the six modes, from an independent
     /// computation with 700 bits.
     #[test]
@@ -3735,10 +3754,10 @@ mod powi_tests {
             ($t:ty, $rows:expr) => {
                 for (raw, sin, cos) in $rows {
                     let x = <$t>::from_raw(raw);
-                    for (i, mode) in MODES.into_iter().enumerate() {
+                    for ((mode, s), c) in MODES.into_iter().zip(sin).zip(cos) {
                         assert_eq!(
                             x.sin(mode).raw(),
-                            sin[i],
+                            s,
                             "{} sin {} {:?}",
                             stringify!($t),
                             raw,
@@ -3746,7 +3765,7 @@ mod powi_tests {
                         );
                         assert_eq!(
                             x.cos(mode).raw(),
-                            cos[i],
+                            c,
                             "{} cos {} {:?}",
                             stringify!($t),
                             raw,

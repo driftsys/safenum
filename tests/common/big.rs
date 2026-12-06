@@ -356,7 +356,7 @@ fn atan_inv(n: u64) -> Big {
     let mut k = 0u64;
     while !power.is_zero() {
         let term = power.div_u64(2 * k + 1);
-        if k % 2 == 0 {
+        if k.is_multiple_of(2) {
             plus = plus.add(&term);
         } else {
             minus = minus.add(&term);
@@ -409,7 +409,7 @@ pub fn sin_cos_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) 
     let (sin, cos) = sin_cos_real(&r);
     // cos(x) = sin(x + pi / 2); by quarter turns: sin, cos, -sin, -cos.
     let quarter = (k + cosine as u64) % 4;
-    let magnitude = if quarter % 2 == 0 { sin } else { cos };
+    let magnitude = if quarter.is_multiple_of(2) { sin } else { cos };
     let negative = (quarter >= 2) != (!cosine && raw < 0);
     (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
 }

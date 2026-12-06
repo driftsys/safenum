@@ -3626,10 +3626,10 @@ mod powi_tests {
             ($t:ty, $rows:expr) => {
                 for (raw, sin, cos) in $rows {
                     let x = <$t>::from_raw(raw);
-                    for (i, mode) in MODES.into_iter().enumerate() {
+                    for ((mode, s), c) in MODES.into_iter().zip(sin).zip(cos) {
                         assert_eq!(
                             x.sin(mode).raw(),
-                            sin[i],
+                            s,
                             "{} sin {} {:?}",
                             stringify!($t),
                             raw,
@@ -3637,7 +3637,7 @@ mod powi_tests {
                         );
                         assert_eq!(
                             x.cos(mode).raw(),
-                            cos[i],
+                            c,
                             "{} cos {} {:?}",
                             stringify!($t),
                             raw,

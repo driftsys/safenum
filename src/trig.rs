@@ -61,7 +61,7 @@ const HALF_PI: u64 = 0x6487ed5110b4611a;
 /// `(pi / 2)^(2k) / (2k)! * 2^62`, rounded, for `k` in `1..=10`: the
 /// coefficients of `(1 - cos(pi g / 2)) / g^2` in `g^2`, with alternating
 /// signs.
-const COS_POLY: [u64; 10] = [
+pub(crate) const COS_POLY: [u64; 10] = [
     0x4ef4f326f9177969,
     0x103c1f081b5ac3b3,
     0x0155d3c7e3cbffa0,
@@ -76,7 +76,7 @@ const COS_POLY: [u64; 10] = [
 /// `(pi / 2)^(2k) / (2k + 1)! * 2^62`, rounded, for `k` in `1..=9`: the
 /// coefficients of `(1 - sin(pi g / 2) / (pi g / 2)) / g^2` in `g^2`, with
 /// alternating signs.
-const SIN_POLY: [u64; 9] = [
+pub(crate) const SIN_POLY: [u64; 9] = [
     0x1a51a6625307d323,
     0x033f396805788d8a,
     0x0030d51c8e41b6ce,
@@ -93,6 +93,11 @@ const ZERO: U128 = U128 { hi: 0, lo: 0 };
 /// `a - b`, or zero when `b` is larger.
 const fn sat_sub(a: U128, b: U128) -> U128 {
     if a.lt(b) { ZERO } else { a.sub(b) }
+}
+
+/// `d`, or one unit when `d` is zero.
+const fn least(d: U128) -> U128 {
+    if d.lt(U128::ONE) { U128::ONE } else { d }
 }
 
 /// `c[0] - z (c[1] - z (c[2] - ...))` in units of 2^-62, for `z` in units
@@ -194,16 +199,14 @@ pub(crate) const fn magnitude(
         hi: 0,
         lo: delta.shr(56).lo + 2,
     };
-    let low = sat_sub(delta, err);
-    let low = if low.lt(U128::ONE) { U128::ONE } else { low };
     let base_err = U128 {
         hi: 0,
         lo: base_err,
     };
     (
         sat_sub(base, delta.add(err).add(base_err)),
-        sat_sub(base, delta),
-        sat_sub(base, low).add(base_err),
+        sat_sub(base, least(delta)),
+        sat_sub(base, least(sat_sub(delta, err))).add(base_err),
     )
 }
 
@@ -516,8 +519,8 @@ mod tests {
         // In 65536ths of a unit.
         let worst = worst.low_u128();
         assert!(worst < 32 << 16, "{worst}");
-        // Recorded in the book: one unit.
-        assert!(worst > 1 << 15 && worst < 2 << 16, "{worst}");
+        // Recorded in the book: 1.74 units.
+        assert!(worst > 111_000 && worst < 118_000, "{worst}");
     }
 
     #[test]

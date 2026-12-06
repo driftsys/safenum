@@ -77,7 +77,10 @@ Proved for all inputs:
   multiplication on the exact path for exponents up to 5, and cannot panic on
   the approximate path: its logarithm for any magnitude, its exponent for any
   multiplier, its rounding at the largest scales. The power with a fractional
-  exponent returns its fixed cases for a zero base.
+  exponent returns its fixed cases for a zero base. The sine and the cosine are
+  exact at zero, and their reduction and polynomials cannot panic for any input.
+  Their kernel returns an ordered interval that stays within one, for the
+  arguments of 8 significant bits.
 
 Not proved, tested only:
 
@@ -92,11 +95,12 @@ Not proved, tested only:
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
-  outside its exact points, and of a power on its approximate path. The claim is
-  a bound against a real number, not an integer identity, and the kernels chain
-  nine and eleven 64-bit products. The bound is derived in the text; the tests
-  recompute every constant, assert the measured error against the derived bound,
-  and check results against a 256-bit reference.
+  outside its exact points, of a power on its approximate path, and of a sine or
+  a cosine away from zero. The claim is a bound against a real number, not an
+  integer identity, and the kernels chain nine and eleven 64-bit products. The
+  bound is derived in the text; the tests recompute every constant, assert the
+  measured error against the derived bound, and check results against a 256-bit
+  reference.
 
 ## What is outside the claims
 
