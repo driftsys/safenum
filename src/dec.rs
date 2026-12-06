@@ -5,6 +5,7 @@ use crate::{
     convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
+    pow::dec_powi,
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -361,6 +362,36 @@ impl<const D: u32> Dec32<D> {
     pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match dec_log10(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The integer power `self^n`. `None` if the result does not fit, and
+    /// for zero to a negative power. `x^0` is one, for zero too.
+    ///
+    /// The result is correctly rounded whenever it is a fraction of two
+    /// 63-bit integers, which covers every result that is a value of the
+    /// format. Otherwise it is faithful: a nearest mode is within
+    /// `(1/2 + 2^-25)` of a step of the true value; `Floor` never returns a
+    /// value above it and `Ceil` never one below, within `(1 + 2^-24)` of a
+    /// step.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+    /// assert_eq!(d("1.1").checked_powi(2, Rounding::Floor), Some(d("1.21")));
+    /// assert_eq!(d("-2").checked_powi(3, Rounding::Floor), Some(d("-8")));
+    /// // 4^-1 = 0.25
+    /// assert_eq!(d("4").checked_powi(-1, Rounding::Floor), Some(d("0.25")));
+    /// // 1.05^100 = 131.50125...
+    /// assert_eq!(d("1.05").checked_powi(100, Rounding::Floor), Some(d("131.5012")));
+    /// assert_eq!(d("1.05").checked_powi(100, Rounding::Ceil), Some(d("131.5013")));
+    /// assert_eq!(d("0").checked_powi(-1, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_powi(self, n: i32, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_powi(self.0, n, D as usize, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }

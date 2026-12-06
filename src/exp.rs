@@ -171,7 +171,13 @@ const fn exp2_reduce(neg: bool, mag: u32, mant: u64, shift: u32) -> (i64, u64) {
 /// Otherwise the exponent is within 2^-57 of the true one, and the result
 /// is faithful: the directed modes round the lower or the upper end of the
 /// error interval.
-const fn exp2_round(k: i64, frac: u64, scale: u32, exact: bool, mode: Rounding) -> Option<i32> {
+pub(crate) const fn exp2_round(
+    k: i64,
+    frac: u64,
+    scale: u32,
+    exact: bool,
+    mode: Rounding,
+) -> Option<i32> {
     if k >= 32 {
         // At least 2^32 * (1 - 2^-30): above the range in every mode.
         return None;

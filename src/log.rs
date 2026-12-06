@@ -8,7 +8,7 @@ use crate::convert::{at, fits_i32};
 use crate::wide::U128;
 
 /// `round(2^32 / (1 + (2i + 1) / 64))` for `i` in `0..32`.
-const LOG2_INV: [u32; 32] = [
+pub(crate) const LOG2_INV: [u32; 32] = [
     0xfc0fc0fc, 0xf4898d60, 0xed7303b6, 0xe6c2b448, 0xe070381c, 0xda740da7, 0xd4c77b03, 0xcf6474a9,
     0xca4587e7, 0xc565c87b, 0xc0c0c0c1, 0xbc52640c, 0xb81702e0, 0xb40b40b4, 0xb02c0b03, 0xac769184,
     0xa8e83f57, 0xa57eb503, 0xa237c32b, 0x9f1165e7, 0x9c09c09c, 0x991f1a51, 0x964fda6c, 0x939a85c4,

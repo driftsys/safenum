@@ -3,6 +3,7 @@ use crate::{
     convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round},
     exp::{fx_exp, fx_exp2, fx_exp10},
     log::{fx_ln, fx_log2, fx_log10},
+    pow::fx_powi,
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -503,6 +504,36 @@ impl<const F: u32> Fx32<F> {
     pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match fx_log10(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The integer power `self^n`. `None` if the result does not fit, and
+    /// for zero to a negative power. `x^0` is one, for zero too.
+    ///
+    /// The result is correctly rounded whenever it is a fraction of two
+    /// 63-bit integers, which covers every result that is a value of the
+    /// format. Otherwise it is faithful: a nearest mode is within
+    /// `(1/2 + 2^-25)` of a step of the true value; `Floor` never returns a
+    /// value above it and `Ceil` never one below, within `(1 + 2^-24)` of a
+    /// step.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let q = |i| Fx32::<16>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(-3).checked_powi(3, Rounding::Floor), Some(q(-27)));
+    /// // 2^-2 = 0.25
+    /// assert_eq!(q(2).checked_powi(-2, Rounding::Floor).unwrap().raw(), 1 << 14);
+    /// // 1.5^20 = 3325.2567...
+    /// let x = Fx32::<16>::from_raw(3 << 15);
+    /// assert_eq!(x.checked_powi(20, Rounding::Floor).unwrap().raw(), 217_924_025);
+    /// assert_eq!(q(200).checked_powi(3, Rounding::Floor), None);
+    /// assert_eq!(Fx32::<16>::ZERO.checked_powi(-1, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_powi(self, n: i32, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_powi(self.0, n, F, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }

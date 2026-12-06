@@ -92,6 +92,32 @@ impl U128 {
         }
     }
 
+    /// `floor(self * rhs / 2^n)` modulo 2^128, for `n` in `1..=127`: the
+    /// 256-bit product from four 64-bit by 64-bit products, then the shift.
+    /// The result is exact when it is below 2^128.
+    pub(crate) const fn mul_shr(self, rhs: Self, n: u32) -> Self {
+        let ll = Self::mul(self.lo, rhs.lo);
+        let lh = Self::mul(self.lo, rhs.hi);
+        let hl = Self::mul(self.hi, rhs.lo);
+        let hh = Self::mul(self.hi, rhs.hi);
+        // The product is hh * 2^128 + (lh + hl) * 2^64 + ll.
+        let mid = lh.add(hl);
+        let mid_carry = mid.lt(lh) as u64;
+        let low = ll.add(Self { hi: mid.lo, lo: 0 });
+        let low_carry = low.lt(ll) as u64;
+        let high = hh
+            .add(Self {
+                hi: mid_carry,
+                lo: mid.hi,
+            })
+            .add(Self {
+                hi: 0,
+                lo: low_carry,
+            });
+        // The two parts have no bit in common.
+        high.shl(128 - n).add(low.shr(n))
+    }
+
     /// `self < rhs`.
     pub(crate) const fn lt(self, rhs: Self) -> bool {
         self.hi < rhs.hi || (self.hi == rhs.hi && self.lo < rhs.lo)

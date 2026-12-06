@@ -1,0 +1,798 @@
+//! Integer powers: an exact path when the result is a fraction of two
+//! 63-bit integers, and otherwise `2^(n log2 x)` with a base-2 logarithm
+//! accurate to 2^-100, through the kernel of the exponentials. See
+//! `docs/math/pow.md` for the derivation of the bound.
+
+use crate::Rounding;
+use crate::convert::{at, div_round_pos, fits_i32};
+use crate::exp::exp2_round;
+use crate::log::LOG2_INV;
+use crate::wide::U128;
+
+/// `-log2(LOG2_INV[i] / 2^32) * 2^124`, rounded: the first reduction.
+const WIDE_TABLE1: [U128; 32] = [
+    U128 {
+        hi: 0x005b9e5a187c9d1c,
+        lo: 0x7c7c5a0d7017787e,
+    },
+    U128 {
+        hi: 0x010eb389ee9f55f8,
+        lo: 0xaa18758c8223be8d,
+    },
+    U128 {
+        hi: 0x01bc842405ce1408,
+        lo: 0x1a35152e7af7d78d,
+    },
+    U128 {
+        hi: 0x02655d3c51f86c30,
+        lo: 0x8fdce2606e3e73a2,
+    },
+    U128 {
+        hi: 0x0309857a0751cad6,
+        lo: 0x0d084c621688777b,
+    },
+    U128 {
+        hi: 0x03a93dc98d257f2b,
+        lo: 0x2885f81cac591c28,
+    },
+    U128 {
+        hi: 0x0444c1f6bdc72d56,
+        lo: 0x491e1979f1d08a7a,
+    },
+    U128 {
+        hi: 0x04dc49339b2283b4,
+        lo: 0xc21233b8b3f6a638,
+    },
+    U128 {
+        hi: 0x0570068e76a9fc3f,
+        lo: 0x8ddd48f652afb09e,
+    },
+    U128 {
+        hi: 0x06002958d0b563a1,
+        lo: 0xaf762c98ad0a7db5,
+    },
+    U128 {
+        hi: 0x068cdd82984518ba,
+        lo: 0x2e0757c61e5ae764,
+    },
+    U128 {
+        hi: 0x07164beb43202f50,
+        lo: 0x0340ed50d7beaa04,
+    },
+    U128 {
+        hi: 0x079c9aa8855fd835,
+        lo: 0xad0bacb57e93e4d5,
+    },
+    U128 {
+        hi: 0x081fed45cd3e1410,
+        lo: 0x1cddec87dde9dc2f,
+    },
+    U128 {
+        hi: 0x08a064fd48a6fc26,
+        lo: 0xb0ad198c8131f14c,
+    },
+    U128 {
+        hi: 0x091e20ea1505387a,
+        lo: 0x5a29eb59ee1d2a2a,
+    },
+    U128 {
+        hi: 0x09993e355d8d516e,
+        lo: 0x7021dc952605126e,
+    },
+    U128 {
+        hi: 0x0a11d83f3d6bb2f6,
+        lo: 0xb88d93acc5f4b877,
+    },
+    U128 {
+        hi: 0x0a8808c387937a79,
+        lo: 0x2efd755d962990ef,
+    },
+    U128 {
+        hi: 0x0afbe7fa146dd418,
+        lo: 0x1c626159e638965e,
+    },
+    U128 {
+        hi: 0x0b6d8cb53c7df963,
+        lo: 0x11bbf99fdf2658ce,
+    },
+    U128 {
+        hi: 0x0bdd0c7ca7d9bf4b,
+        lo: 0x765f00ccc12e53cd,
+    },
+    U128 {
+        hi: 0x0c4a7ba584e91a16,
+        lo: 0x8a151e71b76970c8,
+    },
+    U128 {
+        hi: 0x0cb5ed6957cc4f6e,
+        lo: 0x48e8451dcd82ce0d,
+    },
+    U128 {
+        hi: 0x0d1f73f9c9926337,
+        lo: 0x4dac39b0ef523b65,
+    },
+    U128 {
+        hi: 0x0d87209361a333f6,
+        lo: 0x0dcf80a5898fe958,
+    },
+    U128 {
+        hi: 0x0ded038e64b08b50,
+        lo: 0xde32be8edd7cf765,
+    },
+    U128 {
+        hi: 0x0e512c6e46e4e8b6,
+        lo: 0xf1ada1b81a0edfe7,
+    },
+    U128 {
+        hi: 0x0eb3a9f022795762,
+        lo: 0xa6210fa3c5e77d61,
+    },
+    U128 {
+        hi: 0x0f148a17122eeea4,
+        lo: 0xe11dde0d5355777f,
+    },
+    U128 {
+        hi: 0x0f73da38c5a209c6,
+        lo: 0x39a4803fa6ed9419,
+    },
+    U128 {
+        hi: 0x0fd1a708bec3c29d,
+        lo: 0xeee459bd609247f7,
+    },
+];
+/// `round(2^32 / (1 + j / 2048))` for `j` in `-32..=32`: the second reduction.
+const WIDE_INV2: [u64; 65] = [
+    0x104104104,
+    0x103ef3f14,
+    0x103ce4585,
+    0x103ad5452,
+    0x1038c6b78,
+    0x1036b8af5,
+    0x1034ab2c5,
+    0x10329e2e5,
+    0x103091b52,
+    0x102e85c09,
+    0x102c7a506,
+    0x102a6f646,
+    0x102864fc7,
+    0x10265b186,
+    0x102451b7e,
+    0x102248dad,
+    0x102040810,
+    0x101e38aa4,
+    0x101c31565,
+    0x101a2a852,
+    0x101824365,
+    0x10161e69d,
+    0x1014191f6,
+    0x10121456e,
+    0x101010101,
+    0x100e0c4ac,
+    0x100c0906c,
+    0x100a0643f,
+    0x100804020,
+    0x10060240e,
+    0x100401004,
+    0x100200401,
+    0x100000000,
+    0x0ffe00400,
+    0x0ffc00ffc,
+    0x0ffa023f3,
+    0x0ff803fe0,
+    0x0ff6063c2,
+    0x0ff408f94,
+    0x0ff20c355,
+    0x0ff00ff01,
+    0x0fee14295,
+    0x0fec18e0e,
+    0x0fea1e16a,
+    0x0fe823ca5,
+    0x0fe629fbc,
+    0x0fe430aad,
+    0x0fe237d75,
+    0x0fe03f810,
+    0x0fde47a7c,
+    0x0fdc504b5,
+    0x0fda596ba,
+    0x0fd863087,
+    0x0fd66d218,
+    0x0fd477b6d,
+    0x0fd282c80,
+    0x0fd08e550,
+    0x0fce9a5da,
+    0x0fcca6e1a,
+    0x0fcab3e0f,
+    0x0fc8c15b4,
+    0x0fc6cf508,
+    0x0fc4ddc07,
+    0x0fc2ecaaf,
+    0x0fc0fc0fc,
+];
+/// `-log2(WIDE_INV2[j] / 2^32) * 2^124`, rounded, in two's complement.
+const WIDE_TABLE2: [U128; 65] = [
+    U128 {
+        hi: 0xffa2f045e8f47f1d,
+        lo: 0x7971ad00ac231cd7,
+    },
+    U128 {
+        hi: 0xffa5de78c7300639,
+        lo: 0x38e9d5bad2a4600f,
+    },
+    U128 {
+        hi: 0xffa8cc4c5adfa9bc,
+        lo: 0x2a29aa823fbb4831,
+    },
+    U128 {
+        hi: 0xffabb9c0e5694c4d,
+        lo: 0xd185c99907f77042,
+    },
+    U128 {
+        hi: 0xffaea6d67ada5d38,
+        lo: 0xc148731d699587c2,
+    },
+    U128 {
+        hi: 0xffb1938d1892620c,
+        lo: 0xf927c2fd04a5e5fd,
+    },
+    U128 {
+        hi: 0xffb47fe4e99354af,
+        lo: 0x10b2f14fe9b82d73,
+    },
+    U128 {
+        hi: 0xffb76bde023713e0,
+        lo: 0xc456eb0c0ccc68cc,
+    },
+    U128 {
+        hi: 0xffba577876f10221,
+        lo: 0xdd2c93eccd98759f,
+    },
+    U128 {
+        hi: 0xffbd42b45c4e0a4b,
+        lo: 0xd273534749f86cbb,
+    },
+    U128 {
+        hi: 0xffc02d91ddca710b,
+        lo: 0x4c4028a5175ca6d6,
+    },
+    U128 {
+        hi: 0xffc31811102ee7af,
+        lo: 0x20af54a03a212fc0,
+    },
+    U128 {
+        hi: 0xffc60231f182236e,
+        lo: 0x85eb519ce74460d3,
+    },
+    U128 {
+        hi: 0xffc8ebf496b75e63,
+        lo: 0xc5495735dbaf7d1d,
+    },
+    U128 {
+        hi: 0xffcbd559429e20ea,
+        lo: 0x7e3812993e929dfd,
+    },
+    U128 {
+        hi: 0xffcebe5ff389fddf,
+        lo: 0xeb3f42267d0c2f96,
+    },
+    U128 {
+        hi: 0xffd1a708bec3c29d,
+        lo: 0xeee459bd609247f7,
+    },
+    U128 {
+        hi: 0xffd48f53b9ade94c,
+        lo: 0xf9de189c034346fc,
+    },
+    U128 {
+        hi: 0xffd7774110b17f8e,
+        lo: 0x01ef03c9bab9fab5,
+    },
+    U128 {
+        hi: 0xffda5ed0ab8d8501,
+        lo: 0x5e289d74a603d590,
+    },
+    U128 {
+        hi: 0xffdd4602e4c0e3ad,
+        lo: 0xa0eb6b55de05d8f6,
+    },
+    U128 {
+        hi: 0xffe02cd7a43b3199,
+        lo: 0xf1fecea919359807,
+    },
+    U128 {
+        hi: 0xffe3134f16d7f924,
+        lo: 0xbd099c7b6791d5f6,
+    },
+    U128 {
+        hi: 0xffe5f9693ba17814,
+        lo: 0xefaba08df272c358,
+    },
+    U128 {
+        hi: 0xffe8df263fac91e8,
+        lo: 0xbe3c758f43448e26,
+    },
+    U128 {
+        hi: 0xffebc48639327088,
+        lo: 0xc0b6076ad65946ee,
+    },
+    U128 {
+        hi: 0xffeea9893e8612d6,
+        lo: 0x44221e2e80a9bdb5,
+    },
+    U128 {
+        hi: 0xfff18e2f4f0d76fb,
+        lo: 0x3a3864edbdcfa2c5,
+    },
+    U128 {
+        hi: 0xfff47278af5a2489,
+        lo: 0x3fb4dc9c57c6d1ff,
+    },
+    U128 {
+        hi: 0xfff7566547fc1cd9,
+        lo: 0xb596b6d71bb99f49,
+    },
+    U128 {
+        hi: 0xfffa39f55dc43ad5,
+        lo: 0xffadaa0580a4e057,
+    },
+    U128 {
+        hi: 0xfffd1d28d96ac6a5,
+        lo: 0xaf5857252d3129cb,
+    },
+    U128 {
+        hi: 0x0000000000000000,
+        lo: 0x0000000000000000,
+    },
+    U128 {
+        hi: 0x0002e27aba648745,
+        lo: 0xce7fd13b5d7097b0,
+    },
+    U128 {
+        hi: 0x0005c4994de8125c,
+        lo: 0x6d160cd99fc34580,
+    },
+    U128 {
+        hi: 0x0008a65ba393ab33,
+        lo: 0x6672ea51434feb9f,
+    },
+    U128 {
+        hi: 0x000b87c200f68f28,
+        lo: 0xb5e100fbfbeb63ee,
+    },
+    U128 {
+        hi: 0x000e68cc4f4242fa,
+        lo: 0x59723dc0053f8c66,
+    },
+    U128 {
+        hi: 0x0011497ad4459cb3,
+        lo: 0xffa6bb80c5ab60b7,
+    },
+    U128 {
+        hi: 0x001429cd795aad0c,
+        lo: 0x5f50d9797a34bb5d,
+    },
+    U128 {
+        hi: 0x001709c46d63972f,
+        lo: 0xe5ae45b11f330868,
+    },
+    U128 {
+        hi: 0x0019e95fc838df93,
+        lo: 0x2e43a72f0e5ee230,
+    },
+    U128 {
+        hi: 0x001cc89fa1cd24e4,
+        lo: 0xbf74e9d2ca9135e4,
+    },
+    U128 {
+        hi: 0x001fa783faf81fa2,
+        lo: 0xf1ac2bf718908e3e,
+    },
+    U128 {
+        hi: 0x0022860d030feefa,
+        lo: 0xd3cd793eb4bd8adf,
+    },
+    U128 {
+        hi: 0x0025643ad25599ad,
+        lo: 0xcc869b1c613adbc8,
+    },
+    U128 {
+        hi: 0x0028420d69e6a4fa,
+        lo: 0x626ff268abb81bdb,
+    },
+    U128 {
+        hi: 0x002b1f84e22fca18,
+        lo: 0x8754d4d6b177355f,
+    },
+    U128 {
+        hi: 0x002dfca16afb67b6,
+        lo: 0x59da3a2bde4baba8,
+    },
+    U128 {
+        hi: 0x0030d96305acf59b,
+        lo: 0xb8fc9a7ee16bb4f6,
+    },
+    U128 {
+        hi: 0x0033b5c9e2490b53,
+        lo: 0x3e7844653a2d9ac2,
+    },
+    U128 {
+        hi: 0x003691d5eb15bd42,
+        lo: 0x3c7c285d688259fa,
+    },
+    U128 {
+        hi: 0x00396d8750494476,
+        lo: 0xb60a9d5bdb924117,
+    },
+    U128 {
+        hi: 0x003c48de423facee,
+        lo: 0xb2353e493a0e89d3,
+    },
+    U128 {
+        hi: 0x003f23da9427d212,
+        lo: 0xf4731518ff82187c,
+    },
+    U128 {
+        hi: 0x0041fe7ca5361b5a,
+        lo: 0xff305186a8075787,
+    },
+    U128 {
+        hi: 0x0044d8c4601740a7,
+        lo: 0x819424376e586db4,
+    },
+    U128 {
+        hi: 0x0047b2b1de36111a,
+        lo: 0x408ead1020a25a68,
+    },
+    U128 {
+        hi: 0x004a8c4550780538,
+        lo: 0xb19ca741af7ef5e1,
+    },
+    U128 {
+        hi: 0x004d657ea1bef374,
+        lo: 0x25f8524418d46afa,
+    },
+    U128 {
+        hi: 0x00503e5e1a88496e,
+        lo: 0xbec389fd81348ca9,
+    },
+    U128 {
+        hi: 0x005316e3a5df20fd,
+        lo: 0x3312bb3d7069cea8,
+    },
+    U128 {
+        hi: 0x0055ef0f75157157,
+        lo: 0x0bd34146a3ec90b5,
+    },
+    U128 {
+        hi: 0x0058c6e18ac5b9c5,
+        lo: 0x7638bd45594b6c28,
+    },
+    U128 {
+        hi: 0x005b9e5a187c9d1c,
+        lo: 0x7c7c5a0d7017787e,
+    },
+];
+/// `1 / (n ln 2) * 2^124`, rounded, for `n` in `1..=8`.
+const WIDE_POLY: [U128; 8] = [
+    U128 {
+        hi: 0x171547652b82fe17,
+        lo: 0x77d0ffda0d23a7d1,
+    },
+    U128 {
+        hi: 0x0b8aa3b295c17f0b,
+        lo: 0xbbe87fed0691d3e9,
+    },
+    U128 {
+        hi: 0x07b1c2770e80ff5d,
+        lo: 0x27f05548af0be29b,
+    },
+    U128 {
+        hi: 0x05c551d94ae0bf85,
+        lo: 0xddf43ff68348e9f4,
+    },
+    U128 {
+        hi: 0x049ddb143be6ff9e,
+        lo: 0x4b29ccc535d3ee5d,
+    },
+    U128 {
+        hi: 0x03d8e13b87407fae,
+        lo: 0x93f82aa45785f14e,
+    },
+    U128 {
+        hi: 0x034c2ec54f5bdb27,
+        lo: 0xec8b9243b8bbf367,
+    },
+    U128 {
+        hi: 0x02e2a8eca5705fc2,
+        lo: 0xeefa1ffb41a474fa,
+    },
+];
+/// `d * log2(10) * 2^120`, rounded, for `d` in `0..=9`.
+const WIDE_LOG2_POW10: [U128; 10] = [
+    U128 {
+        hi: 0x0000000000000000,
+        lo: 0x0000000000000000,
+    },
+    U128 {
+        hi: 0x035269e12f346e2b,
+        lo: 0xf924afdbfd36bf6d,
+    },
+    U128 {
+        hi: 0x06a4d3c25e68dc57,
+        lo: 0xf2495fb7fa6d7eda,
+    },
+    U128 {
+        hi: 0x09f73da38d9d4a83,
+        lo: 0xeb6e0f93f7a43e48,
+    },
+    U128 {
+        hi: 0x0d49a784bcd1b8af,
+        lo: 0xe492bf6ff4dafdb5,
+    },
+    U128 {
+        hi: 0x109c1165ec0626db,
+        lo: 0xddb76f4bf211bd22,
+    },
+    U128 {
+        hi: 0x13ee7b471b3a9507,
+        lo: 0xd6dc1f27ef487c8f,
+    },
+    U128 {
+        hi: 0x1740e5284a6f0333,
+        lo: 0xd000cf03ec7f3bfc,
+    },
+    U128 {
+        hi: 0x1a934f0979a3715f,
+        lo: 0xc9257edfe9b5fb6a,
+    },
+    U128 {
+        hi: 0x1de5b8eaa8d7df8b,
+        lo: 0xc24a2ebbe6ecbad7,
+    },
+];
+
+/// `10^n` for `n` in `0..=9`.
+const POW10: [u32; 10] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+];
+
+/// `log2(a) * 2^120` for `a` in `1..=2^31`: within 2^-100 of the true
+/// logarithm, and exact when `a` is a power of two.
+pub(crate) const fn log2_wide(a: u32) -> U128 {
+    // a = 2^e * m with m in [1, 2).
+    let e = a.ilog2();
+    let int = U128 {
+        hi: (e as u64) << 56,
+        lo: 0,
+    };
+    if a.is_power_of_two() {
+        return int;
+    }
+    // m * 2^30, and the five bits after its leading one.
+    let m = a << (30 - e);
+    let i = ((m >> 25) & 31) as usize;
+    let (Some(inv1), Some(t1)) = (at(&LOG2_INV, i), at(&WIDE_TABLE1, i)) else {
+        return int;
+    };
+    // First reduction: m * inv1 = 1 + r1 exactly, |r1| < 1/64, in units
+    // of 2^-62.
+    let p1 = m as u64 * inv1 as u64;
+    // Second reduction, by j = round(r1 * 2^11) in -32..=32.
+    let j = (((p1 as i64 - (1 << 62) + (1 << 50)) >> 51) + 32) as usize;
+    let (Some(inv2), Some(t2)) = (at(&WIDE_INV2, j), at(&WIDE_TABLE2, j)) else {
+        return int;
+    };
+    // (1 + r1) * inv2 = 1 + r2 exactly, |r2| < 2^-11.9, in units of 2^-94.
+    let p2 = U128::mul(p1, inv2);
+    let one = U128 { hi: 1 << 30, lo: 0 };
+    let neg = p2.lt(one);
+    // |r2| * 2^124, below 2^113.
+    let r = if neg { one.sub(p2) } else { p2.sub(one) }.shl(30);
+    // log2(1 + r2) = r2 * (q1 - r2 * (q2 - ...)): on magnitudes, each term
+    // is subtracted for a positive r2 and added for a negative one.
+    let mut h = U128 { hi: 0, lo: 0 };
+    let mut n = WIDE_POLY.len();
+    while n > 0 {
+        n -= 1;
+        let Some(q) = at(&WIDE_POLY, n) else {
+            return int;
+        };
+        let t = h.mul_shr(r, 124);
+        h = if neg { q.add(t) } else { q.sub(t) };
+    }
+    let p = h.mul_shr(r, 124);
+    // log2(m) = -log2(inv1) - log2(inv2) + log2(1 + r2), in (0, 1). The
+    // second table is in two's complement: the sums wrap to the value.
+    let sum = t1.add(t2);
+    let frac = if neg { sum.sub(p) } else { sum.add(p) };
+    int.add(frac.shr(4))
+}
+
+/// `base^e` when it fits in 64 bits, for `e >= 1`.
+const fn pow_u64(base: u64, e: u32) -> Option<u64> {
+    if base <= 1 {
+        return Some(base);
+    }
+    // From the leading bit of e down: square, then multiply when the bit
+    // is set.
+    let mut result = 1u64;
+    let mut bit = 32 - e.leading_zeros();
+    while bit > 0 {
+        bit -= 1;
+        result = match result.checked_mul(result) {
+            Some(v) => v,
+            None => return None,
+        };
+        if (e >> bit) & 1 == 1 {
+            result = match result.checked_mul(base) {
+                Some(v) => v,
+                None => return None,
+            };
+        }
+    }
+    Some(result)
+}
+
+/// The scale of a format: `2^f`, or `10^d` with its count of twos and
+/// fives.
+#[derive(Clone, Copy)]
+struct Scale {
+    /// The scale itself.
+    value: u32,
+    /// The power of two in the scale.
+    twos: u32,
+    /// The power of five in the scale.
+    fives: u32,
+    /// `log2(value) * 2^120`.
+    log: U128,
+}
+
+/// The greatest common divisor of `v` and the scale, for `v >= 1`.
+const fn common(v: u64, scale: Scale) -> u64 {
+    let twos = if v.trailing_zeros() < scale.twos {
+        v.trailing_zeros()
+    } else {
+        scale.twos
+    };
+    let mut g = 1u64 << twos;
+    let mut rest = v;
+    let mut k = scale.fives;
+    while k > 0 {
+        k -= 1;
+        if !rest.is_multiple_of(5) {
+            break;
+        }
+        rest /= 5;
+        g *= 5;
+    }
+    g
+}
+
+/// `x^n` in steps of the format, for `x = raw / scale`.
+const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
+    if n == 0 {
+        // x^0 = 1, for zero too.
+        return Some(scale.value as i32);
+    }
+    if raw == 0 {
+        return if n > 0 { Some(0) } else { None };
+    }
+    let a = raw.unsigned_abs();
+    let e = n.unsigned_abs();
+    let negative = raw < 0 && n & 1 == 1;
+    // x = p / q in lowest terms, and |x|^n = (u / v)^e.
+    let g = common(a as u64, scale);
+    let (p, q) = (a as u64 / g, scale.value as u64 / g);
+    let (u, v) = if n > 0 { (p, q) } else { (q, p) };
+    if let Some(r) = powi_exact(u, v, e, negative, scale, mode) {
+        return r;
+    }
+    // Not a fraction of two 63-bit integers: then the result is neither a
+    // value of the format nor halfway between two, or it is out of range.
+    let log = log2_wide(a);
+    let below_one = log.lt(scale.log);
+    let d = if below_one {
+        scale.log.sub(log)
+    } else {
+        log.sub(scale.log)
+    };
+    // e * |log2 x|, in units of 2^-120; anything from 2^8 up is out of
+    // range on one side or the other.
+    let high = U128::mul(d.hi, e as u64);
+    let low = U128::mul(d.lo, e as u64);
+    let (top, carry) = high.lo.overflowing_add(low.hi);
+    let (int, frac) = if high.hi != 0 || carry {
+        (256, 0)
+    } else {
+        ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
+    };
+    let (k, frac) = if below_one == (n > 0) {
+        // A negative exponent: -(int + frac) = -(int + 1) + (1 - frac).
+        if frac == 0 {
+            (-int, 0)
+        } else {
+            (-int - 1, frac.wrapping_neg())
+        }
+    } else {
+        (int, frac)
+    };
+    // The magnitude, rounded the other way for a negative result. (A tie
+    // cannot reach this path, so the nearest modes need no mirror.)
+    let mode = match (negative, mode) {
+        (true, Rounding::Floor) => Rounding::Ceil,
+        (true, Rounding::Ceil) => Rounding::Floor,
+        (_, m) => m,
+    };
+    match exp2_round(k, frac, scale.value, false, mode) {
+        Some(r) if negative => Some(-r),
+        r => r,
+    }
+}
+
+/// `scale * (u / v)^e` rounded per `mode`, when it is a fraction of two
+/// 63-bit integers: `Some(None)` if the rounded value does not fit, and
+/// `None` if the fraction is not that small.
+const fn powi_exact(
+    u: u64,
+    v: u64,
+    e: u32,
+    negative: bool,
+    scale: Scale,
+    mode: Rounding,
+) -> Option<Option<i32>> {
+    let Some(den) = pow_u64(v, e) else {
+        return None;
+    };
+    let Some(num) = pow_u64(u, e) else {
+        return None;
+    };
+    // u and v have no common factor: the fraction is reduced by the
+    // common divisor of the scale and the denominator.
+    let g = common(den, scale);
+    let Some(num) = num.checked_mul(scale.value as u64 / g) else {
+        return None;
+    };
+    let den = den / g;
+    if num > i64::MAX as u64 || den > i64::MAX as u64 {
+        return None;
+    }
+    let num = if negative { -(num as i64) } else { num as i64 };
+    let r = div_round_pos(num, den as i64, mode);
+    Some(if fits_i32(r) { Some(r as i32) } else { None })
+}
+
+/// `x^n` for `x = raw / 2^f`, as a raw value of the same format.
+pub(crate) const fn fx_powi(raw: i32, n: i32, f: u32, mode: Rounding) -> Option<i32> {
+    let scale = Scale {
+        value: 1 << f,
+        twos: f,
+        fives: 0,
+        log: U128 {
+            hi: (f as u64) << 56,
+            lo: 0,
+        },
+    };
+    powi(raw, n, scale, mode)
+}
+
+/// `x^n` for `x = raw / 10^d`.
+pub(crate) const fn dec_powi(raw: i32, n: i32, d: usize, mode: Rounding) -> Option<i32> {
+    let (Some(value), Some(log)) = (at(&POW10, d), at(&WIDE_LOG2_POW10, d)) else {
+        return None;
+    };
+    let scale = Scale {
+        value,
+        twos: d as u32,
+        fives: d as u32,
+        log,
+    };
+    powi(raw, n, scale, mode)
+}

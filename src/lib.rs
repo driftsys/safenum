@@ -53,6 +53,7 @@ mod dec;
 mod exp;
 mod fx;
 mod log;
+mod pow;
 mod rounding;
 mod wide;
 
