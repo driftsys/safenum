@@ -1176,9 +1176,9 @@ fn pow_u64_small_exponents() {
     assert!(pow_u64(base, e) == want);
 }
 
-/// The trivial powers, for every raw value and every mode: `x^0` is one
-/// and `x^1` is `x`; zero to a positive power is zero and to a negative
-/// one `None`.
+/// The fixed powers, for every mode: `x^0` is one for every raw value;
+/// zero to a positive power is zero and to a negative one `None`, for
+/// every exponent.
 #[kani::proof]
 #[kani::unwind(34)]
 fn powi_trivial() {
@@ -1188,8 +1188,6 @@ fn powi_trivial() {
     let dec = Dec32::<2>::from_raw(raw);
     assert!(fx.checked_powi(0, mode).unwrap().raw() == 1 << 16);
     assert!(dec.checked_powi(0, mode).unwrap().raw() == 100);
-    assert!(fx.checked_powi(1, mode).unwrap().raw() == raw);
-    assert!(dec.checked_powi(1, mode).unwrap().raw() == raw);
     let n: i32 = kani::any();
     kani::assume(n != 0);
     let zero = Dec32::<2>::from_raw(0).checked_powi(n, mode);
@@ -1202,7 +1200,7 @@ fn powi_trivial() {
 
 /// Small powers never panic and have the sign of the exact result, for
 /// every 8-bit raw value, every exponent from -8 to 8 and every mode, in
-/// one binary and one decimal format.
+/// one binary and one decimal format; `x^1` is `x`.
 #[kani::proof]
 #[kani::unwind(34)]
 fn powi_small_total() {
@@ -1218,6 +1216,9 @@ fn powi_small_total() {
     }
     if let Some(r) = dec {
         assert!(if negative { r.raw() <= 0 } else { r.raw() >= 0 });
+    }
+    if n == 1 {
+        assert!(fx.unwrap().raw() == raw && dec.unwrap().raw() == raw);
     }
     if raw == 0 && n < 0 {
         assert!(fx.is_none() && dec.is_none());

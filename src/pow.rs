@@ -624,19 +624,19 @@ pub(crate) const fn pow_u64(base: u64, e: u32) -> Option<u64> {
     // From the leading bit of e down: square, then multiply when the bit
     // is set.
     let mut result = 1u64;
-    let mut bit = 32 - e.leading_zeros();
-    while bit > 0 {
-        bit -= 1;
+    let mut mask = 1u32 << (31 - (e | 1).leading_zeros());
+    while mask != 0 {
         result = match result.checked_mul(result) {
             Some(v) => v,
             None => return None,
         };
-        if (e >> bit) & 1 == 1 {
+        if e & mask != 0 {
             result = match result.checked_mul(base) {
                 Some(v) => v,
                 None => return None,
             };
         }
+        mask >>= 1;
     }
     Some(result)
 }
@@ -657,12 +657,9 @@ pub(crate) struct Scale {
 
 /// The greatest common divisor of `v` and the scale, for `v >= 1`.
 pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
-    let twos = if v.trailing_zeros() < scale.twos {
-        v.trailing_zeros()
-    } else {
-        scale.twos
-    };
-    let mut g = 1u64 << twos;
+    // The lowest set bit of v, capped at the power of two of the scale.
+    let capped = v | (1u64 << scale.twos);
+    let mut g = capped & capped.wrapping_neg();
     let mut rest = v;
     let mut k = scale.fives;
     while k > 0 {

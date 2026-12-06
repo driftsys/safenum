@@ -72,7 +72,11 @@ Proved for all inputs:
   every integer argument of the working formats, and cannot panic for any 32-bit
   raw value. The logarithms return their exact points in the working formats,
   give `None` for every value up to zero at the largest scales, and cannot panic
-  for any raw value in any format.
+  for any raw value in any format. The integer powers return their fixed cases
+  (the power zero for every raw value, zero to every power), agree with repeated
+  multiplication on the exact path for exponents up to 5, and cannot panic for
+  small arguments on either path; the wide logarithm behind them cannot panic
+  for any magnitude.
 
 Not proved, tested only:
 
@@ -87,11 +91,11 @@ Not proved, tested only:
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
-  outside its exact points. The claim is a bound against a real number, not an
-  integer identity, and the kernels chain nine and eleven 64-bit products. The
-  bound is derived in the text; the tests recompute every constant, assert the
-  measured error against the derived bound, and check results against a 256-bit
-  reference.
+  outside its exact points, and of a power on its approximate path. The claim is
+  a bound against a real number, not an integer identity, and the kernels chain
+  nine and eleven 64-bit products. The bound is derived in the text; the tests
+  recompute every constant, assert the measured error against the derived bound,
+  and check results against a 256-bit reference.
 
 ## What is outside the claims
 
