@@ -1,0 +1,86 @@
+name: release
+
+# Cut a release from main, by hand: run `git std bump` (version, changelog,
+# commit, tag) and push the commit and the tag. Like ci.yml, this workflow
+# holds no release logic of its own: it runs the justfile recipes.
+#
+# A push made with the workflow token starts no other workflow, so the docs
+# deployment (normally triggered by the tag) is started explicitly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: >-
+          bump: new version, changelog, commit and tag.
+          tag-current: only tag the commit that set the current version,
+          when its tag is missing.
+        type: choice
+        options: [bump, tag-current]
+        default: bump
+      release_as:
+        description: >-
+          bump only. Empty: version from the commits. Or "patch", "minor",
+          "major", or an exact version such as 0.2.0.
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  JUST_VERSION: 1.38.0
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GIT_STD_YES: "1"
+      ACTION: ${{ inputs.action }}
+      RELEASE_AS: ${{ inputs.release_as }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: install the pinned toolchain
+        run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }}
+      - name: install git-std
+        run: |
+          set -o pipefail
+          curl -fsSL https://raw.githubusercontent.com/driftsys/git-std/main/install.sh | bash \
+            || cargo install --git https://github.com/driftsys/git-std git-std --locked
+          command -v git-std
+        env:
+          GIT_STD_INSTALL_DIR: /usr/local/bin
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: identify the committer
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: bump
+        if: inputs.action == 'bump'
+        run: |
+          if [ -n "$RELEASE_AS" ]; then
+            [[ "$RELEASE_AS" =~ ^(patch|minor|major|[0-9]+\.[0-9]+\.[0-9]+)$ ]] \
+              || { echo "release_as: expected patch, minor, major or X.Y.Z" >&2; exit 1; }
+            just release --release-as "$RELEASE_AS"
+          else
+            just release
+          fi
+          just release-push
+      - name: tag the current version
+        if: inputs.action == 'tag-current'
+        run: just release-tag-current
+      - name: deploy the docs for the new tag
+        if: inputs.action == 'bump'
+        run: gh workflow run docs.yml --ref "$(git describe --tags --exact-match --match 'v*')"

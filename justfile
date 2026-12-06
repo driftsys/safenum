@@ -128,6 +128,31 @@ release *ARGS: toolchain-check
 release-push:
     git push --follow-tags origin main
 
+# Print the commit that set the version now in Cargo.toml.
+release-commit:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    [ -n "$version" ] || { echo "release-commit: no version in Cargo.toml" >&2; exit 1; }
+    commit="$(git log --first-parent --format=%H -S"version = \"$version\"" -- Cargo.toml | tail -n 1)"
+    [ -n "$commit" ] || { echo "release-commit: no commit sets version $version" >&2; exit 1; }
+    echo "$commit"
+
+# Tag the commit that set the current version and push the tag: repairs a
+# release whose commit reached main without its tag.
+release-tag-current:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    commit="$(just release-commit)"
+    git fetch origin --tags --quiet
+    if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+        echo "release-tag-current: v$version already exists" >&2; exit 1
+    fi
+    git tag -a "v$version" -m "v$version" "$commit"
+    git push origin "v$version"
+    echo "release-tag-current: tagged $commit as v$version"
+
 # Set up a fresh clone.
 install:
     ./bootstrap
