@@ -180,6 +180,21 @@ mod tests {
                 );
             }
         }
+        // A deterministic sample of full-width and short operands. The
+        // solver cannot prove the equivalence of the two multipliers, so
+        // this test is the evidence for the product.
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..200_000 {
+            let a = next() >> (next() % 64);
+            let b = next() >> (next() % 64);
+            assert_eq!(narrow(U128::mul(a, b)), a as u128 * b as u128);
+        }
     }
 
     #[test]
