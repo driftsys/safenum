@@ -55,12 +55,14 @@ mod fx;
 mod log;
 mod pow;
 mod rounding;
+mod signal;
 mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
 pub use fx::Fx32;
 pub use rounding::Rounding;
+pub use signal::{Linear, Signal, SignalDef};
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
@@ -88,6 +90,7 @@ mod big;
 #[doc = include_str!("../docs/math/conversions.md")]
 #[doc = include_str!("../docs/math/round-trip.md")]
 #[doc = include_str!("../docs/math/errors.md")]
+#[doc = include_str!("../docs/math/signals.md")]
 #[doc = include_str!("../docs/math/functions.md")]
 #[doc = include_str!("../docs/math/sqrt.md")]
 #[doc = include_str!("../docs/math/interpolation.md")]
