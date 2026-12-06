@@ -150,6 +150,6 @@ between two decimals; convert to `Fx32`.
   tests `log_known_values` and those of `src/log.rs`; oracle tests `log_*`; grid
   test `grid_log`; exhaustive test `log_small_arguments`.
 - `checked_powi`: harnesses `powi_trivial`, `powi_small_total`, `pow_log_total`,
-  `pow_u64_small_exponents`; unit tests `powi_known_values` and those of
-  `src/pow.rs`; oracle tests `powi_*`; grid test `grid_powi`; exhaustive test
-  `powi_small_arguments`.
+  `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
+  `powi_known_values` and those of `src/pow.rs`; oracle tests `powi_*`; grid
+  test `grid_powi`; exhaustive test `powi_small_arguments`.

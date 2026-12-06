@@ -5,7 +5,7 @@
 
 use crate::Rounding;
 use crate::convert::{at, div_round_pos, fits_i32};
-use crate::exp::exp2_round;
+use crate::exp::exp2_magnitude;
 use crate::log::LOG2_INV;
 use crate::wide::U128;
 
@@ -590,7 +590,8 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
     let (Some(inv2), Some(t2)) = (at(&WIDE_INV2, j), at(&WIDE_TABLE2, j)) else {
         return int;
     };
-    // (1 + r1) * inv2 = 1 + r2 exactly, |r2| < 2^-11.9, in units of 2^-94.
+    // (1 + r1) * inv2 = 1 + r2 exactly, |r2| < 2^-11.977, in units of
+    // 2^-94.
     let p2 = U128::mul(p1, inv2);
     let one = U128 { hi: 1 << 30, lo: 0 };
     let neg = p2.lt(one);
@@ -673,6 +674,29 @@ pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     g
 }
 
+/// The exponent `e * d` (or its opposite, with `negate`) as an integer and
+/// a fraction in units of 2^-64, for `d` in units of 2^-120. The integer
+/// is within -257..=256: a product of 2^8 or more is out of range on one
+/// side or the other.
+pub(crate) const fn exponent(d: U128, e: u32, negate: bool) -> (i64, u64) {
+    let high = U128::mul(d.hi, e as u64);
+    let low = U128::mul(d.lo, e as u64);
+    let (top, carry) = high.lo.overflowing_add(low.hi);
+    let (int, frac) = if high.hi != 0 || carry {
+        (256, 0)
+    } else {
+        ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
+    };
+    if negate {
+        // -(int + frac) = -(int + 1) + (1 - frac), with 1 - frac taken one
+        // unit of 2^-64 short (the bits dropped above make up for part of
+        // it).
+        (-int - 1, !frac)
+    } else {
+        (int, frac)
+    }
+}
+
 /// `x^n` in steps of the format, for `x = raw / scale`.
 const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     if n == 0 {
@@ -702,24 +726,7 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     } else {
         log.sub(scale.log)
     };
-    // e * |log2 x|, in units of 2^-120; anything from 2^8 up is out of
-    // range on one side or the other.
-    let high = U128::mul(d.hi, e as u64);
-    let low = U128::mul(d.lo, e as u64);
-    let (top, carry) = high.lo.overflowing_add(low.hi);
-    let (int, frac) = if high.hi != 0 || carry {
-        (256, 0)
-    } else {
-        ((top >> 56) as i64, (top << 8) + (low.lo >> 56))
-    };
-    let (k, frac) = if below_one == positive {
-        // A negative exponent: -(int + frac) = -(int + 1) + (1 - frac),
-        // with 1 - frac taken one unit of 2^-64 short (the bits dropped
-        // above make up for part of it).
-        (-int - 1, !frac)
-    } else {
-        (int, frac)
-    };
+    let (k, frac) = exponent(d, e, below_one == positive);
     // The magnitude, rounded the other way for a negative result. (A tie
     // cannot reach this path, so the nearest modes need no mirror.)
     let mode = match (negative, mode) {
@@ -727,10 +734,17 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         (true, Rounding::Ceil) => Rounding::Floor,
         (_, m) => m,
     };
-    match exp2_round(k, frac, scale.value, false, mode) {
-        Some(r) if negative => Some(-r),
-        r => r,
-    }
+    // A negative result may reach 2^31, a positive one may not.
+    let magnitude = match exp2_magnitude(k, frac, scale.value, false, mode) {
+        Some(m) if m <= 1 << 31 => m,
+        _ => return None,
+    };
+    let r = if negative {
+        -(magnitude as i64)
+    } else {
+        magnitude as i64
+    };
+    if fits_i32(r) { Some(r as i32) } else { None }
 }
 
 /// `scale * (u / v)^e` rounded per `mode`, when it is a fraction of two
@@ -891,6 +905,18 @@ mod tests {
                 check(lo + (1 << (e - 5)) - 1);
             }
         }
+        // Both sides of each boundary of the second reduction, where r2 is
+        // largest: m * inv1 = 1 + (2j + 1) / 4096.
+        for inv1 in LOG2_INV {
+            for j in -33i64..=32 {
+                let edge = (((1i64 << 62) + (2 * j + 1) * (1 << 50)) / inv1 as i64) as u32;
+                if (1 << 30..1 << 31).contains(&edge) {
+                    for a in edge - 2..=edge + 2 {
+                        check(a);
+                    }
+                }
+            }
+        }
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         for _ in 0..20_000 {
             x ^= x << 13;
@@ -900,9 +926,9 @@ mod tests {
             check(a.max(1) >> (x % 31) as u32 | 1);
         }
         check(i32::MAX as u32);
-        // The measured worst case recorded in the book: 737 units, 2^-110.5.
-        assert!(worst.cmp(&Big::real(730)) == Ordering::Greater);
-        assert!(worst.cmp(&Big::real(745)) == Ordering::Less);
+        // The measured worst case recorded in the book: 757.4 units.
+        assert!(worst.cmp(&Big::real(757)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(758)) == Ordering::Less);
     }
 
     #[test]
@@ -996,6 +1022,30 @@ mod tests {
     }
 
     /// The exact path: one column per mode, both signs.
+    #[test]
+    fn exponent_is_split_into_integer_and_fraction() {
+        let d = |hi, lo| U128 { hi, lo };
+        // 1 * 3 = 3, and -3 = -4 + (1 - 2^-64).
+        assert_eq!(exponent(d(1 << 56, 0), 3, false), (3, 0));
+        assert_eq!(exponent(d(1 << 56, 0), 3, true), (-4, u64::MAX));
+        // 2^-57 * 2 = 2^-56, that is 2^8 units of 2^-64; bits below 2^-64
+        // are dropped.
+        assert_eq!(exponent(d(0, 1 << 63), 2, false), (0, 1 << 8));
+        assert_eq!(exponent(d(0, 1 << 63), 2, true), (-1, !(1 << 8)));
+        assert_eq!(exponent(d(0, (1 << 56) - 1), 1, false), (0, 0));
+        assert_eq!(exponent(d(3 << 55, 5 << 56), 1, false), (1, (1 << 63) + 5));
+        // The largest in range, and the first out of range: by the upper
+        // word, and by the carry of the lower one into it.
+        assert_eq!(exponent(d(u64::MAX, u64::MAX), 1, false), (255, u64::MAX));
+        assert_eq!(exponent(d(1 << 63, 0), 2, false), (256, 0));
+        assert_eq!(exponent(d(1 << 63, 0), 2, true), (-257, u64::MAX));
+        assert_eq!(exponent(d(u64::MAX / 3, u64::MAX), 3, false), (256, 0));
+        assert_eq!(
+            exponent(d(u64::MAX / 3, 0), 3, false),
+            (255, 0xffff_ffff_ffff_ff00)
+        );
+    }
+
     #[test]
     fn exact_path_stops_at_63_bits() {
         let s = fx_scale(0);

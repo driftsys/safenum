@@ -74,9 +74,9 @@ Proved for all inputs:
   give `None` for every value up to zero at the largest scales, and cannot panic
   for any raw value in any format. The integer powers return their fixed cases
   (the power zero for every raw value, zero to every power), agree with repeated
-  multiplication on the exact path for exponents up to 5, and cannot panic for
-  small arguments on either path; the wide logarithm behind them cannot panic
-  for any magnitude.
+  multiplication on the exact path for exponents up to 5, and cannot panic on
+  the approximate path: its logarithm for any magnitude, its exponent for any
+  multiplier, its rounding at the largest scales.
 
 Not proved, tested only:
 

@@ -370,9 +370,10 @@ impl<const D: u32> Dec32<D> {
     /// The integer power `self^n`. `None` if the result does not fit, and
     /// for zero to a negative power. `x^0` is one, for zero too.
     ///
-    /// The result is correctly rounded whenever it is a fraction of two
-    /// 63-bit integers, which covers every result that is a value of the
-    /// format. Otherwise it is faithful: a nearest mode is within
+    /// The result is correctly rounded whenever it is a value of the format
+    /// or halfway between two, and whenever the powers of the numerator and
+    /// of the denominator of `self`, in lowest terms, are below 2^33.
+    /// Otherwise it is faithful: a nearest mode is within
     /// `(1/2 + 2^-25)` of a step of the true value; `Floor` never returns a
     /// value above it and `Ceil` never one below, within `(1 + 2^-24)` of a
     /// step.
@@ -2946,6 +2947,22 @@ mod powi_tests {
                 }
             };
         }
+        // A negative result at the lower end of the range, on the
+        // approximate path.
+        table!(
+            Dec32<9>,
+            [(
+                (-1000000052, 14698015),
+                [
+                    Some(-2147483648),
+                    Some(-2147483647),
+                    Some(-2147483647),
+                    Some(-2147483647),
+                    Some(-2147483647),
+                    Some(-2147483647)
+                ]
+            ),]
+        );
         table!(
             Dec32<4>,
             [

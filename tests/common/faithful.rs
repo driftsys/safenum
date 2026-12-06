@@ -210,7 +210,7 @@ pub fn check_power(
     y: &Big,
     mode: Rounding,
 ) -> Result<(), String> {
-    if y.is_zero() {
+    if y.is_zero() || le(y, &pow2(64)) {
         // A positive magnitude far below one step.
         let outward = if negative {
             mode == Rounding::Floor

@@ -1,9 +1,10 @@
 # Integer powers
 
 `checked_powi` computes \\( x^n \\) for an integer \\( n \\) of either sign, on
-both types. It has two paths. Whenever the result can be written as a fraction
-of two 63-bit integers it is computed exactly and rounded once. Otherwise it is
-a faithful function of the [precision contract](functions.md), and this page
+both types. It has two paths. When the powers of the numerator and of the
+denominator of \\( x \\) fit in 64 bits, and the result is then a fraction of
+two 63-bit integers, it is computed exactly and rounded once. Otherwise it is a
+faithful function of the [precision contract](functions.md), and this page
 follows the four parts of that contract: the stated bound, its derivation, the
 measured worst case, and the tests that enforce it.
 
@@ -95,7 +96,7 @@ So no exact value and no tie ever reaches the approximation.
    c_i = 1 + r_1 \\) with \\( \lvert r_1 \rvert < 1/64 \\). The second
    multiplies by a 33-bit approximation of \\( 1 / (1 + j / 2048) \\), where \\(
    j \\) is \\( r_1 \\) rounded to 11 fractional bits (65 values), and gives \\(
-   1 + r_2 \\) exactly on 96 bits, with \\( \lvert r_2 \rvert < 2^{-11.97} \\).
+   1 + r_2 \\) exactly on 96 bits, with \\( \lvert r_2 \rvert < 2^{-11.977} \\).
    Then \\[ \log_2 m = -\log_2 c_i - \log_2 c'_j + \log_2 (1 + r_2), \\] with
    the last term from the Taylor polynomial of degree 8, evaluated by Horner's
    rule with 128-bit products.
@@ -112,8 +113,8 @@ So no exact value and no tie ever reaches the approximation.
 **Logarithm: below 760 units of \\( 2^{-120} \\)**, that is \\( 2^{-110.4} \\).
 
 - The polynomial stops at degree 8. The neglected terms sum to less than \\(
-  \lvert r_2 \rvert^9 / (9 \ln 2) \cdot 1.001 < 2^{-110.43} \\), which is 757
-  units. This is the whole error, to within two units:
+  \lvert r_2 \rvert^9 / (9 \ln 2) \cdot 1.001 \\), which is below 757.4 units at
+  the largest \\( r_2 \\). This is the whole error, to within two units:
 - the two table values are rounded to \\( 2^{-124} \\); each coefficient is
   rounded and each product truncated at \\( 2^{-124} \\), and all but the last
   are then multiplied by \\( \lvert r_2 \rvert \\); the sum is truncated to \\(
@@ -158,29 +159,37 @@ exponents (complete for \\( \lvert k \rvert \le 3 \\) and \\( \lvert n \rvert
 | `Dec32<9>` | -3, -2, 3, 4, 5    | -4, -3, -2, 3, 4     | 3             | -2             |
 
 `Ceil` is not affected, since the true value is just above a representable one,
-not just below.
+not just below. For the opposite bases, beside minus one, the results are the
+opposites: with an odd exponent it is `Ceil` and `Trunc` that step outward, by
+one step, for the same exponents.
 
 ## Measured worst case
 
 Against a reference computed with 256 fractional bits, on the samples of the
 unit tests:
 
-| Quantity                   | Derived bound | Measured worst case | Sample                                                                      |
-| -------------------------- | ------------- | ------------------- | --------------------------------------------------------------------------- |
-| Logarithm \\( \log_2 a \\) | 760 units     | 737 units           | every integer up to 4096, the ends of the 32 table intervals, 20 000 random |
+| Quantity                   | Derived bound | Measured worst case | Sample                                                                                                                                         |
+| -------------------------- | ------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Logarithm \\( \log_2 a \\) | 760 units     | 757.4 units         | every integer up to 4096, the ends of the 32 intervals of the first table, both sides of every boundary of the second reduction, 20 000 random |
 
-A unit is \\( 2^{-120} \\). The rest of the path is the kernel of the
-exponentials, whose measured error is on [its page](exp.md).
+A unit is \\( 2^{-120} \\). The worst case is at a boundary of the second
+reduction, where \\( r_2 \\) is largest (\\( a = 1073745918 \\)): the bound is
+nearly reached, as expected of a truncation error. The rest of the path is the
+kernel of the exponentials, whose measured error is on [its page](exp.md).
 
 ## Cost
 
-The exact path is at most 62 multiplications of 64-bit integers and one 64-bit
-division. The approximate path is two products for the reductions, nine products
-of 128 bits by 128 bits for the polynomial (each is four 64-bit by 64-bit
-products, that is sixteen 32-bit by 32-bit multiplications), two products for
-the exponent, and the kernel of the exponentials. There is no division on the
-approximate path. The constants are tables of 32 and 65 values of 128 bits, 65
-values of 64 bits, 8 coefficients and 10 decimal constants: about 2.4 kilobytes.
+Both paths start with the reduction of \\( a / S \\): two 64-bit divisions, and
+in decimal up to nine divisions by five. The exact path then takes at most 13
+multiplications of 64-bit integers for each of the two powers (a power that fits
+has an exponent of at most 63, and one that does not overflows by the seventh
+squaring), the reduction of the scale again, and the rounded division. The
+approximate path is two products for the reductions, nine products of 128 bits
+by 128 bits for the polynomial (each is four 64-bit by 64-bit products, that is
+sixteen 32-bit by 32-bit multiplications), two products for the exponent, and
+the kernel of the exponentials. There is no division after the reduction. The
+constants are tables of 32 and 65 values of 128 bits, 65 values of 64 bits, 8
+coefficients and 10 decimal constants: about 2.4 kilobytes.
 
 Monotonicity is not claimed.
 
@@ -189,8 +198,10 @@ Monotonicity is not claimed.
 - Unit tests in `src/pow.rs`: every constant is recomputed by the reference
   (`tables_are_the_documented_values`); the measurement above is asserted
   against its derived bound (`kernel_is_within_its_derived_bound`);
-  `exact_powers_fit_or_not`, `common_divisor_with_the_scale` and
-  `exact_path_rounds_once` (one column per mode, both signs) cover the exact
+  `exact_powers_fit_or_not`, `common_divisor_with_the_scale`,
+  `exact_path_stops_at_63_bits` and `exact_path_rounds_once` (one column per
+  mode, both signs) cover the exact path;
+  `exponent_is_split_into_integer_and_fraction` the exponent of the approximate
   path; `trivial_cases` the fixed cases;
   `small_powers_beside_one_step_outward_in_the_finest_formats` pins the table
   above.
@@ -200,9 +211,9 @@ Monotonicity is not claimed.
   rational arithmetic, and from an independent high-precision computation for
   the large exponents; ties, both signs, both ends of the range.
 - Oracle tests `powi_*`: random bases and exponents in six formats of each type,
-  bases beside one with exponents up to \\( 2^{31} \\) included. The exact
-  result is recomputed in 128-bit arithmetic where it fits, and the faithful
-  bound is checked against the reference elsewhere.
+  bases beside one with exponents up to \\( 2^{31} - 1 \\). The exact result is
+  recomputed in 128-bit arithmetic where it fits, and the faithful bound is
+  checked against the reference elsewhere.
 - Grid test `grid_powi`: every `F` and every `D`, every mode; the six results of
   one power checked against each other.
 - Exhaustive test `powi_small_arguments`: every raw value from -120 to 120 with

@@ -512,9 +512,10 @@ impl<const F: u32> Fx32<F> {
     /// The integer power `self^n`. `None` if the result does not fit, and
     /// for zero to a negative power. `x^0` is one, for zero too.
     ///
-    /// The result is correctly rounded whenever it is a fraction of two
-    /// 63-bit integers, which covers every result that is a value of the
-    /// format. Otherwise it is faithful: a nearest mode is within
+    /// The result is correctly rounded whenever it is a value of the format
+    /// or halfway between two, and whenever the powers of the numerator and
+    /// of the denominator of `self`, in lowest terms, are below 2^33.
+    /// Otherwise it is faithful: a nearest mode is within
     /// `(1/2 + 2^-25)` of a step of the true value; `Floor` never returns a
     /// value above it and `Ceil` never one below, within `(1 + 2^-24)` of a
     /// step.
@@ -3088,6 +3089,52 @@ mod powi_tests {
                 }
             };
         }
+        // A negative result at the lower end of the range, on the
+        // approximate path; and exponents whose product with the logarithm
+        // carries out of its two lower words.
+        table!(
+            Fx32<30>,
+            [
+                (
+                    (-1073741475, -2132553),
+                    [
+                        Some(-2147483648),
+                        Some(-2147483647),
+                        Some(-2147483647),
+                        Some(-2147483648),
+                        Some(-2147483648),
+                        Some(-2147483648)
+                    ]
+                ),
+                (
+                    (-1073741821, -248087039),
+                    [
+                        None,
+                        Some(-2147483648),
+                        Some(-2147483648),
+                        Some(-2147483648),
+                        Some(-2147483648),
+                        Some(-2147483648)
+                    ]
+                ),
+                (
+                    (1073741733, 2093745474),
+                    [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]
+                ),
+                (
+                    (1073741928, 1832027456),
+                    [None, None, None, None, None, None]
+                ),
+                (
+                    (1073741733, -2093745474),
+                    [None, None, None, None, None, None]
+                ),
+            ]
+        );
+        table!(
+            Fx32<24>,
+            [((16777219, 992348246), [None, None, None, None, None, None]),]
+        );
         table!(
             Fx32<16>,
             [
