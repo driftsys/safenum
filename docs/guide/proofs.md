@@ -1,6 +1,6 @@
 # Proofs and their limits
 
-The library carries seventy-four proof harnesses, run by the Kani model checker
+The library carries seventy-five proof harnesses, run by the Kani model checker
 on every change. This page says what such a proof is, what it rests on, and
 where each one stops. The previous page places the proofs among the other means
 of checking.
@@ -108,6 +108,7 @@ that takes a mode.
 | `fx_saturating_div_total`     | `<0>`/`<30>`, `<30>`/`<0>`, `<24>`                                  | all `i32` pairs                                                                    | no panic on either scaling path; `None` exactly on a zero divisor. **Value not proved**                         |
 | `fx_saturating_div_clamps`    | `<0>`/`<30>`                                                        | all 8-bit pairs                                                                    | equal to the checked quotient where there is one, else the end on the side of the sign                          |
 | `fx24_round_to_int_bound`     | `Fx32<24>`                                                          | all `i32`                                                                          | error bound per mode                                                                                            |
+| `fx_display_bound`            | `Fx32<30>`, `<8>`, `<0>` into 9 digits                              | all `i32`                                                                          | error bound per mode; exact when the digits cover the bits                                                      |
 | `fx_rescale_16_24`            | `Fx32<16>`, `<24>`                                                  | all `i32`                                                                          | exact when widening; error bound of the mode when narrowing                                                     |
 | `fx_mul_to_16_24_16_total`    | `<16>` by `<24>` to `<16>`                                          | all `i32` pairs                                                                    | no panic; between the floor of the product and the next value, clamped                                          |
 | `fx_checked_mul_to_16_24_16`  | `<16>` by `<24>` to `<16>`                                          | all `i32` pairs                                                                    | checked equals saturating where `Some`                                                                          |

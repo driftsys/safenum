@@ -647,6 +647,48 @@ div_same!(div_same_16_2, 16u32, 2u32);
 div_same!(div_same_24_4, 24u32, 4u32);
 div_same!(div_same_30_9, 30u32, 9u32);
 
+macro_rules! fx_display {
+    ($name:ident, $f:literal, $digits:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw(), m in mode()) {
+                let shown = Fx32::<$f>::from_raw(r).display::<$digits>(m);
+                let want = exact_round((r as i128) * 10i128.pow($digits), 1i128 << $f, m);
+                prop_assert_eq!(shown.scaled() as i128, want);
+                // Independent check of the text: without the point it is
+                // the rounded integer, and the point sits DIGITS from the end.
+                let text = shown.to_string();
+                let digits: String = text.chars().filter(|c| *c != '.').collect();
+                prop_assert_eq!(digits.parse::<i128>().ok(), Some(want));
+                match text.find('.') {
+                    Some(i) => {
+                        prop_assert_eq!(text.len() - i - 1, $digits as usize);
+                        prop_assert!(i > usize::from(want < 0), "an integer digit precedes the point");
+                    }
+                    None => prop_assert_eq!($digits, 0),
+                }
+                prop_assert_eq!(text.starts_with('-'), want < 0);
+                // Reading the text as a decimal gives the same number.
+                if let Ok(back) = text.parse::<Dec32<$digits>>() {
+                    prop_assert_eq!(back.raw() as i128, want);
+                } else {
+                    prop_assert!(fit(want).is_none());
+                }
+            }
+        }
+    };
+}
+
+fx_display!(fx_display_16_4, 16u32, 4u32);
+fx_display!(fx_display_24_9, 24u32, 9u32);
+fx_display!(fx_display_30_9, 30u32, 9u32);
+fx_display!(fx_display_30_0, 30u32, 0u32);
+fx_display!(fx_display_0_0, 0u32, 0u32);
+fx_display!(fx_display_0_9, 0u32, 9u32);
+fx_display!(fx_display_1_0, 1u32, 0u32);
+fx_display!(fx_display_8_8, 8u32, 8u32);
+fx_display!(fx_display_3_1, 3u32, 1u32);
+
 macro_rules! parse {
     ($name:ident, $d:literal) => {
         proptest! {
