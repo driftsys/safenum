@@ -617,7 +617,7 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
 }
 
 /// `base^e` when it fits in 64 bits, for `e >= 1`.
-const fn pow_u64(base: u64, e: u32) -> Option<u64> {
+pub(crate) const fn pow_u64(base: u64, e: u32) -> Option<u64> {
     if base <= 1 {
         return Some(base);
     }
@@ -644,19 +644,19 @@ const fn pow_u64(base: u64, e: u32) -> Option<u64> {
 /// The scale of a format: `2^f`, or `10^d` with its count of twos and
 /// fives.
 #[derive(Clone, Copy)]
-struct Scale {
+pub(crate) struct Scale {
     /// The scale itself.
-    value: u32,
+    pub(crate) value: u32,
     /// The power of two in the scale.
-    twos: u32,
+    pub(crate) twos: u32,
     /// The power of five in the scale.
-    fives: u32,
+    pub(crate) fives: u32,
     /// `log2(value) * 2^120`.
-    log: U128,
+    pub(crate) log: U128,
 }
 
 /// The greatest common divisor of `v` and the scale, for `v >= 1`.
-const fn common(v: u64, scale: Scale) -> u64 {
+pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     let twos = if v.trailing_zeros() < scale.twos {
         v.trailing_zeros()
     } else {
@@ -738,7 +738,7 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
 /// `scale * (u / v)^e` rounded per `mode`, when it is a fraction of two
 /// 63-bit integers: `Some(None)` if the rounded value does not fit, and
 /// `None` if the fraction is not that small.
-const fn powi_exact(
+pub(crate) const fn powi_exact(
     u: u64,
     v: u64,
     e: u32,
@@ -1002,7 +1002,7 @@ mod tests {
         let s = dec_scale(2);
         // 100 * (1/3)^1 = 33.33..., 100 * (2/3)^1 = 66.66..., 100 * (1/8) =
         // 12.5, 100 * (3/8) = 37.5: Floor, Ceil, Trunc, Away, Even, Up.
-        let cases: [(u64, u64, u32, [i32; 6], [i32; 6]); 5] = [
+        let cases = [
             (
                 1,
                 3,

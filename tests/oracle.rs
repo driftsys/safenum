@@ -3,7 +3,7 @@
 
 mod common;
 use common::big::{Base, exp_ref, log_ref};
-use common::faithful::{check_faithful, check_faithful_signed, exp_window, log_eta};
+use common::faithful::{check_faithful, check_faithful_signed, check_powi, exp_window, log_eta};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding, div_round};
@@ -871,3 +871,78 @@ log!(log_dec9_fx30, 9, 30);
 log!(log_dec4_fx16, 4, 16);
 log!(log_dec1_fx1, 1, 1);
 log!(log_dec7_fx27, 7, 27);
+
+/// A base and an exponent for an integer power: any pair, small pairs
+/// (where the result is often exact), and bases beside one with an
+/// exponent large enough to move the result across the whole range.
+fn powi_arg(den: u64) -> impl Strategy<Value = (i32, i32)> {
+    let one = den as i64;
+    let beside_one = (-3000i64..=3000, any::<u32>(), any::<bool>()).prop_map(move |(k, u, neg)| {
+        let k = if k == 0 { 1 } else { k };
+        // |n ln x| up to about 22: n up to 22 * den / |k|.
+        let span = (22 * one / k.abs()).clamp(1, i32::MAX as i64);
+        let n = (u as i64 % (span + 1)) as i32;
+        let raw = (one + k).clamp(1, i32::MAX as i64) as i32;
+        (raw, if neg { -n } else { n })
+    });
+    prop_oneof![
+        2 => (raw(), -12i32..=12),
+        2 => (-300i32..=300, -70i32..=70),
+        3 => beside_one,
+        1 => (raw(), any::<i32>()),
+        1 => (raw(), -2000i32..=2000),
+    ]
+}
+
+macro_rules! powi {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_powi((r, n) in powi_arg(FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(check_powi(got, r, n, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_powi((r, n) in powi_arg(DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(check_powi(got, r, n, DEC, m), Ok(()));
+                }
+
+                /// A negative base gives the result of its opposite, with
+                /// the sign of an odd power and the mode mirrored.
+                #[test]
+                fn odd_symmetry((r, n) in powi_arg(FX), m in mode()) {
+                    prop_assume!(r != i32::MIN);
+                    let mirror = match m {
+                        Rounding::Floor => Rounding::Ceil,
+                        Rounding::Ceil => Rounding::Floor,
+                        other => other,
+                    };
+                    let pos = Fx32::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let neg = Fx32::<$f>::from_raw(-r).checked_powi(n, mirror).map(|x| x.raw());
+                    if n % 2 == 0 {
+                        let same = Fx32::<$f>::from_raw(-r).checked_powi(n, m).map(|x| x.raw());
+                        prop_assert_eq!(pos, same);
+                    } else if !matches!(m, Rounding::NearestTiesUp) {
+                        // An odd power is an odd function. (-2^31 is a
+                        // value and 2^31 is not: compare where both fit.)
+                        if let (Some(p), Some(q)) = (pos, neg) {
+                            prop_assert_eq!(p, -q);
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+powi!(powi_dec2_fx24, 2, 24);
+powi!(powi_dec0_fx0, 0, 0);
+powi!(powi_dec9_fx30, 9, 30);
+powi!(powi_dec4_fx16, 4, 16);
+powi!(powi_dec1_fx1, 1, 1);
+powi!(powi_dec7_fx27, 7, 27);

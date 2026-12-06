@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC};
+use super::big::{Big, FRAC, pow_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -241,4 +241,105 @@ pub fn check_power(
         y.shr(56)
     };
     check_faithful_signed(got, negative, y, mode, &eta)
+}
+
+/// `n / d` rounded per `mode`, for `d > 0`, from the definition of each
+/// mode.
+fn round_i128(n: i128, d: i128, mode: Rounding) -> i128 {
+    let floor = n.div_euclid(d);
+    let rem = n.rem_euclid(d);
+    let up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil => rem != 0,
+        Rounding::Trunc => n < 0 && rem != 0,
+        _ if 2 * rem != d => 2 * rem > d,
+        Rounding::NearestTiesAway => n > 0,
+        Rounding::NearestTiesEven => floor % 2 != 0,
+        _ => true,
+    };
+    floor + up as i128
+}
+
+fn gcd(a: u128, b: u128) -> u128 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// What the contract of `checked_powi` allows for `(raw / den)^n`.
+pub enum PowiSpec {
+    /// The result is this in every mode but the rounding of an exact
+    /// fraction `num / den`.
+    Exact(i128, i128),
+    /// The result is exactly this.
+    Fixed(Option<i32>),
+    /// The result is faithful to this magnitude, with this sign.
+    Faithful(bool, Big),
+}
+
+/// The contract of `checked_powi` for `(raw / den)^n`:
+///
+/// * `x^0` is one, `0^n` is zero for `n > 0` and `None` for `n < 0`;
+/// * when the exact result, in lowest terms, is a fraction of two 63-bit
+///   integers (found here in 128-bit arithmetic), the result is that
+///   fraction correctly rounded, or `None` if the rounded value does not
+///   fit;
+/// * otherwise the result is faithful to the high-precision value, with
+///   the bound of the exponentials.
+pub fn powi_spec(raw: i32, n: i32, den: u64) -> PowiSpec {
+    if n == 0 {
+        return PowiSpec::Fixed(Some(den as i32));
+    }
+    if raw == 0 {
+        return PowiSpec::Fixed((n > 0).then_some(0));
+    }
+    let (a, e) = (raw.unsigned_abs() as u128, n.unsigned_abs());
+    let negative = raw < 0 && n % 2 != 0;
+    // |x|^n * den = a^n / den^(n - 1), or den^(e + 1) / a^e for n = -e.
+    let exact = if n > 0 {
+        a.checked_pow(e).zip((den as u128).checked_pow(e - 1))
+    } else {
+        (den as u128)
+            .checked_pow(e.saturating_add(1))
+            .zip(a.checked_pow(e))
+    };
+    if let Some((num, d)) = exact {
+        let g = gcd(num, d);
+        let (num, d) = (num / g, d / g);
+        if num <= i64::MAX as u128 && d <= i64::MAX as u128 {
+            let num = if negative {
+                -(num as i128)
+            } else {
+                num as i128
+            };
+            return PowiSpec::Exact(num, d as i128);
+        }
+    }
+    PowiSpec::Faithful(negative, pow_ref(a as u64, den, n as i64, den))
+}
+
+impl PowiSpec {
+    pub fn check(&self, got: Option<i32>, mode: Rounding) -> Result<(), String> {
+        let expect = |want: Option<i32>| {
+            if got == want {
+                Ok(())
+            } else {
+                Err(format!("{got:?}, expected exactly {want:?}"))
+            }
+        };
+        match self {
+            PowiSpec::Fixed(want) => expect(*want),
+            PowiSpec::Exact(num, d) => expect(i32::try_from(round_i128(*num, *d, mode)).ok()),
+            PowiSpec::Faithful(negative, y) => check_power(got, *negative, y, mode),
+        }
+    }
+}
+
+/// Does `got` honour the contract of `checked_powi` for `(raw / den)^n`?
+pub fn check_powi(
+    got: Option<i32>,
+    raw: i32,
+    n: i32,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    powi_spec(raw, n, den).check(got, mode)
 }
