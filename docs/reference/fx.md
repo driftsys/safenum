@@ -3,8 +3,9 @@
 `value = raw * 2^-F`, `raw: i32`, `F <= 30`. A larger `F` is a build error as
 soon as a value is constructed. The sign bit counts in the integer part:
 `Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` prints the raw
-integer. There is no `Display`: a binary fraction is shown by converting to
-`Dec32` with an explicit rounding mode.
+integer. There is no `Display` on the type: a binary fraction is printed through
+`display::<DIGITS>(mode)`, or by converting to `Dec32`, with an explicit
+rounding mode either way.
 
 | Operation                             | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |

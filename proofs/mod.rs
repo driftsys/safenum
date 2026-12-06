@@ -191,7 +191,8 @@ fn fx_add_sub_total() {
 
 /// The decimal value shown for a binary one, every i32: no panic at the
 /// largest scaling (nine digits) and at the largest shift; within one unit
-/// of the last digit on the side of the mode, and exact when the digits
+/// of the last digit on the side of a directed mode and half a unit for a
+/// nearest mode, and exact when the digits
 /// cover the fractional bits.
 #[kani::proof]
 fn fx_display_bound() {
