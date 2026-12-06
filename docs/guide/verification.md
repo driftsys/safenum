@@ -53,6 +53,10 @@ Proved for all inputs:
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
+- Signals: decoding is exact for a 32-bit raw integer and a 16-bit factor; the
+  answer of a signal description (codes, range, value) is the specified one for
+  any range, codes and raw integer; a value is only sent as a raw integer that
+  reads back as a value.
 - The square root is correctly rounded in every mode for every 16-bit raw value
   (`Fx32<8>` and `Dec32<2>`: the non-negative ones, and `None` for the negative
   ones). Its kernel satisfies the definition of the integer root on 16-bit
@@ -80,14 +84,20 @@ Proved for all inputs:
   multiplication on the exact path for exponents up to 5, and cannot panic on
   the approximate path: its logarithm for any magnitude, its exponent for any
   multiplier, its rounding at the largest scales. The power with a fractional
-  exponent returns its fixed cases for a zero base.
+  exponent returns its fixed cases for a zero base. The sine and the cosine are
+  exact at zero, and their reduction and polynomials cannot panic for any input.
+  Their kernel returns an ordered interval that stays within one, for the
+  arguments of 8 significant bits, and the two functions cannot panic and stay
+  within one for every 8-bit raw value at the scale one. The arctangent returns
+  its fixed cases, and its kernel cannot panic for 4-bit coordinates.
 
 Not proved, tested only:
 
 - The **value** of a quotient with a run-time divisor (`checked_div`,
-  `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`). A
-  symbolic 64-bit division is beyond the solver. Kani proves these functions
-  cannot panic; their results are established by the three test layers.
+  `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`,
+  `Linear::encode` beyond 8-bit operands). A symbolic 64-bit division is beyond
+  the solver. Kani proves these functions cannot panic; their results are
+  established by the three test layers.
 - The **value** of a square root for every 32-bit input. The proof squares the
   result, and a fully symbolic 64-bit square did not finish in the time a CI job
   allows. Inputs outside the proved families are established by the tests, which
@@ -95,11 +105,13 @@ Not proved, tested only:
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
-  outside its exact points, and of a power on its approximate path. The claim is
-  a bound against a real number, not an integer identity, and the kernels chain
-  nine and eleven 64-bit products. The bound is derived in the text; the tests
-  recompute every constant, assert the measured error against the derived bound,
-  and check results against a 256-bit reference.
+  outside its exact points, of a power on its approximate path, of a sine or a
+  cosine away from zero, and of an arctangent. The claim is a bound against a
+  real number, not an integer identity, and the kernels chain from nine to
+  nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
+  bound is derived in the text; the tests recompute every constant, assert the
+  measured error against the derived bound, and check results against a 256-bit
+  reference.
 
 ## What is outside the claims
 

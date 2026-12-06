@@ -1,9 +1,10 @@
-//! A high-precision reference for the exponentials and the logarithms,
-//! independent of the library: unsigned big integers used as fixed-point
-//! reals with [`FRAC`] fractional bits, the exponential from its Taylor
-//! series, the logarithm from the `atanh` series, and a change of base by
-//! a reciprocal from Newton's iteration. No table, no polynomial fit and no
-//! constant is shared with the implementation.
+//! A high-precision reference for the faithful functions, independent of
+//! the library: unsigned big integers used as fixed-point reals with
+//! [`FRAC`] fractional bits, the exponential, the sine, the cosine and the
+//! arctangent from their Taylor series, the logarithm from the `atanh`
+//! series, pi from Machin's formula, and a change of base by a reciprocal
+//! from Newton's iteration. No table, no polynomial fit and no constant is
+//! shared with the implementation.
 
 #![allow(dead_code)]
 
@@ -346,4 +347,135 @@ pub fn powr_ref(a: u64, den: u64, n: i64, m: u64, scale: u64) -> Big {
         y
     };
     exp_signed(below_one != (n < 0), &y, scale)
+}
+
+/// `atan(1 / n)` for an integer `n >= 2`, from the alternating series
+/// `sum (-1)^k / ((2k + 1) n^(2k + 1))`.
+fn atan_inv(n: u64) -> Big {
+    let mut power = Big::real(1).div_u64(n);
+    let (mut plus, mut minus) = (Big::zero(), Big::zero());
+    let mut k = 0u64;
+    while !power.is_zero() {
+        let term = power.div_u64(2 * k + 1);
+        if k.is_multiple_of(2) {
+            plus = plus.add(&term);
+        } else {
+            minus = minus.add(&term);
+        }
+        power = power.div_u64(n * n);
+        k += 1;
+    }
+    plus.sub(&minus)
+}
+
+/// `pi = 16 atan(1/5) - 4 atan(1/239)` (Machin).
+pub fn pi() -> Big {
+    static PI: OnceLock<Big> = OnceLock::new();
+    PI.get_or_init(|| atan_inv(5).mul_u64(16).sub(&atan_inv(239).mul_u64(4)))
+        .clone()
+}
+
+/// `sin(r)` and `cos(r)` for a fixed-point real `r` in `[0, 2]`, by Taylor
+/// series.
+pub fn sin_cos_real(r: &Big) -> (Big, Big) {
+    // term = r^n / n!; the sine takes the odd ones and the cosine the even
+    // ones, with alternating signs.
+    let mut term = Big::real(1);
+    let mut sums = [Big::zero(), Big::zero(), Big::zero(), Big::zero()];
+    let mut n = 0u64;
+    while !term.is_zero() {
+        sums[(n % 4) as usize] = sums[(n % 4) as usize].add(&term);
+        n += 1;
+        term = term.mul_real(r).div_u64(n);
+    }
+    (sums[1].sub(&sums[3]), sums[0].sub(&sums[2]))
+}
+
+/// `sin(raw / den) * scale` or, with `cosine`, `cos(raw / den) * scale`:
+/// whether it is negative, and its magnitude as a fixed-point real.
+pub fn sin_cos_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) {
+    let x = Big::real(raw.unsigned_abs()).div_u64(den);
+    let half_pi = pi().shr(1);
+    // k = floor(x / (pi / 2)), from an estimate corrected by one either
+    // way.
+    let mut k = x.mul_real(&recip_real(&half_pi)).shr(FRAC).low_u128() as u64;
+    if half_pi.mul_u64(k).cmp(&x) == Ordering::Greater {
+        k -= 1;
+    }
+    if half_pi.mul_u64(k + 1).cmp(&x) != Ordering::Greater {
+        k += 1;
+    }
+    let r = x.sub(&half_pi.mul_u64(k));
+    assert!(r.cmp(&half_pi) == Ordering::Less);
+    let (sin, cos) = sin_cos_real(&r);
+    // cos(x) = sin(x + pi / 2); by quarter turns: sin, cos, -sin, -cos.
+    let quarter = (k + cosine as u64) % 4;
+    let magnitude = if quarter.is_multiple_of(2) { sin } else { cos };
+    let negative = (quarter >= 2) != (!cosine && raw < 0);
+    (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
+}
+
+/// `atan(u)` for a fixed-point real `u` below one, from the alternating
+/// series `sum (-1)^k u^(2k + 1) / (2k + 1)`.
+fn atan_series(u: &Big) -> Big {
+    let square = u.mul_real(u);
+    let mut power = u.clone();
+    let (mut plus, mut minus) = (Big::zero(), Big::zero());
+    let mut k = 0u64;
+    while !power.is_zero() {
+        let term = power.div_u64(2 * k + 1);
+        if k.is_multiple_of(2) {
+            plus = plus.add(&term);
+        } else {
+            minus = minus.add(&term);
+        }
+        power = power.mul_real(&square);
+        k += 1;
+    }
+    plus.sub(&minus)
+}
+
+/// `atan(i / 8)` for `i` in `0..=8`.
+fn atan_eighths() -> Vec<Big> {
+    static TABLE: OnceLock<Vec<Big>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let mut t: Vec<Big> = (0..8u64)
+                .map(|i| atan_series(&Big::real(i).div_u64(8)))
+                .collect();
+            t.push(pi().shr(2));
+            t
+        })
+        .clone()
+}
+
+/// `atan(n / d)` for `n <= d`, `d` in `1..=2^35`: a rotation by the nearest
+/// `atan(i / 8)`, then the series for a rest of at most 1/16.
+pub fn atan_ratio(n: u64, d: u64) -> Big {
+    assert!(n <= d && d != 0);
+    let i = (n as u128 * 16 / d as u128).div_ceil(2) as u64;
+    let (a, b) = (8 * n as u128, i as u128 * d as u128);
+    let den = (8 * d as u128 + i as u128 * n as u128) as u64;
+    let rest = atan_series(&Big::real(a.abs_diff(b) as u64).div_u64(den));
+    let table = atan_eighths();
+    if a < b {
+        table[i as usize].sub(&rest)
+    } else {
+        table[i as usize].add(&rest)
+    }
+}
+
+/// `atan2(y, x) * scale`: whether it is negative, and its magnitude as a
+/// fixed-point real. Not both zero.
+pub fn atan2_ref(y: i64, x: i64, scale: u64) -> (bool, Big) {
+    let (ay, ax) = (y.unsigned_abs(), x.unsigned_abs());
+    assert!(ay != 0 || ax != 0);
+    // The angle of (|x|, |y|), in [0, pi / 2].
+    let first = if ay <= ax {
+        atan_ratio(ay, ax)
+    } else {
+        pi().shr(1).sub(&atan_ratio(ax, ay))
+    };
+    let angle = if x < 0 { pi().sub(&first) } else { first };
+    (y < 0, angle.mul_u64(scale))
 }

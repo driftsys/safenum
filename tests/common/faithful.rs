@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, pow_ref, powr_ref};
+use super::big::{Big, FRAC, atan2_ref, pow_ref, powr_ref, sin_cos_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -409,4 +409,83 @@ pub fn check_powi(
     mode: Rounding,
 ) -> Result<(), String> {
     powi_spec(raw, n, den).check(got, mode)
+}
+
+/// The bound of the sine and cosine is `2^-57` of the scale, in steps:
+/// `2^-27` at the largest scale.
+pub const TRIG_ETA_LOG2: u32 = 57;
+
+/// Does `got` honour the contract of `sin` (or `cos`) for `raw / den`?
+///
+/// * `sin(0) = 0` and `cos(0) = 1`, exactly;
+/// * elsewhere the result is faithful, with `eta = 2^-57` of the scale,
+///   and never of the sign opposite to the true one;
+/// * the magnitude never exceeds one, nor, for the sine, that of the
+///   argument.
+pub fn check_trig(
+    got: i32,
+    raw: i32,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    if raw == 0 {
+        let want = if cosine { den as i32 } else { 0 };
+        return if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got}, expected exactly {want}"))
+        };
+    }
+    if got.unsigned_abs() as u64 > den {
+        return Err(format!("{got} is above one"));
+    }
+    if !cosine && got.unsigned_abs() > raw.unsigned_abs() {
+        return Err(format!("{got} is above the argument"));
+    }
+    let (negative, y) = sin_cos_ref(raw as i64, den, den, cosine);
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    // The derived bound: 2^-57 of the scale.
+    let eta = Big::real(den).shr(TRIG_ETA_LOG2);
+    check_faithful_signed(Some(got), negative, &y, mode, &eta)
+}
+
+/// The bound of the arctangent: `eta = 2^-34`.
+pub const ATAN_ETA_LOG2: u32 = 34;
+
+/// Does `got` honour the contract of `checked_atan2` for the ordinate `y`
+/// and the abscissa `x`, two raw values of a format of scale `den`?
+///
+/// * `None` for `y = x = 0`;
+/// * zero, exactly, for `y = 0` and a positive `x`;
+/// * elsewhere the result is faithful, with `eta = 2^-34`, never of the
+///   sign opposite to `y`, and `None` only when it does not fit.
+pub fn check_atan2(
+    got: Option<i32>,
+    y: i32,
+    x: i32,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    if y == 0 && x == 0 {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for the origin"))
+        };
+    }
+    if y == 0 && x > 0 {
+        return if got == Some(0) {
+            Ok(())
+        } else {
+            Err(format!("{got:?}, expected exactly 0"))
+        };
+    }
+    let (negative, v) = atan2_ref(y as i64, x as i64, den);
+    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
+        return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
+    check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
 }

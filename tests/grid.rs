@@ -14,8 +14,11 @@ mod faithful;
 
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
-use faithful::{check_faithful, check_faithful_signed, exp_window, log_eta, pow_spec, powi_spec};
-use safenum::{Dec32, Fx32, Integrator, LowPass, MovingAverage, Rounding, div_round};
+use faithful::{
+    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
+    powi_spec,
+};
+use safenum::{Dec32, Fx32, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
     Ceil,
@@ -734,6 +737,91 @@ fn grid_dec_mul_to() {
         [0, 1, 2, 4, 8, 9],
         [0, 1, 3, 5, 9],
         [0, 1, 2, 3, 6, 9]
+    );
+}
+/// The linear coding of a signal in every decimal format: decoding is the
+/// exact `raw * factor + offset`, encoding the rounded quotient, and
+/// encoding a decoded value gives the raw integer back.
+fn signal_chk<const D: u32>() {
+    let ps = pairs(D as u64 * 5003 + 13);
+    let factors = [1, -1, 2, -3, 5, 75, -100, 1000, 65_536, i32::MAX, i32::MIN];
+    for (k, &(a, b)) in ps.iter().enumerate() {
+        let f = factors[k % factors.len()];
+        let coding = Linear::<D>::new(Dec32::from_raw(f), Dec32::from_raw(b)).expect("non-zero");
+        // Raw integers of 32 bits, and some far beyond.
+        for raw in [
+            a as i64,
+            a as i64 - b as i64,
+            (a as i64) << 20,
+            a as i64 / 1000,
+        ] {
+            let exact = raw as i128 * f as i128 + b as i128;
+            let got = coding.checked_decode(raw);
+            assert_eq!(
+                got.map(|v| v.raw()),
+                fits(exact).then_some(exact as i32),
+                "decode D={D} f={f} o={b} raw={raw}"
+            );
+            if let Some(v) = got {
+                for m in MODES {
+                    assert_eq!(coding.encode(v, m), raw, "round trip D={D} f={f} o={b}");
+                }
+            }
+        }
+        for m in MODES {
+            let want = rnd(a as i128 - b as i128, f as i128, m);
+            assert_eq!(
+                coding.encode(Dec32::from_raw(a), m) as i128,
+                want,
+                "encode D={D} f={f} o={b} v={a} {m:?}"
+            );
+        }
+    }
+}
+#[test]
+fn grid_signal() {
+    each!(signal_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// The decimal text of a binary value: the exact value rounded once to
+/// DIGITS digits, written as an integer with a point DIGITS from the end.
+fn fx_display_chk<const DIGITS: u32, const F: u32>() {
+    let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
+    for m in MODES {
+        for &r in &s {
+            let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            assert_eq!(
+                shown.scaled() as i128,
+                exact,
+                "F={F} DIGITS={DIGITS} {r} {m:?}"
+            );
+            let mag = exact.abs();
+            let sign = if exact < 0 { "-" } else { "" };
+            let want = if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                let frac = format!("{:09}", mag % p10(DIGITS));
+                let frac = &frac[9 - DIGITS as usize..];
+                format!("{sign}{}.{frac}", mag / p10(DIGITS))
+            };
+            assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            if DIGITS >= F {
+                // Exact: the text holds the value itself.
+                assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
+            }
+        }
+    }
+}
+#[test]
+fn grid_fx_display() {
+    cross2!(
+        fx_display_chk,
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
     );
 }
 #[test]
@@ -1942,6 +2030,230 @@ fn grid_pow() {
         ]
     );
     each!(dec_pow_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// Arguments for the sine and cosine in a format of scale `den`: the
+/// smallest values, the values beside each multiple of a quarter turn up
+/// to three turns, the ends of the range, and a few random ones.
+fn trig_args(den: u64, seed: u64) -> Vec<i32> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        100,
+        d / 2,
+        d,
+        3 * d / 2,
+        7 * d,
+        i32::MAX as i128,
+    ];
+    for k in 1..=12i128 {
+        // k * pi / 2.
+        let q = k * d * 15_707_963_267_948_966 / 10_000_000_000_000_000;
+        v.extend([q - 1, q, q + 1, q + 2]);
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..12 {
+        v.push((r.i32() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i32::MIN as i128);
+    v.retain(|&x| x >= i32::MIN as i128 && x <= i32::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+/// The six results of one sine or cosine against each other: the directed
+/// modes bracket the others, one step apart (the result is never a value
+/// of the format but at zero).
+fn trig_modes_chk(what: &str, raw: i32, call: impl Fn(Rounding) -> i32) {
+    let (lo, hi) = (call(Floor), call(Ceil));
+    if raw == 0 {
+        assert_eq!(lo, hi, "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+    }
+}
+
+fn fx_trig_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in trig_args(den, F as u64 * 1723 + 11) {
+        let x = Fx32::<F>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig(got.raw(), raw, den, cosine, m) {
+                    panic!("Fx32<{F}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk(&format!("Fx32<{F}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk(&format!("Fx32<{F}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+fn dec_trig_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in trig_args(den, D as u64 * 3313 + 13) {
+        let x = Dec32::<D>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig(got.raw(), raw, den, cosine, m) {
+                    panic!("Dec32<{D}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk(&format!("Dec32<{D}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk(&format!("Dec32<{D}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+/// The sine and cosine in every format and every mode, against their
+/// contract; and the six results of one call against each other.
+#[test]
+fn grid_trig() {
+    each!(
+        fx_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_trig_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// Coordinates for the arctangent in a format of scale `den`: zero, the
+/// smallest values, one, the ends of the range, values whose quotients
+/// fall on the ends of the table intervals, and a few random ones.
+fn atan_coords(den: u64, seed: u64) -> Vec<i32> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 2, 3, 127, 128, 129, d, d + 1, 2 * d, i32::MAX as i128];
+    let mut r = Rng(seed | 1);
+    for _ in 0..4 {
+        v.push((r.i32() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i32::MIN as i128);
+    v.retain(|&x| x >= i32::MIN as i128 && x <= i32::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i32).collect()
+}
+
+/// The six results of one arctangent against each other: the directed
+/// modes bracket the others, one step apart (two when a result is within
+/// the allowance of a value). At the end of the range, where a directed
+/// mode is `None`, only the contract is checked.
+fn atan_modes_chk(what: &str, exact: bool, call: impl Fn(Rounding) -> Option<i32>) {
+    let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) else {
+        return;
+    };
+    if exact {
+        assert_eq!((lo, hi), (0, 0), "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(
+            n.is_some_and(|n| lo <= n && n <= hi),
+            "{what} {m:?}: {n:?} outside [{lo}, {hi}]"
+        );
+    }
+}
+
+fn fx_atan_chk<const F: u32>() {
+    let den = 1u64 << F;
+    let coords = atan_coords(den, F as u64 * 2741 + 17);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Fx32::<F>::from_raw(y)
+                    .checked_atan2(Fx32::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2(call(m), y, x, den, m) {
+                    panic!("Fx32<{F}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk(&format!("Fx32<{F}> atan2({y}, {x})"), y == 0 && x > 0, call);
+            }
+        }
+        for m in MODES {
+            let got = Fx32::<F>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Fx32::<F>::from_raw(y).checked_atan2(Fx32::ONE, m),
+                "Fx32<{F}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+fn dec_atan_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    let coords = atan_coords(den, D as u64 * 4099 + 19);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Dec32::<D>::from_raw(y)
+                    .checked_atan2(Dec32::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2(call(m), y, x, den, m) {
+                    panic!("Dec32<{D}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk(
+                    &format!("Dec32<{D}> atan2({y}, {x})"),
+                    y == 0 && x > 0,
+                    call,
+                );
+            }
+        }
+        for m in MODES {
+            let got = Dec32::<D>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Dec32::<D>::from_raw(y).checked_atan2(Dec32::ONE, m),
+                "Dec32<{D}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+/// The arctangent in every format and every mode, against its contract;
+/// and the six results of one call against each other.
+#[test]
+fn grid_atan() {
+    each!(
+        fx_atan_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_atan_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
 
 /// The low-pass filter for one shift: three samples from every pair of the
