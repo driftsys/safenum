@@ -2327,6 +2327,40 @@ mod tests {
                 ),
             ]
         );
+        // Large results of Fx32<30> that fall, by chance, within the error
+        // allowance of a representable value (found by an exhaustive scan).
+        // 2^x = 1989874046.000000014: Floor steps one value down.
+        table!(
+            Fx32<30>,
+            checked_exp2,
+            [(
+                955_662_402,
+                [
+                    Some(1_989_874_045),
+                    Some(1_989_874_047),
+                    Some(1_989_874_045),
+                    Some(1_989_874_046),
+                    Some(1_989_874_046),
+                    Some(1_989_874_046)
+                ]
+            )]
+        );
+        // e^x = 1605825021.999999993: Ceil steps one value up.
+        table!(
+            Fx32<30>,
+            checked_exp,
+            [(
+                432_168_282,
+                [
+                    Some(1_605_825_021),
+                    Some(1_605_825_023),
+                    Some(1_605_825_021),
+                    Some(1_605_825_022),
+                    Some(1_605_825_022),
+                    Some(1_605_825_022)
+                ]
+            )]
+        );
         for mode in MODES {
             // Exact points.
             assert_eq!(q16(0).checked_exp(mode), Some(Q16::ONE));

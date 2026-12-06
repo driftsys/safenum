@@ -132,20 +132,32 @@ is within \\( 2^{-56} y \\) steps.
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
-true result lies within \\( 2\eta \\) of a representable value. For the
-exponentials this happens in a systematic place: just beside zero in the finest
-formats. In `Fx32<30>`, the argument of one raw step gives
+true result lies within \\( 2\eta \\) of a representable value. The nearest
+modes are not concerned. For the exponentials this happens in two ways.
+
+**By chance, for large results in the finest formats.** The allowance on each
+side of a representable value is \\( 2^{-56} y \\) steps, about \\( 2^{-26} \\)
+when the result is near \\( 2^{30} \\) steps. Roughly one argument in \\( 2^{25}
+\\) then falls inside it. In `Fx32<30>`, \\( 2^x \\) for the raw argument 955
+662 402 is 1 989 874 046.000 000 014 steps: `Floor` returns 1 989 874 045, a
+correct lower bound one step below the best one. In the other direction, \\( e^x
+\\) for the raw argument 432 168 282 is 1 605 825 021.999 999 993 steps, and
+`Ceil` returns 1 605 825 023. A search over 943 million arguments of `Fx32<30>`
+found 27 such cases across the three functions. The allowance shrinks with the
+result, so they are rarer still for smaller results and coarser formats.
+
+**Systematically, beside zero.** In `Fx32<30>`, the argument of one raw step
+gives
 
 \\[ e^{2^{-30}} \cdot 2^{30} = 2^{30} + 1 + 2^{-31} + \dots \\]
 
 The true result exceeds the raw value \\( 2^{30} + 1 \\) by \\( 2^{-31} \\)
-only, less than \\( \eta \\). `Floor` returns \\( 2^{30} \\), not \\( 2^{30} + 1
-\\): a correct lower bound, one step below the best one. The nearest modes
-return \\( 2^{30} + 1 \\). This concerns `checked_exp` with `Floor` or `Trunc`,
-for the first few raw values on each side of zero (five at most), in the formats
-with \\( F \ge 28 \\) and in `Dec32<9>`: there \\( e^x \\) exceeds \\( 1 + x \\)
-by less than the error bound. `Ceil` is not affected, since the true value is
-just above a representable one, not just below.
+only, less than the allowance. `Floor` returns \\( 2^{30} \\), not \\( 2^{30} +
+1 \\). This concerns `checked_exp` with `Floor` or `Trunc`, for the first few
+raw values on each side of zero (five at most), in the formats with \\( F \ge 28
+\\) and in `Dec32<9>`: there \\( e^x \\) exceeds \\( 1 + x \\) by less than the
+allowance. `Ceil` is not affected beside zero, since the true value is just
+above a representable one, not just below.
 
 ## Measured worst case
 
