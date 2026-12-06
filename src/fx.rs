@@ -1,6 +1,7 @@
 use crate::{
     Dec32, Rounding,
     convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round},
+    exp::{fx_exp, fx_exp2, fx_exp10},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -366,6 +367,74 @@ impl<const F: u32> Fx32<F> {
             Some(Self(r as i32))
         } else {
             None
+        }
+    }
+
+    /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
+    /// the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-25)` of a step; `Floor` and
+    /// `Trunc` never return a value above the true result, `Ceil` never one
+    /// below, within `(1 + 2^-24)` of a step. `e^0` is exactly one.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let one = Fx32::<16>::ONE;
+    /// // e = 2.718281828... = 178145.3 / 2^16
+    /// assert_eq!(one.checked_exp(Rounding::Floor).unwrap().raw(), 178_145);
+    /// assert_eq!(one.checked_exp(Rounding::Ceil).unwrap().raw(), 178_146);
+    /// assert_eq!(Fx32::<16>::ZERO.checked_exp(Rounding::Ceil), Some(one));
+    /// assert_eq!(Fx32::<16>::MAX.checked_exp(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of two `2^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For an integer argument the result is the exact power, rounded
+    /// once.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let q = |i| Fx32::<16>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(3).checked_exp2(Rounding::Floor), Some(q(8)));
+    /// assert_eq!(q(-2).checked_exp2(Rounding::Ceil).unwrap().raw(), 1 << 14); // 0.25
+    /// // 2^0.5 = 1.41421356... = 92681.9 / 2^16
+    /// let half = Fx32::<16>::from_raw(1 << 15);
+    /// assert_eq!(half.checked_exp2(Rounding::NearestTiesEven).unwrap().raw(), 92_682);
+    /// assert_eq!(q(15).checked_exp2(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp2(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of ten `10^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For a non-negative integer argument the result is exact.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let q = |i| Fx32::<16>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(2).checked_exp10(Rounding::Floor), Some(q(100)));
+    /// // 10^-1 = 6553.6 / 2^16
+    /// assert_eq!(q(-1).checked_exp10(Rounding::Floor).unwrap().raw(), 6_553);
+    /// assert_eq!(q(5).checked_exp10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp10(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
         }
     }
 
@@ -1671,6 +1740,572 @@ mod tests {
         for mode in [Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp] {
             assert_eq!(bottom.checked_to_dec::<1>(mode), None, "{mode:?}");
             assert_eq!(bottom.saturating_to_dec::<1>(mode), Dec32::MIN);
+        }
+    }
+
+    /// Values from an independent high-precision computation, one column
+    /// per mode in the order of `MODES`. None of these results is within
+    /// 2^-18 of a rounding boundary, except the exact ones.
+    #[test]
+    fn exp_known_values() {
+        macro_rules! table {
+            ($t:ty, $f:ident, $rows:expr) => {
+                for (raw, want) in $rows {
+                    for (mode, w) in MODES.into_iter().zip(want) {
+                        let got = <$t>::from_raw(raw).$f(mode).map(|x| x.raw());
+                        assert_eq!(got, w, "{} {} {:?}", stringify!($t::$f), raw, mode);
+                    }
+                }
+            };
+        }
+        table!(
+            Fx32<16>,
+            checked_exp,
+            [
+                (
+                    1,
+                    [
+                        Some(65_537),
+                        Some(65_538),
+                        Some(65_537),
+                        Some(65_537),
+                        Some(65_537),
+                        Some(65_537)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(65_535),
+                        Some(65_536),
+                        Some(65_535),
+                        Some(65_535),
+                        Some(65_535),
+                        Some(65_535)
+                    ]
+                ),
+                (
+                    65_536,
+                    [
+                        Some(178_145),
+                        Some(178_146),
+                        Some(178_145),
+                        Some(178_145),
+                        Some(178_145),
+                        Some(178_145)
+                    ]
+                ),
+                (
+                    -65_536,
+                    [
+                        Some(24_109),
+                        Some(24_110),
+                        Some(24_109),
+                        Some(24_109),
+                        Some(24_109),
+                        Some(24_109)
+                    ]
+                ),
+                (
+                    32_768,
+                    [
+                        Some(108_050),
+                        Some(108_051),
+                        Some(108_050),
+                        Some(108_051),
+                        Some(108_051),
+                        Some(108_051)
+                    ]
+                ),
+                (
+                    655_360,
+                    [
+                        Some(1_443_526_462),
+                        Some(1_443_526_463),
+                        Some(1_443_526_462),
+                        Some(1_443_526_462),
+                        Some(1_443_526_462),
+                        Some(1_443_526_462)
+                    ]
+                ),
+                (
+                    -655_360,
+                    [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]
+                ),
+                (
+                    681_391,
+                    [
+                        Some(2_147_470_397),
+                        Some(2_147_470_398),
+                        Some(2_147_470_397),
+                        Some(2_147_470_397),
+                        Some(2_147_470_397),
+                        Some(2_147_470_397)
+                    ]
+                ),
+                (681_392, [None, None, None, None, None, None]),
+                (
+                    -726_817,
+                    [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    100_000,
+                    [
+                        Some(301_412),
+                        Some(301_413),
+                        Some(301_412),
+                        Some(301_412),
+                        Some(301_412),
+                        Some(301_412)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Fx32<16>,
+            checked_exp2,
+            [
+                (
+                    1,
+                    [
+                        Some(65_536),
+                        Some(65_537),
+                        Some(65_536),
+                        Some(65_537),
+                        Some(65_537),
+                        Some(65_537)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(65_535),
+                        Some(65_536),
+                        Some(65_535),
+                        Some(65_535),
+                        Some(65_535),
+                        Some(65_535)
+                    ]
+                ),
+                (
+                    32_768,
+                    [
+                        Some(92_681),
+                        Some(92_682),
+                        Some(92_681),
+                        Some(92_682),
+                        Some(92_682),
+                        Some(92_682)
+                    ]
+                ),
+                (
+                    -32_768,
+                    [
+                        Some(46_340),
+                        Some(46_341),
+                        Some(46_340),
+                        Some(46_341),
+                        Some(46_341),
+                        Some(46_341)
+                    ]
+                ),
+                (
+                    983_039,
+                    [
+                        Some(2_147_460_935),
+                        Some(2_147_460_936),
+                        Some(2_147_460_935),
+                        Some(2_147_460_935),
+                        Some(2_147_460_935),
+                        Some(2_147_460_935)
+                    ]
+                ),
+                (983_040, [None, None, None, None, None, None]),
+                (
+                    -1_114_112,
+                    [Some(0), Some(1), Some(0), Some(1), Some(0), Some(1)]
+                ),
+                (
+                    -1_048_576,
+                    [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]
+                ),
+                (
+                    123_456,
+                    [
+                        Some(241_856),
+                        Some(241_857),
+                        Some(241_856),
+                        Some(241_856),
+                        Some(241_856),
+                        Some(241_856)
+                    ]
+                ),
+                (
+                    -500_000,
+                    [
+                        Some(330),
+                        Some(331),
+                        Some(330),
+                        Some(331),
+                        Some(331),
+                        Some(331)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Fx32<16>,
+            checked_exp10,
+            [
+                (
+                    1,
+                    [
+                        Some(65_538),
+                        Some(65_539),
+                        Some(65_538),
+                        Some(65_538),
+                        Some(65_538),
+                        Some(65_538)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(65_533),
+                        Some(65_534),
+                        Some(65_533),
+                        Some(65_534),
+                        Some(65_534),
+                        Some(65_534)
+                    ]
+                ),
+                (
+                    32_768,
+                    [
+                        Some(207_243),
+                        Some(207_244),
+                        Some(207_243),
+                        Some(207_243),
+                        Some(207_243),
+                        Some(207_243)
+                    ]
+                ),
+                (
+                    -65_536,
+                    [
+                        Some(6_553),
+                        Some(6_554),
+                        Some(6_553),
+                        Some(6_554),
+                        Some(6_554),
+                        Some(6_554)
+                    ]
+                ),
+                (
+                    262_144,
+                    [
+                        Some(655_360_000),
+                        Some(655_360_000),
+                        Some(655_360_000),
+                        Some(655_360_000),
+                        Some(655_360_000),
+                        Some(655_360_000)
+                    ]
+                ),
+                (
+                    295_000,
+                    [
+                        Some(2_078_847_847),
+                        Some(2_078_847_848),
+                        Some(2_078_847_847),
+                        Some(2_078_847_847),
+                        Some(2_078_847_847),
+                        Some(2_078_847_847)
+                    ]
+                ),
+                (295_936, [None, None, None, None, None, None]),
+                (
+                    -200_000,
+                    [Some(58), Some(59), Some(58), Some(58), Some(58), Some(58)]
+                ),
+                (
+                    295_144,
+                    [
+                        Some(2_089_392_202),
+                        Some(2_089_392_203),
+                        Some(2_089_392_202),
+                        Some(2_089_392_203),
+                        Some(2_089_392_203),
+                        Some(2_089_392_203)
+                    ]
+                ),
+            ]
+        );
+        table!(
+            Fx32<30>,
+            checked_exp,
+            [
+                (
+                    536_870_912,
+                    [
+                        Some(1_770_300_984),
+                        Some(1_770_300_985),
+                        Some(1_770_300_984),
+                        Some(1_770_300_984),
+                        Some(1_770_300_984),
+                        Some(1_770_300_984)
+                    ]
+                ),
+                (
+                    -1_073_741_824,
+                    [
+                        Some(395_007_542),
+                        Some(395_007_543),
+                        Some(395_007_542),
+                        Some(395_007_542),
+                        Some(395_007_542),
+                        Some(395_007_542)
+                    ]
+                ),
+                (
+                    744_261_117,
+                    [
+                        Some(2_147_483_646),
+                        Some(2_147_483_647),
+                        Some(2_147_483_646),
+                        Some(2_147_483_646),
+                        Some(2_147_483_646),
+                        Some(2_147_483_646)
+                    ]
+                ),
+                (744_261_118, [None, None, None, None, None, None]),
+                (
+                    -2_147_483_648,
+                    [
+                        Some(145_315_153),
+                        Some(145_315_154),
+                        Some(145_315_153),
+                        Some(145_315_154),
+                        Some(145_315_154),
+                        Some(145_315_154)
+                    ]
+                ),
+                (2_147_483_647, [None, None, None, None, None, None]),
+            ]
+        );
+        table!(
+            Fx32<0>,
+            checked_exp,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (1, [Some(2), Some(3), Some(2), Some(3), Some(3), Some(3)]),
+                (-1, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (2, [Some(7), Some(8), Some(7), Some(7), Some(7), Some(7)]),
+                (
+                    9,
+                    [
+                        Some(8_103),
+                        Some(8_104),
+                        Some(8_103),
+                        Some(8_103),
+                        Some(8_103),
+                        Some(8_103)
+                    ]
+                ),
+                (
+                    10,
+                    [
+                        Some(22_026),
+                        Some(22_027),
+                        Some(22_026),
+                        Some(22_026),
+                        Some(22_026),
+                        Some(22_026)
+                    ]
+                ),
+                (
+                    21,
+                    [
+                        Some(1_318_815_734),
+                        Some(1_318_815_735),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734),
+                        Some(1_318_815_734)
+                    ]
+                ),
+                (22, [None, None, None, None, None, None]),
+                (30, [None, None, None, None, None, None]),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        table!(
+            Fx32<0>,
+            checked_exp2,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (1, [Some(2), Some(2), Some(2), Some(2), Some(2), Some(2)]),
+                (-1, [Some(0), Some(1), Some(0), Some(1), Some(0), Some(1)]),
+                (2, [Some(4), Some(4), Some(4), Some(4), Some(4), Some(4)]),
+                (
+                    9,
+                    [
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512),
+                        Some(512)
+                    ]
+                ),
+                (
+                    10,
+                    [
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024),
+                        Some(1_024)
+                    ]
+                ),
+                (
+                    21,
+                    [
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152),
+                        Some(2_097_152)
+                    ]
+                ),
+                (
+                    22,
+                    [
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304),
+                        Some(4_194_304)
+                    ]
+                ),
+                (
+                    30,
+                    [
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824),
+                        Some(1_073_741_824)
+                    ]
+                ),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (-31, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        table!(
+            Fx32<0>,
+            checked_exp10,
+            [
+                (0, [Some(1), Some(1), Some(1), Some(1), Some(1), Some(1)]),
+                (
+                    1,
+                    [Some(10), Some(10), Some(10), Some(10), Some(10), Some(10)]
+                ),
+                (-1, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+                (
+                    2,
+                    [
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100),
+                        Some(100)
+                    ]
+                ),
+                (
+                    9,
+                    [
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000),
+                        Some(1_000_000_000)
+                    ]
+                ),
+                (10, [None, None, None, None, None, None]),
+                (21, [None, None, None, None, None, None]),
+                (22, [None, None, None, None, None, None]),
+                (30, [None, None, None, None, None, None]),
+                (31, [None, None, None, None, None, None]),
+                (-2, [Some(0), Some(1), Some(0), Some(0), Some(0), Some(0)]),
+            ]
+        );
+        // e^x for x one step from zero in Fx32<30> is 2^30 ± 1 + 2^-31: the
+        // true value is closer to a representable value than the error
+        // bound, so a directed mode steps one value outward.
+        let one = 1 << 30;
+        table!(
+            Fx32<30>,
+            checked_exp,
+            [
+                (
+                    1,
+                    [
+                        Some(one),
+                        Some(one + 2),
+                        Some(one),
+                        Some(one + 1),
+                        Some(one + 1),
+                        Some(one + 1)
+                    ]
+                ),
+                (
+                    -1,
+                    [
+                        Some(one - 2),
+                        Some(one),
+                        Some(one - 2),
+                        Some(one - 1),
+                        Some(one - 1),
+                        Some(one - 1)
+                    ]
+                ),
+            ]
+        );
+        for mode in MODES {
+            // Exact points.
+            assert_eq!(q16(0).checked_exp(mode), Some(Q16::ONE));
+            assert_eq!(q16(0).checked_exp2(mode), Some(Q16::ONE));
+            assert_eq!(q16(0).checked_exp10(mode), Some(Q16::ONE));
+            assert_eq!(q16(14 << 16).checked_exp2(mode), Some(q16(1 << 30)));
+            assert_eq!(q16(-16 << 16).checked_exp2(mode), Some(q16(1)));
+            assert_eq!(q16(4 << 16).checked_exp10(mode), Some(q16(10_000 << 16)));
+            assert_eq!(q16(5 << 16).checked_exp10(mode), None);
+            assert_eq!(Fx32::<30>::ZERO.checked_exp(mode), Some(Fx32::<30>::ONE));
+            assert_eq!(
+                Fx32::<0>::from_raw(30).checked_exp2(mode),
+                Some(Fx32::from_raw(one))
+            );
+            assert_eq!(
+                Fx32::<0>::from_raw(9).checked_exp10(mode),
+                Some(Fx32::from_raw(1_000_000_000))
+            );
+            // Far below and far above the range.
+            let zero_or_one = Some(q16((mode == Ceil) as i32));
+            assert_eq!(q16(i32::MIN).checked_exp(mode), zero_or_one);
+            assert_eq!(q16(i32::MIN).checked_exp2(mode), zero_or_one);
+            assert_eq!(q16(i32::MIN).checked_exp10(mode), zero_or_one);
+            assert_eq!(q16(i32::MAX).checked_exp(mode), None);
+            assert_eq!(q16(i32::MAX).checked_exp2(mode), None);
+            assert_eq!(q16(i32::MAX).checked_exp10(mode), None);
         }
     }
 }

@@ -2,6 +2,9 @@
 //! the implementation: it checks a candidate quotient against the definition
 //! of each mode instead of recomputing it.
 
+pub mod big;
+pub mod faithful;
+
 use safenum::{ParseDecError, Rounding};
 
 /// Is `q` the correct rounding of the exact rational `n / d` under `mode`?

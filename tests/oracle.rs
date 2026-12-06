@@ -2,6 +2,8 @@
 //! mathematically rounded value (saturated where the operation saturates).
 
 mod common;
+use common::big::{Base, exp_ref};
+use common::faithful::{check_faithful, exp_window};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding, div_round};
@@ -719,3 +721,68 @@ fn dec_neg_abs_min() {
         Some(Dec32::from_raw(-5))
     );
 }
+
+/// Arguments of an exponential: any raw value, and values in the window
+/// where the result is neither zero nor out of range.
+fn exp_arg(base: Base, den: u64) -> impl Strategy<Value = i32> {
+    let (lo, hi) = exp_window(base, den);
+    prop_oneof![3 => lo..=hi, 1 => raw()]
+}
+
+macro_rules! exp {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_exp(r in exp_arg(Base::E, FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_exp(m).map(|x| x.raw());
+                    let y = exp_ref(Base::E, r as i64, FX, FX);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_exp2(r in exp_arg(Base::Two, FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_exp2(m).map(|x| x.raw());
+                    let y = exp_ref(Base::Two, r as i64, FX, FX);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_exp10(r in exp_arg(Base::Ten, FX), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_exp10(m).map(|x| x.raw());
+                    let y = exp_ref(Base::Ten, r as i64, FX, FX);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp(r in exp_arg(Base::E, DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_exp(m).map(|x| x.raw());
+                    let y = exp_ref(Base::E, r as i64, DEC, DEC);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp2(r in exp_arg(Base::Two, DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_exp2(m).map(|x| x.raw());
+                    let y = exp_ref(Base::Two, r as i64, DEC, DEC);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp10(r in exp_arg(Base::Ten, DEC), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_exp10(m).map(|x| x.raw());
+                    let y = exp_ref(Base::Ten, r as i64, DEC, DEC);
+                    prop_assert_eq!(check_faithful(got, &y, m), Ok(()));
+                }
+            }
+        }
+    };
+}
+exp!(exp_dec2_fx24, 2, 24);
+exp!(exp_dec0_fx0, 0, 0);
+exp!(exp_dec9_fx30, 9, 30);
+exp!(exp_dec4_fx16, 4, 16);
+exp!(exp_dec1_fx1, 1, 1);

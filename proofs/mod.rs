@@ -6,6 +6,7 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::wide::U128;
 use crate::{Dec32, Fx32, Rounding, div_round};
 
 fn any_mode() -> Rounding {
@@ -896,5 +897,122 @@ fn hypot_total() {
     }
     if b == 0 && a != i32::MIN {
         assert!(fx.is_some() && dec.is_some());
+    }
+}
+
+fn narrow(x: U128) -> u128 {
+    ((x.hi as u128) << 64) | x.lo as u128
+}
+
+fn any_wide() -> (U128, u128) {
+    let x = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    (x, narrow(x))
+}
+
+/// The two-limb addition, subtraction, comparison and shifts agree with
+/// native 128-bit arithmetic, for every pair of values and every shift
+/// count (including counts of 128 and above, which give zero).
+#[kani::proof]
+fn wide_matches_u128() {
+    let ((a, a128), (b, b128)) = (any_wide(), any_wide());
+    assert!(narrow(a.add(b)) == a128.wrapping_add(b128));
+    assert!(narrow(a.sub(b)) == a128.wrapping_sub(b128));
+    assert!(a.lt(b) == (a128 < b128));
+    let n: u32 = kani::any();
+    let (r, l) = if n < 128 {
+        (a128 >> n, a128 << n)
+    } else {
+        (0, 0)
+    };
+    assert!(narrow(a.shr(n)) == r);
+    assert!(narrow(a.shl(n)) == l);
+}
+
+/// The 64 by 64 product from 32-bit pieces is exact when one operand has
+/// at most 16 significant bits, placed at either end of the word, and the
+/// other is any 64-bit value. (Two free 64-bit operands are checked by the
+/// tests: the equivalence of two multipliers is out of reach of the solver.)
+#[kani::proof]
+fn wide_mul_exact_16() {
+    let a: u64 = kani::any();
+    let small = kani::any::<u16>() as u64;
+    let b = if kani::any() { small } else { small << 48 };
+    assert!(narrow(U128::mul(a, b)) == a as u128 * b as u128);
+    assert!(narrow(U128::mul(b, a)) == a as u128 * b as u128);
+}
+
+/// The rounded wide shift meets the definition of each mode, for every
+/// 128-bit value and every shift count from 1 to 130: the result `q`
+/// satisfies the mode's inequality between `q * 2^n` and the value.
+#[kani::proof]
+fn wide_shr_round_spec() {
+    let (x, x128) = any_wide();
+    let n: u32 = kani::any();
+    kani::assume(n >= 1 && n <= 130);
+    let mode = any_mode();
+    let q = narrow(x.shr_round(n, mode));
+    // floor and remainder, without overflow for n >= 128.
+    let (floor, rem) = if n < 128 {
+        (x128 >> n, x128 & ((1u128 << n) - 1))
+    } else {
+        (0, x128)
+    };
+    // Compare the remainder with half a step, 2^(n-1) (above every value
+    // when n > 128).
+    let (below_half, at_half) = if n <= 128 {
+        let half = 1u128 << (n - 1);
+        (rem < half, rem == half)
+    } else {
+        (true, false)
+    };
+    let want = match mode {
+        Rounding::Floor | Rounding::Trunc => floor,
+        Rounding::Ceil => floor + (rem != 0) as u128,
+        Rounding::NearestTiesEven if at_half => floor + (floor & 1),
+        _ if at_half => floor + 1,
+        _ => floor + !below_half as u128,
+    };
+    assert!(q == want);
+}
+
+/// The three exponentials never panic and never return a negative value,
+/// for every raw argument of the working formats and every mode; zero
+/// gives exactly one; the most negative argument gives zero, or one step
+/// under `Ceil`; the largest gives `None`.
+#[kani::proof]
+#[kani::unwind(10)]
+fn exp_total() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let fx = Fx32::<24>::from_raw(raw);
+    let dec = Dec32::<2>::from_raw(raw);
+    let results = [
+        fx.checked_exp(mode).map(|r| r.raw()),
+        fx.checked_exp2(mode).map(|r| r.raw()),
+        fx.checked_exp10(mode).map(|r| r.raw()),
+        dec.checked_exp(mode).map(|r| r.raw()),
+        dec.checked_exp2(mode).map(|r| r.raw()),
+        dec.checked_exp10(mode).map(|r| r.raw()),
+    ];
+    let mut i = 0;
+    while i < 6 {
+        let one = if i < 3 { 1 << 24 } else { 100 };
+        match results[i] {
+            Some(r) => {
+                assert!(r >= 0);
+                assert!(raw != i32::MAX);
+                if raw == 0 {
+                    assert!(r == one);
+                }
+                if raw == i32::MIN {
+                    assert!(r == matches!(mode, Rounding::Ceil) as i32);
+                }
+            }
+            None => assert!(raw > 0),
+        }
+        i += 1;
     }
 }

@@ -7,7 +7,14 @@
 //! It also asserts the documented error bounds, saturation direction and
 //! monotonicity for every sample.
 
+#[path = "common/big.rs"]
+mod big;
+#[path = "common/faithful.rs"]
+mod faithful;
+
 use Rounding::*;
+use big::{Base, exp_ref};
+use faithful::{check_faithful, exp_window};
 use safenum::{Dec32, Fx32, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
@@ -1157,6 +1164,131 @@ fn hypot_chk<const F: u32, const D: u32>() {
         }
     }
 }
+const BASES: [Base; 3] = [Base::Two, Base::E, Base::Ten];
+
+/// Arguments for the exponentials of a format with scale `den`: the edge
+/// grid, every integer and its neighbours, and a sample of the window in
+/// which the result is neither zero nor out of range.
+fn exp_args(base: Base, den: u64, seed: u64) -> Vec<i32> {
+    let mut v = small_grid();
+    for k in -45i64..=45 {
+        for o in [-1, 0, 1] {
+            if let Ok(x) = i32::try_from(k * den as i64 + o) {
+                v.push(x);
+            }
+        }
+    }
+    let (lo, hi) = exp_window(base, den);
+    let span = (hi as i64 - lo as i64) as u64 + 1;
+    let mut r = Rng(seed | 1);
+    for _ in 0..400 {
+        v.push((lo as i64 + (r.next() % span) as i64) as i32);
+        v.push(r.i32());
+    }
+    v.extend([lo, hi]);
+    v
+}
+
+/// The six results for one argument, checked against the contract and
+/// against each other.
+fn exp_results_chk(what: &str, y: &big::Big, call: impl Fn(Rounding) -> Option<i32>) {
+    for m in MODES {
+        if let Err(e) = check_faithful(call(m), y, m) {
+            panic!("{what} {m:?}: {e}");
+        }
+    }
+    assert_eq!(
+        call(Trunc),
+        call(Floor),
+        "{what}: a positive value truncates down"
+    );
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+    }
+}
+
+fn fx_exp_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for base in BASES {
+        for raw in exp_args(base, den, F as u64 * 977 + base as u64) {
+            let y = exp_ref(base, raw as i64, den, den);
+            let x = Fx32::<F>::from_raw(raw);
+            let call = |m| match base {
+                Base::Two => x.checked_exp2(m).map(|r| r.raw()),
+                Base::E => x.checked_exp(m).map(|r| r.raw()),
+                Base::Ten => x.checked_exp10(m).map(|r| r.raw()),
+            };
+            exp_results_chk(&format!("Fx32<{F}> {base:?} {raw}"), &y, call);
+            // Exact points: every mode returns the value itself.
+            let n = raw as i64 >> F;
+            let exact = match base {
+                _ if raw as i64 != n << F => None,
+                Base::Two if (0..=30).contains(&(n + F as i64)) => Some(1i128 << (n + F as i64)),
+                Base::E if raw == 0 => Some(1 << F),
+                Base::Ten if (0..=9).contains(&n) => Some(10i128.pow(n as u32) << F),
+                _ => None,
+            };
+            if let Some(v) = exact.filter(|&v| v <= i32::MAX as i128) {
+                for m in MODES {
+                    assert_eq!(call(m), Some(v as i32), "Fx32<{F}> {base:?} {raw} {m:?}");
+                }
+            }
+        }
+    }
+}
+
+fn dec_exp_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for base in BASES {
+        for raw in exp_args(base, den, D as u64 * 7919 + base as u64) {
+            let y = exp_ref(base, raw as i64, den, den);
+            let x = Dec32::<D>::from_raw(raw);
+            let call = |m| match base {
+                Base::Two => x.checked_exp2(m).map(|r| r.raw()),
+                Base::E => x.checked_exp(m).map(|r| r.raw()),
+                Base::Ten => x.checked_exp10(m).map(|r| r.raw()),
+            };
+            exp_results_chk(&format!("Dec32<{D}> {base:?} {raw}"), &y, call);
+            // Integer arguments of 2^x: the exact power, rounded once. Of
+            // 10^x: exact when representable. e^0 = 1.
+            if raw as i64 % den as i64 == 0 {
+                let n = raw as i64 / den as i64;
+                for m in MODES {
+                    let want = match base {
+                        Base::Two if (0..40).contains(&n) => Some(p10(D) << n),
+                        Base::Two if (-100..0).contains(&n) => Some(rnd(p10(D), 1 << -n, m)),
+                        Base::E if n == 0 => Some(p10(D)),
+                        Base::Ten if (0..=9).contains(&(n + D as i64)) => {
+                            Some(p10((n + D as i64) as u32))
+                        }
+                        _ => None,
+                    };
+                    if let Some(w) = want {
+                        let w = (w <= i32::MAX as i128).then_some(w as i32);
+                        assert_eq!(call(m), w, "Dec32<{D}> {base:?} {raw} {m:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grid_exp() {
+    each!(
+        fx_exp_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_exp_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
 #[test]
 fn grid_recip() {
     each!(

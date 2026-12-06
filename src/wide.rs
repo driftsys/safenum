@@ -1,0 +1,255 @@
+//! Unsigned 128-bit values held as two 64-bit halves.
+//!
+//! The faithful kernels need products and shifts wider than 64 bits. They
+//! are built here from 64-bit operations only, so that no 128-bit
+//! arithmetic is required of the target.
+
+use crate::Rounding;
+
+/// The value `hi * 2^64 + lo`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct U128 {
+    pub(crate) hi: u64,
+    pub(crate) lo: u64,
+}
+
+const LOW32: u64 = 0xffff_ffff;
+
+impl U128 {
+    pub(crate) const ONE: Self = Self { hi: 0, lo: 1 };
+
+    /// The exact product `a * b`, from four 32-bit by 32-bit products.
+    pub(crate) const fn mul(a: u64, b: u64) -> Self {
+        let (a1, a0) = (a >> 32, a & LOW32);
+        let (b1, b0) = (b >> 32, b & LOW32);
+        let (p00, p01, p10, p11) = (a0 * b0, a0 * b1, a1 * b0, a1 * b1);
+        // Three terms below 2^32: no overflow.
+        let mid = (p00 >> 32) + (p01 & LOW32) + (p10 & LOW32);
+        // p11 <= (2^32 - 1)^2 and the three carries are below 2^32 each:
+        // the sum is the high half of a product, below 2^64.
+        Self {
+            hi: p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32),
+            lo: (mid << 32) | (p00 & LOW32),
+        }
+    }
+
+    /// `self + rhs`, modulo 2^128.
+    pub(crate) const fn add(self, rhs: Self) -> Self {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_add(rhs.hi).wrapping_add(carry as u64),
+            lo,
+        }
+    }
+
+    /// `self - rhs`, modulo 2^128.
+    pub(crate) const fn sub(self, rhs: Self) -> Self {
+        let (lo, borrow) = self.lo.overflowing_sub(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_sub(rhs.hi).wrapping_sub(borrow as u64),
+            lo,
+        }
+    }
+
+    /// `floor(self / 2^n)`; zero for `n >= 128`.
+    pub(crate) const fn shr(self, n: u32) -> Self {
+        if n == 0 {
+            self
+        } else if n < 64 {
+            Self {
+                hi: self.hi >> n,
+                lo: (self.lo >> n) | (self.hi << (64 - n)),
+            }
+        } else if n < 128 {
+            Self {
+                hi: 0,
+                lo: self.hi >> (n - 64),
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    /// `self * 2^n`, modulo 2^128; zero for `n >= 128`.
+    pub(crate) const fn shl(self, n: u32) -> Self {
+        if n == 0 {
+            self
+        } else if n < 64 {
+            Self {
+                hi: (self.hi << n) | (self.lo >> (64 - n)),
+                lo: self.lo << n,
+            }
+        } else if n < 128 {
+            Self {
+                hi: self.lo << (n - 64),
+                lo: 0,
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    /// `self < rhs`.
+    pub(crate) const fn lt(self, rhs: Self) -> bool {
+        self.hi < rhs.hi || (self.hi == rhs.hi && self.lo < rhs.lo)
+    }
+
+    const fn is_zero(self) -> bool {
+        self.hi == 0 && self.lo == 0
+    }
+
+    /// `self / 2^n` rounded per `mode`, for any `n`. The value is
+    /// non-negative, so `Trunc` is `Floor` and "away from zero" is "up".
+    /// Precondition: the result is below 2^128 (true whenever `n >= 1`).
+    pub(crate) const fn shr_round(self, n: u32, mode: Rounding) -> Self {
+        let q = self.shr(n);
+        let rem = self.sub(q.shl(n));
+        if rem.is_zero() {
+            return q;
+        }
+        // rem != 0, so n >= 1.
+        let up = match mode {
+            Rounding::Floor | Rounding::Trunc => false,
+            Rounding::Ceil => true,
+            Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+                if n > 128 {
+                    // The half step 2^(n-1) is above every 128-bit value.
+                    false
+                } else {
+                    let half = Self::ONE.shl(n - 1);
+                    if rem.lt(half) {
+                        false
+                    } else if half.lt(rem) {
+                        true
+                    } else {
+                        match mode {
+                            Rounding::NearestTiesEven => q.lo & 1 == 1,
+                            _ => true,
+                        }
+                    }
+                }
+            }
+        };
+        if up { q.add(Self::ONE) } else { q }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn wide(x: u128) -> U128 {
+        U128 {
+            hi: (x >> 64) as u64,
+            lo: x as u64,
+        }
+    }
+
+    const fn narrow(x: U128) -> u128 {
+        ((x.hi as u128) << 64) | x.lo as u128
+    }
+
+    /// Operands that exercise every carry: limbs of all zeros, all ones, a
+    /// single bit at each end, and mixed patterns.
+    const EDGES: [u64; 12] = [
+        0,
+        1,
+        2,
+        0xffff_ffff,
+        0x1_0000_0000,
+        0x1_0000_0001,
+        0x8000_0000_0000_0000,
+        0xffff_ffff_0000_0000,
+        0xffff_ffff_ffff_fffe,
+        u64::MAX,
+        0x0123_4567_89ab_cdef,
+        0xfedc_ba98_7654_3210,
+    ];
+
+    #[test]
+    fn mul_is_exact() {
+        for a in EDGES {
+            for b in EDGES {
+                assert_eq!(
+                    narrow(U128::mul(a, b)),
+                    a as u128 * b as u128,
+                    "{a:#x} * {b:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn add_sub_wrap() {
+        for a in EDGES {
+            for b in EDGES {
+                for c in EDGES {
+                    let x = ((a as u128) << 64) | b as u128;
+                    let y = ((c as u128) << 64) | a as u128;
+                    assert_eq!(narrow(wide(x).add(wide(y))), x.wrapping_add(y));
+                    assert_eq!(narrow(wide(x).sub(wide(y))), x.wrapping_sub(y));
+                    assert_eq!(wide(x).lt(wide(y)), x < y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shifts() {
+        for a in EDGES {
+            for b in EDGES {
+                let x = ((a as u128) << 64) | b as u128;
+                for n in 0..140 {
+                    let (r, l) = if n < 128 { (x >> n, x << n) } else { (0, 0) };
+                    assert_eq!(narrow(wide(x).shr(n)), r, "{x:#x} >> {n}");
+                    assert_eq!(narrow(wide(x).shl(n)), l, "{x:#x} << {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shr_round_table() {
+        use Rounding::*;
+        // (value, shift, [Floor, Ceil, Trunc, TiesAway, TiesEven, TiesUp])
+        let rows: [(u128, u32, [u128; 6]); 12] = [
+            (0, 5, [0; 6]),
+            (40, 3, [5; 6]),                           // exact
+            (41, 3, [5, 6, 5, 5, 5, 5]),               // 5.125
+            (44, 3, [5, 6, 5, 6, 6, 6]),               // 5.5: tie, 5 is odd
+            (52, 3, [6, 7, 6, 7, 6, 7]),               // 6.5: tie, 6 is even
+            (47, 3, [5, 6, 5, 6, 6, 6]),               // 5.875
+            (1, 1, [0, 1, 0, 1, 0, 1]),                // 0.5
+            (1, 2, [0, 1, 0, 0, 0, 0]),                // 0.25
+            (7, 0, [7; 6]),                            // no shift
+            (3 << 100, 101, [1, 2, 1, 2, 2, 2]),       // 1.5 across the halves
+            ((1 << 127) + 1, 128, [0, 1, 0, 1, 1, 1]), // just above a half
+            (u128::MAX, 129, [0, 1, 0, 0, 0, 0]),      // below a quarter
+        ];
+        for (x, n, want) in rows {
+            for (mode, w) in [
+                Floor,
+                Ceil,
+                Trunc,
+                NearestTiesAway,
+                NearestTiesEven,
+                NearestTiesUp,
+            ]
+            .into_iter()
+            .zip(want)
+            {
+                assert_eq!(
+                    narrow(wide(x).shr_round(n, mode)),
+                    w,
+                    "{x:#x} >> {n} {mode:?}"
+                );
+            }
+        }
+        // An exact half across the limb boundary, and at the top.
+        assert_eq!(narrow(wide(1 << 63).shr_round(64, NearestTiesEven)), 0);
+        assert_eq!(narrow(wide(1 << 63).shr_round(64, NearestTiesAway)), 1);
+        assert_eq!(narrow(wide(3 << 63).shr_round(64, NearestTiesEven)), 2);
+        assert_eq!(narrow(wide(1 << 127).shr_round(128, NearestTiesUp)), 1);
+        assert_eq!(narrow(wide(1 << 127).shr_round(128, NearestTiesEven)), 0);
+    }
+}

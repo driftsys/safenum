@@ -25,6 +25,9 @@ integer. There is no `Display`: a binary fraction is shown by converting to
 | `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded               | `None` for a negative value only                              |
 | `checked_recip(mode)`                 | `round(2^(2F) / raw, mode)`, correctly rounded                  | `None` for zero, or if the result does not fit                |
 | `checked_hypot(rhs, mode)`            | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded | `None` if the rounded result does not fit                     |
+| `checked_exp(mode)` | `e^x * 2^F`, faithful (error bound `2^-25` of a step) | `None` if the result does not fit |
+| `checked_exp2(mode)` | `2^x * 2^F`, faithful; exact power rounded once for an integer `x` | `None` if the result does not fit |
+| `checked_exp10(mode)` | `10^x * 2^F`, faithful; exact for an integer `x >= 0` | `None` if the result does not fit |
 | `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`           | `None` if `t` is outside `[0, 1]`                             |
 | `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once            | `None` outside the table, or for an empty or mismatched table |
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                               | never                                                         |
@@ -74,6 +77,15 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   integer: no intermediate overflow and no loss for small values. Derivation in
   [Reciprocal and hypotenuse](../math/recip-hypot.md).
 
+- **`checked_exp`**, **`checked_exp2`** and **`checked_exp10`** are faithful,
+  not correctly rounded: a nearest mode is within `1/2 + 2^-25` of a step of the
+  true value; `Floor` and `Trunc` never exceed it and `Ceil` is never below it,
+  within `1 + 2^-24` of a step. A directed mode may therefore return the next
+  value outward when the true value is within `2^-24` of a representable one.
+  The exact points (`e^0`, integer powers of two, representable integer powers
+  of ten) are exact in every mode. Derivation and measured error in
+  [The exponentials](../math/exp.md).
+
 ## Checked by
 
 - Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
@@ -108,3 +120,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `hypot_correctly_rounded_8`, `hypot_total`; unit tests `recip_known_values`,
   `hypot_known_values`; oracle tests `rh_*`; grid tests `grid_recip`,
   `grid_hypot`; exhaustive tests `recip_small_raws`, `hypot_small_raws`.
+- `checked_exp`, `checked_exp2`, `checked_exp10`: harnesses `exp_total`,
+  `wide_matches_u128`, `wide_mul_exact_16`, `wide_shr_round_spec`; unit tests
+  `exp_known_values` and those of `src/exp.rs` and `src/wide.rs`; oracle tests
+  `exp_*`; grid test `grid_exp`; exhaustive test `exp_whole_window`.

@@ -2,6 +2,8 @@
 //! every sign combination and every tie, before trusting it on 64 bits.
 
 mod common;
+use common::big::{Base, exp_ref};
+use common::faithful::{check_faithful, exp_window};
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use safenum::{Dec32, Fx32, div_round};
 
@@ -520,5 +522,56 @@ fn hypot_small_raws() {
                 assert_eq!(r, d);
             }
         }
+    }
+}
+
+/// The three exponentials on every argument for which the result is
+/// neither zero nor out of range, with a margin on both sides, in four
+/// small formats and every mode.
+#[test]
+fn exp_whole_window() {
+    fn fx<const F: u32>(base: Base) {
+        let den = 1u64 << F;
+        let (lo, hi) = exp_window(base, den);
+        for raw in lo - 40..=hi + 40 {
+            let y = exp_ref(base, raw as i64, den, den);
+            let x = Fx32::<F>::from_raw(raw);
+            for mode in MODES {
+                let got = match base {
+                    Base::Two => x.checked_exp2(mode),
+                    Base::E => x.checked_exp(mode),
+                    Base::Ten => x.checked_exp10(mode),
+                }
+                .map(|r| r.raw());
+                if let Err(e) = check_faithful(got, &y, mode) {
+                    panic!("Fx32<{F}> {base:?} {raw} {mode:?}: {e}");
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>(base: Base) {
+        let den = 10u64.pow(D);
+        let (lo, hi) = exp_window(base, den);
+        for raw in lo - 40..=hi + 40 {
+            let y = exp_ref(base, raw as i64, den, den);
+            let x = Dec32::<D>::from_raw(raw);
+            for mode in MODES {
+                let got = match base {
+                    Base::Two => x.checked_exp2(mode),
+                    Base::E => x.checked_exp(mode),
+                    Base::Ten => x.checked_exp10(mode),
+                }
+                .map(|r| r.raw());
+                if let Err(e) = check_faithful(got, &y, mode) {
+                    panic!("Dec32<{D}> {base:?} {raw} {mode:?}: {e}");
+                }
+            }
+        }
+    }
+    for base in [Base::Two, Base::E, Base::Ten] {
+        fx::<0>(base);
+        fx::<7>(base);
+        dec::<0>(base);
+        dec::<2>(base);
     }
 }
