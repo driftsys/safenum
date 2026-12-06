@@ -1,0 +1,241 @@
+# The arctangent
+
+`checked_atan2` gives the angle of a point from its two coordinates, and `atan`
+the arctangent of one value, both in radians and on both types. They are
+faithful functions of the [precision contract](functions.md), and this page
+follows its four parts: the stated bound, its derivation, the measured worst
+case, and the tests that enforce it.
+
+```rust
+use safenum::{Dec32, Rounding};
+
+let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+// The angle of the point (x, y) = (1, 1) is pi / 4 = 0.78539816...
+assert_eq!(d("1").checked_atan2(d("1"), Rounding::Floor), Some(d("0.7853")));
+assert_eq!(d("1").checked_atan2(d("1"), Rounding::Ceil), Some(d("0.7854")));
+// The ordinate comes first, as in atan2(y, x). Below the x axis the angle
+// is negative: (x, y) = (-1, -1) is at -3 pi / 4 = -2.35619449...
+assert_eq!(d("-1").checked_atan2(d("-1"), Rounding::Floor), Some(d("-2.3562")));
+// The origin has no angle.
+assert_eq!(d("0").checked_atan2(d("0"), Rounding::Floor), None);
+// atan(x) is the angle of the point (1, x).
+assert_eq!(d("1").atan(Rounding::Floor), d("0.7853"));
+```
+
+## The stated bound
+
+`y.checked_atan2(x, mode)` is the angle \\( \theta \\) of the point \\( (x, y)
+\\), in \\( (-\pi, \pi] \\): the angle whose tangent is \\( y / x \\), in the
+quadrant of the point. It has the sign of \\( y \\); on the negative \\( x \\)
+axis it is \\( \pi \\).
+
+Let \\( t \\) be the true result in steps of the format (a real number), and \\(
+r \\) the raw value returned. With \\( \eta = 2^{-25} \\):
+
+| Mode    | Guarantee                                           |
+| ------- | --------------------------------------------------- |
+| nearest | \\( \lvert r - t \rvert \le \tfrac{1}{2} + \eta \\) |
+| `Floor` | \\( r \le t \\) and \\( t - r < 1 + 2\eta \\)       |
+| `Ceil`  | \\( r \ge t \\) and \\( r - t < 1 + 2\eta \\)       |
+
+`Trunc` is `Floor` for a positive angle and `Ceil` for a negative one. The bound
+derived below is much smaller, \\( \eta \le 2^{-65} S + 2^{-52} \\) with \\( S
+\\) the scale, at most \\( 2^{-34} \\); the stated value is the one common to
+the faithful functions.
+
+**`None`.** For the origin, \\( x = y = 0 \\). Otherwise only when the value
+selected by these rules is outside the format, which needs an angle beyond 2
+radians in `Fx32<30>`, or beyond 2.147 483 647 in `Dec32<9>`. Every other format
+holds \\( \pi \\).
+
+**`atan`.** `x.atan(mode)` is the angle of the point \\( (1, x) \\), in \\(
+(-\pi/2, \pi/2) \\). It returns a value, not an `Option`: \\( \pi / 2 \\) fits
+in every format. Its magnitude is never above that of \\( x \\).
+
+**Exact points.** The angle of a point of the positive \\( x \\) axis is zero,
+in every mode; so \\( \arctan 0 = 0 \\). No other point has a representable
+angle, nor one halfway between two values. If \\( \theta \ne 0 \\) were
+rational, \\( e^{2 i \theta} \\) would be transcendental, by the theorem of
+Lindemann and Weierstrass; but it equals \\( (x + i y)^2 / (x^2 + y^2) \\), a
+quotient of integers and \\( i \\).
+
+**The sign.** The returned value never has the sign opposite to that of \\( y
+\\).
+
+**Symmetry.** For \\( y \ne 0 \\), the opposite ordinate gives the opposite
+angle computed in the mirrored mode: `Floor` for `Ceil` and `Ceil` for `Floor`;
+`Trunc` and the nearest modes give the opposite value.
+
+**The quotient only.** The result depends on \\( y / x \\) and the quadrant, not
+on the size of the coordinates: \\( (k y, k x) \\) gives the same raw value as
+\\( (y, x) \\) for every integer \\( k \ge 1 \\) that keeps both in range.
+
+**Beside zero.** For a point within \\( 1/128 \\) of the positive \\( x \\)
+axis, the result starts from the exact quotient \\( S y / x \\). The arctangent
+of \\( k \\) raw steps, for a small \\( k \\), is \\( k \\) steps less a
+correction far below one step: it returns \\( k \\), or \\( k - 1 \\) in the
+mode that rounds toward zero.
+
+## The method
+
+Let \\( a \\) and \\( b \\) be the magnitudes of the raw values of \\( y \\) and
+\\( x \\), \\( h \\) the larger of the two and \\( l \\) the smaller.
+
+1. **Octant.** \\( \varphi = \arctan(l / h) \\) is in \\( [0, \pi / 4] \\). The
+   magnitude of the angle is \\( \varphi \\), \\( \pi / 2 - \varphi \\), \\( \pi
+   / 2 + \varphi \\) or \\( \pi - \varphi \\), by the sign of \\( x \\) and by
+   which of \\( a \\) and \\( b \\) is the larger. The scale plays no part in
+   \\( l / h \\): the two values have the same format.
+2. **Rotation.** With \\( i \\) the integer nearest to \\( 64 l / h \\) (one
+   division),
+
+   \\[ \varphi = \arctan \frac{i}{64} + \arctan u, \qquad u = \frac{64 l - i
+   h}{64 h + i l}, \qquad \lvert u \rvert \le \frac{1}{128}. \\]
+
+   This is the formula of the tangent of a difference; \\( u \\) is an exact
+   quotient of two integers. The 64 angles \\( \arctan(i / 64) \\) are tabulated
+   on 64 bits.
+3. **Leading term.** \\( W = S \lvert u \rvert \\) steps is computed by long
+   division: the integer part, then 52 fractional bits in two divisions. The
+   remainder tells whether the quotient is exact.
+4. **Correction.** \\( \arctan u = u (1 - z P(z)) \\) with \\( z = u^2 \le
+   2^{-14} \\) and \\( P(z) = 1/3 - z/5 + z^2/7 - z^3/9 \\). The value of \\( u
+   \\) for the correction is taken from \\( W \\) by the inverse of the scale (a
+   shift in binary, a 128-bit product in decimal).
+5. **Interval and rounding.** Each part is kept as a lower and an upper bound,
+   in units of \\( 2^{-62} \\) of a step, and the bounds are added or subtracted
+   through the two steps above. `Floor` rounds the lower end down, `Ceil` rounds
+   the upper end up and a nearest mode rounds the middle, after the mode is
+   mirrored for a negative angle. The result is `None` if it is outside the
+   format.
+
+## The derivation
+
+A unit is \\( 2^{-62} \\) of a step.
+
+**The rotation.** Since \\( i \\) is the nearest integer, \\( \lvert 64 l - i h
+\rvert \le h / 2 \le 2^{30} \\), and the denominator is at least \\( 64 h \\):
+so \\( \lvert u \rvert \le 1 / 128 \\). The product \\( S \lvert 64 l - i h
+\rvert \\) is at most \\( 2^{60} \\) and the denominator at most \\( 2^{38} \\):
+a remainder shifted by 26 bits stays below \\( 2^{64} \\).
+
+**The leading term** is below the true quotient by less than \\( 2^{-52} \\)
+step, that is \\( 2^{10} \\) units, and equal to it when the last remainder is
+zero. The upper bound adds \\( 2^{10} \\) units only in the first case.
+
+**The correction.** Its errors, for \\( \delta = W z P(z) \\):
+
+- \\( u \\) is taken from \\( W \\), short by at most \\( 2^{-52} / S \\), and
+  truncated to \\( 2^{-64} \\) twice. In \\( \delta \\), whose derivative in \\(
+  u \\) is \\( 2 S u / 3 \\) steps, this is at most \\( 0.04 \\) unit and \\( S
+  u^2 / 3 \\) units.
+- The first term left out of the series is \\( u z^5 / 11 \\), below \\( 2^{-73}
+  u \\): \\( 2^{-11} S u \\) units.
+- The coefficients are rounded to \\( 2^{-64} \\) and Horner's rule truncates
+  three products, which are scaled by \\( z \\); the product \\( z P \\) keeps
+  its high half. Together less than \\( 1.01 \cdot 2^{-64} \\) on \\( z P \\):
+  \\( 0.26 S u \\) units.
+- The product by \\( W \\) truncates less than one unit.
+
+In all less than \\( 0.26 S u + 1.04 \\) units. The code takes \\( \lfloor W
+\rfloor + 2 \\) units, with \\( \lfloor W \rfloor \\) the integer part of \\( S
+u \\) in steps.
+
+**The table.** An entry is rounded to \\( 2^{-64} \\): half a unit of the table
+is \\( S / 8 \\) units. The product by the scale is exact and its shift
+truncates less than one unit. The code takes \\( \lfloor S / 8 \rfloor + 2 \\)
+units on each side. For \\( i = 0 \\) the entry is zero and nothing is added: \\(
+\varphi \\) is the interval of step 4 alone.
+
+**The quarter turn.** \\( \pi / 2 \\) is stored on 128 bits, rounded down, and
+its product by the scale is truncated: \\( S \pi / 2 \\) is above the computed
+value by less than two units, and \\( S \pi \\) by less than four.
+
+**The result.** On each side of the middle of the interval:
+
+\\[ \frac{S}{8} + 2 + \frac{S}{128} + 2 + 2^{9} + 2 \le \frac{S}{8} +
+\frac{S}{128} + 518 \text{ units}, \\]
+
+so
+
+\\[ \eta \le \left( \frac{S}{8} + \frac{S}{128} + 518 \right) 2^{-62} <
+2^{-64.8} S + 2^{-52.9} \le 2^{-34.8} \text{ steps}. \\]
+
+The interval is twice as wide, within \\( 2\eta \\). Since the true magnitude is
+inside the interval, a directed mode never returns a value on the wrong side.
+
+**The sign and the range.** The kernel works on magnitudes, and the sign of \\(
+y \\) is applied last: the result cannot have the opposite sign. For `atan`,
+the angle is below \\( \pi / 2 \\), at most \\( 1.58 \cdot 10^9 \\) steps,
+which fits. Its magnitude is at most that of the raw argument \\( a \\): for
+\\( \lvert a \rvert < S / 128 \\) the upper end of the interval is at most
+the exact quotient, \\( \lvert a \rvert \\) steps; beyond, up to one, \\(
+\arctan x \\) is below \\( x \\) by more than \\( x^3 / 8 \\), which is
+\\( 2^{-17} \\) step at least in every format, far more than the width of the
+interval; and above one it is below \\( \pi / 2 \\).
+
+## Directed modes near a representable value
+
+The contract allows a directed mode to return the next value outward when the
+true result lies within \\( 2\eta \\) of a representable value. The nearest
+modes are not concerned.
+
+**By chance, in the finest formats.** The interval is at most \\( 2^{-33.8} \\)
+step wide, in `Fx32<30>`: about one point in \\( 2^{34} \\) falls inside it. A
+search over the arctangent of every positive value of `Fx32<30>` and over \\(
+2^{31} \\) random points found none.
+
+**Not beside zero.** Near the positive \\( x \\) axis the leading term is an
+exact quotient and the table adds nothing. When that quotient is a whole number
+of steps, the true result is just below it: `Ceil` returns it, and `Floor` one
+step less, as it must.
+
+## Measured worst case
+
+Against a reference computed with 256 fractional bits, on the sample of the unit
+test (another sample can give a slightly different worst case, within the
+derived bound):
+
+| Quantity                                     | Derived bound                         | Measured worst case | Sample                                                                                             |
+| -------------------------------------------- | ------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
+| Middle of the interval, scales below 2^20    | \\( S / 8 + S / 128 + 520 \\) units   | 98.5 % of the bound | every format: the axes, the diagonals, the ends of the range, the ends of the 64 table intervals,  |
+| Middle of the interval, scales from 2^20     | the same                              | 93.5 % of the bound | and 180 random points                                                                              |
+
+In the coarse formats the bound is the last bit of the quotient, \\( 2^{-52} \\)
+step, and the middle of the interval is half of it away when the quotient ends
+just there. In the fine formats it is the rounding of the table, and one entry
+is rounded by almost half a unit.
+
+## Cost
+
+Four 64-bit divisions (one for the index, three for the quotient), three 128-bit
+products (the inverse of the scale, the correction, the quarter turn), a square,
+three products in the polynomial, one for the table, and shifts. There is no
+loop. The constants are the table of 65 angles, 4 coefficients and \\( \pi / 2
+\\): 568 bytes; the inverses of the powers of ten are shared with the powers.
+
+Monotonicity is not claimed for these functions.
+
+## Checked by
+
+- Unit tests in `src/atan.rs`: every constant is recomputed by the reference
+  (`tables_are_the_documented_values`); `small_starts_from_the_exact_quotient`
+  checks the leading term and its correction; `kernel_contains_the_true_value`
+  asserts that the interval contains the true value, its width, and the
+  measurements above; `fixed_cases`, `rounds_once_in_every_mode` (one column per
+  mode, every octant), `beside_zero_the_results_are_correctly_rounded` and
+  `the_range_ends_at_the_last_value` cover the fixed properties.
+- Unit tests `atan2_known_values` (`src/fx.rs`, `src/dec.rs`): values from an
+  independent computation with 700 bits, in the six modes; the axes, the
+  diagonals, the ends of the range, points beside the ends of the table
+  intervals.
+- Oracle tests `atan_*`: random points in six formats of each type, small
+  coordinates, multiples of a common factor; the faithful bound is checked
+  against the reference, with the symmetry, the common factor and `atan`
+  against `checked_atan2`.
+- Grid test `grid_atan`: every `F` and every `D`, every mode; the six results of
+  one point checked against each other.
+- Exhaustive test `atan2_small_arguments`: every pair of coordinates up to 48 in
+  magnitude, in eight formats.
+- Kani harnesses `atan2_fixed_cases` and `atan_angle_small`: see
+  [Proofs and their limits](../guide/proofs.md).

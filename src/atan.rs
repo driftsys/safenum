@@ -139,11 +139,12 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
     let i = (twice + 1) >> 1;
     let n = (lo << 6).abs_diff(i * hi);
     let (rest_low, rest_high) = small(n, (hi << 6) + i * lo, scale);
-    // The tabulated angle, rounded to 2^-64: within scale / 8 units.
+    // The tabulated angle, rounded to 2^-64: within scale / 8 units, and
+    // one for the shift.
     let (table_low, table_high) = match at(&ATAN_TABLE, i as usize) {
         Some(a) if i != 0 => {
             let t = U128::mul(s, a).shr(2);
-            let err = wide((s >> 3) + 1);
+            let err = wide((s >> 3) + 2);
             (sat_sub(t, err), t.add(err))
         }
         _ => (ZERO, ZERO),
