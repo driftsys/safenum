@@ -275,15 +275,15 @@ pub enum PowiSpec {
     Faithful(bool, Big),
 }
 
-/// The contract of `checked_powi` for `(raw / den)^n`:
+/// The contract of `checked_powi` for `(raw / den)^n`, with `x = p / q`
+/// in lowest terms:
 ///
 /// * `x^0` is one, `0^n` is zero for `n > 0` and `None` for `n < 0`;
-/// * when the exact result, in lowest terms, is a fraction of two 63-bit
-///   integers (found here in 128-bit arithmetic), the result is that
-///   fraction correctly rounded, or `None` if the rounded value does not
-///   fit;
-/// * otherwise the result is faithful to the high-precision value, with
-///   the bound of the exponentials.
+/// * the result is correctly rounded (or `None` if the rounded value does
+///   not fit) when `p^|n|` and `q^|n|` are below 2^33, and when the exact
+///   result is a value of the format or halfway between two;
+/// * otherwise it is faithful to the high-precision value, with the bound
+///   of the exponentials (a correctly rounded result is faithful too).
 pub fn powi_spec(raw: i32, n: i32, den: u64) -> PowiSpec {
     if n == 0 {
         return PowiSpec::Fixed(Some(den as i32));
@@ -293,22 +293,20 @@ pub fn powi_spec(raw: i32, n: i32, den: u64) -> PowiSpec {
     }
     let (a, e) = (raw.unsigned_abs() as u128, n.unsigned_abs());
     let negative = raw < 0 && n % 2 != 0;
-    // |x|^n * den = a^n / den^(n - 1), or den^(e + 1) / a^e for n = -e.
-    let exact = if n > 0 {
-        a.checked_pow(e).zip((den as u128).checked_pow(e - 1))
-    } else {
-        (den as u128)
-            .checked_pow(e.saturating_add(1))
-            .zip(a.checked_pow(e))
-    };
-    if let Some((num, d)) = exact {
-        let g = gcd(num, d);
-        let (num, d) = (num / g, d / g);
-        if num <= i64::MAX as u128 && d <= i64::MAX as u128 {
+    let g = gcd(a, den as u128);
+    let (p, q) = (a / g, den as u128 / g);
+    // |x|^n * den = den * u^e / v^e.
+    let (u, v) = if n > 0 { (p, q) } else { (q, p) };
+    if let Some((ue, ve)) = u.checked_pow(e).zip(v.checked_pow(e))
+        && let Some(num) = ue.checked_mul(den as u128)
+    {
+        let g = gcd(num, ve);
+        let (num, d) = (num / g, ve / g);
+        if d <= 2 || (ue < 1 << 33 && ve < 1 << 33) {
             let num = if negative {
-                -(num as i128)
+                -(num.min(1 << 100) as i128)
             } else {
-                num as i128
+                num.min(1 << 100) as i128
             };
             return PowiSpec::Exact(num, d as i128);
         }

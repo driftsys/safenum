@@ -564,7 +564,7 @@ const POW10: [u32; 10] = [
     1_000_000_000,
 ];
 
-/// `log2(a) * 2^120` for `a` in `1..=2^31`: within 2^-100 of the true
+/// `log2(a) * 2^120` for `a` in `1..=2^31`: within 2^-110 of the true
 /// logarithm, and exact when `a` is a power of two.
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
@@ -868,9 +868,9 @@ mod tests {
 
     #[test]
     fn kernel_is_within_its_derived_bound() {
-        // Derived in docs/math/pow.md: below 2^-108, that is 2^12 units of
-        // 2^-120. (The claim used by the power is 2^-100.)
-        let bound = Big::real(1 << 12);
+        // Derived in docs/math/pow.md: below 760 units of 2^-120, that is
+        // 2^-110.4.
+        let bound = Big::real(760);
         let mut worst = Big::zero();
         let mut check = |a: u32| {
             let err = kernel_error(a);
@@ -1097,6 +1097,53 @@ mod tests {
                 assert_eq!(powi(0, i32::MIN, s, mode), None);
                 assert_eq!(powi(one, i32::MIN, s, mode), Some(one));
                 assert_eq!(powi(-one, i32::MIN, s, mode), Some(one));
+            }
+        }
+    }
+
+    /// Documented behaviour: `(1 + k/S)^n` is `S + nk + n(n-1)k^2/(2S)`
+    /// steps, closer to an integer than the allowance for small `n` and
+    /// `k` in the three finest formats, once the exact path no longer
+    /// applies. `Floor` and `Trunc` then return one step less than the best
+    /// lower bound; `Ceil` and the nearest modes are not affected. The
+    /// table is complete for `|k| <= 3` and `|n| <= 12`.
+    #[test]
+    fn small_powers_beside_one_step_outward_in_the_finest_formats() {
+        use Rounding::*;
+        // (scale, k, the exponents for which Floor is one step low)
+        let table: [(Scale, i32, &[i32]); 20] = [
+            (fx_scale(30), 1, &[-3, -2, 3, 4, 5, 6]),
+            (fx_scale(30), 2, &[3]),
+            (fx_scale(30), 3, &[]),
+            (fx_scale(30), -1, &[-5, -4, -3, -2, 3, 4]),
+            (fx_scale(30), -2, &[-2]),
+            (fx_scale(30), -3, &[]),
+            (fx_scale(29), 1, &[3]),
+            (fx_scale(29), 2, &[]),
+            (fx_scale(29), -1, &[-2]),
+            (fx_scale(29), -2, &[]),
+            (fx_scale(28), 1, &[]),
+            (fx_scale(28), -1, &[]),
+            (dec_scale(9), 1, &[-3, -2, 3, 4, 5]),
+            (dec_scale(9), 2, &[3]),
+            (dec_scale(9), 3, &[]),
+            (dec_scale(9), -1, &[-4, -3, -2, 3, 4]),
+            (dec_scale(9), -2, &[-2]),
+            (dec_scale(9), -3, &[]),
+            (dec_scale(8), 1, &[]),
+            (dec_scale(8), -1, &[]),
+        ];
+        for (s, k, low) in table {
+            let one = s.value as i32;
+            for n in (-12..=12).filter(|&n| n != 0 && n != 1) {
+                // The true value is just above the integer `best`.
+                let best = one + n * k;
+                let step = low.contains(&n) as i32;
+                let what = std::format!("({one} {k:+})^{n}");
+                assert_eq!(powi(one + k, n, s, Floor), Some(best - step), "{what}");
+                assert_eq!(powi(one + k, n, s, Trunc), Some(best - step), "{what}");
+                assert_eq!(powi(one + k, n, s, Ceil), Some(best + 1), "{what}");
+                assert_eq!(powi(one + k, n, s, NearestTiesEven), Some(best), "{what}");
             }
         }
     }

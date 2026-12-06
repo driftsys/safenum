@@ -18,6 +18,7 @@
   - [Reciprocal and hypotenuse](math/recip-hypot.md)
   - [The exponentials](math/exp.md)
   - [The logarithms](math/log.md)
+  - [Integer powers](math/pow.md)
 
 # Using the library
 

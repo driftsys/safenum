@@ -1,0 +1,214 @@
+# Integer powers
+
+`checked_powi` computes \\( x^n \\) for an integer \\( n \\) of either sign, on
+both types. It has two paths. Whenever the result can be written as a fraction
+of two 63-bit integers it is computed exactly and rounded once. Otherwise it is
+a faithful function of the [precision contract](functions.md), and this page
+follows the four parts of that contract: the stated bound, its derivation, the
+measured worst case, and the tests that enforce it.
+
+```rust
+use safenum::{Dec32, Fx32, Rounding};
+
+let x: Dec32<4> = "1.05".parse().unwrap();
+// 1.05^100 = 131.50125...
+assert_eq!(x.checked_powi(100, Rounding::Floor).unwrap().to_string(), "131.5012");
+assert_eq!(x.checked_powi(100, Rounding::Ceil).unwrap().to_string(), "131.5013");
+
+// Exact results are exact in every mode.
+let three = Fx32::<16>::checked_from_int(-3).unwrap();
+let cube = Fx32::<16>::checked_from_int(-27).unwrap();
+assert_eq!(three.checked_powi(3, Rounding::Floor), Some(cube));
+assert_eq!(three.checked_powi(3, Rounding::Ceil), Some(cube));
+```
+
+## The stated bound
+
+Let \\( y \\) be the true result in steps of the format, of either sign, and \\(
+r \\) the raw value returned.
+
+**Fixed cases.** \\( x^0 = 1 \\) for every \\( x \\), zero included. \\( 0^n = 0
+\\) for \\( n > 0 \\), and `None` for \\( n < 0 \\). \\( x^1 = x \\).
+
+**Correctly rounded cases.** Write \\( x = p / q \\) in lowest terms. The result
+is the exact value rounded once, in every mode, when either holds:
+
+- \\( p^{\lvert n \rvert} \\) and \\( q^{\lvert n \rvert} \\) are below \\(
+  2^{33} \\);
+- the exact result is a value of the format, or lies halfway between two.
+
+So an exact result is returned exactly, and a tie is broken by the mode. The
+implementation takes the exact path somewhat more often than this (see the
+method).
+
+**Faithful cases.** Everywhere else, with \\( \eta \\) the smaller of \\(
+2^{-25} \\) and \\( 2^{-56} \lvert y \rvert \\):
+
+| Mode    | Guarantee                                                                         |
+| ------- | --------------------------------------------------------------------------------- |
+| nearest | \\( \lvert r - y \rvert \le \tfrac{1}{2} + \eta \\)                               |
+| `Floor` | \\( r \le y \\) and \\( y - r < 1 + 2\eta \\)                                     |
+| `Ceil`  | \\( r \ge y \\) and \\( r - y < 1 + 2\eta \\)                                     |
+| `Trunc` | `Floor` for a positive result, `Ceil` for a negative one; never the opposite sign |
+
+The result is `None` when the value selected by these rules is not a raw value
+of the format. A magnitude far below one step gives zero, or one step away from
+zero in the mode that rounds away from it.
+
+## The method
+
+Let \\( S \\) be the scale of the format, \\( a \\) the magnitude of the raw
+value and \\( e = \lvert n \rvert \\). The sign of the result is that of \\( x
+\\) when \\( n \\) is odd.
+
+**Exact path.** \\( a / S \\) is reduced to \\( p / q \\): the common divisor of
+\\( a \\) and \\( S \\) is a power of two in binary, and a power of two times a
+power of five in decimal, so no general algorithm is needed. Let \\( u / v \\)
+be \\( p / q \\) for \\( n > 0 \\) and \\( q / p \\) for \\( n < 0 \\). The
+magnitude of the result is
+
+\\[ \lvert y \rvert = \frac{S u^e}{v^e}. \\]
+
+\\( u^e \\) and \\( v^e \\) are computed by squaring and multiplying, with a
+check for overflow at each step. The scale is reduced against \\( v^e \\) in the
+same way as above. If the numerator and the denominator are both below \\(
+2^{63} \\), the rounded division of the library gives the correctly rounded
+result.
+
+**Why the other cases can be approximated.** Suppose the exact path does not
+apply. The fraction above is then in lowest terms, since \\( u \\) and \\( v \\)
+have no common factor and the scale was reduced against \\( v^e \\).
+
+- If the denominator is 1 or 2, the numerator is at least \\( 2^{63} \\): the
+  result is far out of range, and the approximation returns `None` too.
+- If the denominator is above 2, the result is neither an integer nor halfway
+  between two integers.
+
+So no exact value and no tie ever reaches the approximation.
+
+**Approximate path.** \\( \lvert y \rvert = 2^{t} S \\) with \\( t = n \log_2 (a
+/ S) \\).
+
+1. **Logarithm.** \\( \log_2 a \\) is computed in units of \\( 2^{-120} \\), on
+   128 bits held as two halves. Two reductions bring the argument close to one.
+   The first is that of the [logarithms](log.md): a 32-entry table gives \\( m
+   c_i = 1 + r_1 \\) with \\( \lvert r_1 \rvert < 1/64 \\). The second
+   multiplies by a 33-bit approximation of \\( 1 / (1 + j / 2048) \\), where \\(
+   j \\) is \\( r_1 \\) rounded to 11 fractional bits (65 values), and gives \\(
+   1 + r_2 \\) exactly on 96 bits, with \\( \lvert r_2 \rvert < 2^{-11.97} \\).
+   Then \\[ \log_2 m = -\log_2 c_i - \log_2 c'_j + \log_2 (1 + r_2), \\] with
+   the last term from the Taylor polynomial of degree 8, evaluated by Horner's
+   rule with 128-bit products.
+2. **Exponent.** \\( \log_2 S \\) is subtracted (an integer in binary, a table
+   in decimal), and the difference is multiplied by \\( e \\). The product is
+   exact. It is split into an integer \\( k \\) and a fraction kept on 64 bits.
+   A product of \\( 2^8 \\) or more is out of range on one side or the other.
+3. **Exponential.** \\( 2^{k + f} S \\) is formed and rounded by the kernel of
+   the [exponentials](exp.md), with its error interval for the directed modes.
+   For a negative result the magnitude is rounded in the mirrored direction.
+
+## The derivation
+
+**Logarithm: below 760 units of \\( 2^{-120} \\)**, that is \\( 2^{-110.4} \\).
+
+- The polynomial stops at degree 8. The neglected terms sum to less than \\(
+  \lvert r_2 \rvert^9 / (9 \ln 2) \cdot 1.001 < 2^{-110.43} \\), which is 757
+  units. This is the whole error, to within two units:
+- the two table values are rounded to \\( 2^{-124} \\); each coefficient is
+  rounded and each product truncated at \\( 2^{-124} \\), and all but the last
+  are then multiplied by \\( \lvert r_2 \rvert \\); the sum is truncated to \\(
+  2^{-120} \\), which adds less than one unit.
+
+In decimal the table of \\( \log_2 S \\) adds half a unit.
+
+**Exponent: below \\( 2.01 \cdot 2^{-64} \\).** The error of the logarithm is
+multiplied by \\( e \le 2^{31} \\): at most \\( 2^{-79} \\). The fraction is
+truncated to 64 bits, and for a negative exponent its complement is taken one
+unit short: at most \\( 2 \cdot 2^{-64} \\).
+
+**Result.** The kernel of the exponentials allows an exponent error of \\( 66
+\cdot 2^{-64} \\) within its own bound (see [its derivation](exp.md)): the power
+is well inside it, and inherits the bound of the exponentials, a relative \\(
+2^{-56} \\) of the result and at most \\( 2^{-25} \\) of a step.
+
+## Directed modes near a representable value
+
+On the approximate path a directed mode may return the next value outward when
+the true result lies within \\( 2\eta \\) of a representable value. The nearest
+modes are not concerned. This happens by chance for large results in the finest
+formats, as for the [exponentials](exp.md), and systematically for small powers
+beside one.
+
+In `Fx32<30>`, the cube of the value one raw step above one is
+
+\\[ (1 + 2^{-30})^3 \cdot 2^{30} = 2^{30} + 3 + 3 \cdot 2^{-30} + \dots \\]
+
+The square is exact arithmetic, but the cube is not a fraction of two 63-bit
+integers. The true result exceeds the raw value \\( 2^{30} + 3 \\) by \\( 3
+\cdot 2^{-30} \\), less than the allowance: `Floor` returns \\( 2^{30} + 2 \\).
+In general \\( (1 + k/S)^n S = S + nk + n(n-1)k^2 / (2S) + \dots \\), just above
+an integer. This concerns `Floor` and `Trunc` only, in three formats, for these
+exponents (complete for \\( \lvert k \rvert \le 3 \\) and \\( \lvert n \rvert
+\le 12 \\)):
+
+| Format     | \\( k = 1 \\)      | \\( k = -1 \\)       | \\( k = 2 \\) | \\( k = -2 \\) |
+| ---------- | ------------------ | -------------------- | ------------- | -------------- |
+| `Fx32<30>` | -3, -2, 3, 4, 5, 6 | -5, -4, -3, -2, 3, 4 | 3             | -2             |
+| `Fx32<29>` | 3                  | -2                   | none          | none           |
+| `Dec32<9>` | -3, -2, 3, 4, 5    | -4, -3, -2, 3, 4     | 3             | -2             |
+
+`Ceil` is not affected, since the true value is just above a representable one,
+not just below.
+
+## Measured worst case
+
+Against a reference computed with 256 fractional bits, on the samples of the
+unit tests:
+
+| Quantity                   | Derived bound | Measured worst case | Sample                                                                      |
+| -------------------------- | ------------- | ------------------- | --------------------------------------------------------------------------- |
+| Logarithm \\( \log_2 a \\) | 760 units     | 737 units           | every integer up to 4096, the ends of the 32 table intervals, 20 000 random |
+
+A unit is \\( 2^{-120} \\). The rest of the path is the kernel of the
+exponentials, whose measured error is on [its page](exp.md).
+
+## Cost
+
+The exact path is at most 62 multiplications of 64-bit integers and one 64-bit
+division. The approximate path is two products for the reductions, nine products
+of 128 bits by 128 bits for the polynomial (each is four 64-bit by 64-bit
+products, that is sixteen 32-bit by 32-bit multiplications), two products for
+the exponent, and the kernel of the exponentials. There is no division on the
+approximate path. The constants are tables of 32 and 65 values of 128 bits, 65
+values of 64 bits, 8 coefficients and 10 decimal constants: about 2.4 kilobytes.
+
+Monotonicity is not claimed.
+
+## Checked by
+
+- Unit tests in `src/pow.rs`: every constant is recomputed by the reference
+  (`tables_are_the_documented_values`); the measurement above is asserted
+  against its derived bound (`kernel_is_within_its_derived_bound`);
+  `exact_powers_fit_or_not`, `common_divisor_with_the_scale` and
+  `exact_path_rounds_once` (one column per mode, both signs) cover the exact
+  path; `trivial_cases` the fixed cases;
+  `small_powers_beside_one_step_outward_in_the_finest_formats` pins the table
+  above.
+- Unit test `mul_shr_is_the_shifted_product` in `src/wide.rs` for the 128-bit
+  product.
+- Unit tests `powi_known_values` (`src/fx.rs`, `src/dec.rs`): values from exact
+  rational arithmetic, and from an independent high-precision computation for
+  the large exponents; ties, both signs, both ends of the range.
+- Oracle tests `powi_*`: random bases and exponents in six formats of each type,
+  bases beside one with exponents up to \\( 2^{31} \\) included. The exact
+  result is recomputed in 128-bit arithmetic where it fits, and the faithful
+  bound is checked against the reference elsewhere.
+- Grid test `grid_powi`: every `F` and every `D`, every mode; the six results of
+  one power checked against each other.
+- Exhaustive test `powi_small_arguments`: every raw value from -120 to 120 with
+  every exponent from -24 to 24, in four small formats.
+- Kani harnesses: see [Proofs and their limits](../guide/proofs.md).
+
+The reference (`tests/common/big.rs`) shares nothing with the implementation: it
+computes the logarithm of an integer from an `atanh` series and the exponential
+from its Taylor series, on big integers.
