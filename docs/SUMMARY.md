@@ -19,6 +19,7 @@
   - [The exponentials](math/exp.md)
   - [The logarithms](math/log.md)
   - [Powers](math/pow.md)
+- [Filters: state without drift](math/filters.md)
 
 # Using the library
 
@@ -34,3 +35,4 @@
   - [Fx32](reference/fx.md)
   - [Decimal to binary](reference/to_fx.md)
   - [Binary to decimal](reference/to_dec.md)
+  - [Filters](reference/filter.md)

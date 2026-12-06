@@ -50,6 +50,9 @@ Proved for all inputs:
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
+- Filters: from any state it can be in, the low-pass filter keeps its output and
+  its state between its inputs, and approaches a constant input without passing
+  it; the integrator keeps its sum and its value within the limits.
 - The square root is correctly rounded in every mode for every 16-bit raw value
   (`Fx32<8>` and `Dec32<2>`: the non-negative ones, and `None` for the negative
   ones). Its kernel satisfies the definition of the integer root on 16-bit

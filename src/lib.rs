@@ -97,5 +97,6 @@ mod big;
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
+#[doc = include_str!("../docs/math/filters.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
 struct BookDoctests;
