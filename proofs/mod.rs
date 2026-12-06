@@ -808,3 +808,62 @@ fn interp_total() {
         assert!(inside);
     }
 }
+
+/// The reciprocal never panics, for every i32 raw value, in Fx32<24> and
+/// Dec32<2>: `None` for zero, and a result has the sign of its input or is
+/// zero. As for the other divisions by a run-time value, the value of the
+/// quotient is checked by the tests only.
+#[kani::proof]
+fn recip_total() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let fx = Fx32::<24>::from_raw(raw).checked_recip(mode);
+    let dec = Dec32::<2>::from_raw(raw).checked_recip(mode);
+    if raw == 0 {
+        assert!(fx.is_none() && dec.is_none());
+    }
+    if let Some(r) = fx {
+        assert!(raw != 0 && (r.raw() == 0 || (r.raw() < 0) == (raw < 0)));
+    }
+    if let Some(r) = dec {
+        assert!(raw != 0 && (r.raw() == 0 || (r.raw() < 0) == (raw < 0)));
+    }
+}
+
+/// The hypotenuse of two 8-bit raw values is correctly rounded in every
+/// mode (checked by squaring), and identical in the two types.
+#[kani::proof]
+#[kani::unwind(34)]
+fn hypot_correctly_rounded_8() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    let mode = any_mode();
+    let r = Fx32::<16>::from_raw(a)
+        .checked_hypot(Fx32::from_raw(b), mode)
+        .unwrap()
+        .raw() as i64;
+    let d = Dec32::<2>::from_raw(a)
+        .checked_hypot(Dec32::from_raw(b), mode)
+        .unwrap()
+        .raw() as i64;
+    assert!(r == d && r >= 0);
+    let n = (a as i64) * (a as i64) + (b as i64) * (b as i64);
+    match mode {
+        Rounding::Floor | Rounding::Trunc => assert!(r * r <= n && n < (r + 1) * (r + 1)),
+        Rounding::Ceil => assert!(n <= r * r && (r == 0 || (r - 1) * (r - 1) < n)),
+        _ => assert!(
+            4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n)
+        ),
+    }
+}
+
+/// The hypotenuse never panics for any pair of i32 raw values: the sum of
+/// squares fits, and a result is not negative and not below either leg.
+#[kani::proof]
+#[kani::unwind(34)]
+fn hypot_total() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    if let Some(r) = Fx32::<16>::from_raw(a).checked_hypot(Fx32::from_raw(b), any_mode()) {
+        let r = r.raw() as i64;
+        assert!(r >= (a as i64).abs() && r >= (b as i64).abs());
+    }
+}

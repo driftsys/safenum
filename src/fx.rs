@@ -317,6 +317,58 @@ impl<const F: u32> Fx32<F> {
         Some(Self(sqrt_round((self.0 as u64) << F, mode) as i32))
     }
 
+    /// The reciprocal `1 / self`, correctly rounded per `mode`. `None` for
+    /// zero, or when the rounded result does not fit.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let four = Fx32::<16>::checked_from_int(4).unwrap();
+    /// assert_eq!(four.checked_recip(Rounding::Floor).unwrap().raw(), 1 << 14); // 0.25
+    /// let three = Fx32::<16>::checked_from_int(3).unwrap();
+    /// // 1/3 = 21845.33 / 2^16
+    /// assert_eq!(three.checked_recip(Rounding::Ceil).unwrap().raw(), 21_846);
+    /// assert_eq!(Fx32::<16>::ZERO.checked_recip(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_recip(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        // The raw result is 2^(2F) / raw, and 2^(2F) <= 2^60.
+        match div_round(Self::SCALE * Self::SCALE, self.0 as i64, mode) {
+            Some(v) if fits_i32(v) => Some(Self(v as i32)),
+            _ => None,
+        }
+    }
+
+    /// The length of the hypotenuse, `sqrt(self^2 + rhs^2)`, correctly
+    /// rounded per `mode`. `None` if the rounded result does not fit.
+    ///
+    /// The sum of squares is formed exactly, so the result is the true
+    /// length rounded once, with no intermediate overflow and no loss for
+    /// small values. The three nearest modes agree, as for the square root.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let q = |i| Fx32::<16>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(3).checked_hypot(q(-4), Rounding::Floor), Some(q(5)));
+    /// // sqrt(2) = 92681.9 / 2^16
+    /// assert_eq!(q(1).checked_hypot(q(1), Rounding::Floor).unwrap().raw(), 92_681);
+    /// assert_eq!(Fx32::<16>::MAX.checked_hypot(Fx32::MAX, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_hypot(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        // Each square is at most 2^62: the sum is at most 2^63 and fits u64.
+        // The scale cancels: the raw result is the root of the raw sum.
+        let (a, b) = (
+            (self.0 as i64).unsigned_abs(),
+            (rhs.0 as i64).unsigned_abs(),
+        );
+        let r = sqrt_round(a * a + b * b, mode);
+        if r <= i32::MAX as u64 {
+            Some(Self(r as i32))
+        } else {
+            None
+        }
+    }
+
     /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):
     /// `self + (to - self) * t`, rounded once per `mode`. `None` if `t` is
     /// outside `[0, 1]`.
@@ -540,6 +592,192 @@ mod tests {
     }
     const ONE: i32 = 1 << 24;
     const HALF: i32 = 1 << 23;
+
+    #[test]
+    fn recip_known_values() {
+        // Columns follow MODES. Q16.16: 1/3 = 21845.33 steps.
+        for (raw, want) in [
+            (1 << 16, [1 << 16; 6]),
+            (2 << 16, [1 << 15; 6]),
+            (1 << 15, [2 << 16; 6]),
+            (-(1 << 16), [-(1 << 16); 6]),
+            (3 << 16, [21_845, 21_846, 21_845, 21_845, 21_845, 21_845]),
+            (
+                -(3 << 16),
+                [-21_846, -21_845, -21_845, -21_845, -21_845, -21_845],
+            ),
+            // 2^32 / 3 = 1431655765.33: the largest result of a positive raw.
+            (
+                3,
+                [
+                    1_431_655_765,
+                    1_431_655_766,
+                    1_431_655_765,
+                    1_431_655_765,
+                    1_431_655_765,
+                    1_431_655_765,
+                ],
+            ),
+            // 2^32 / MAX = 2.0000000009.
+            (i32::MAX, [2, 3, 2, 2, 2, 2]),
+            // 2^32 / MIN = -2 exactly.
+            (i32::MIN, [-2; 6]),
+            // 2^32 / -2 = -2^31: the smallest value, exactly.
+            (-2, [i32::MIN; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    q16(raw).checked_recip(mode),
+                    Some(q16(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        for mode in MODES {
+            assert_eq!(q16(0).checked_recip(mode), None);
+            // 2^32 and 2^31 are out of range; so is -2^32.
+            assert_eq!(q16(1).checked_recip(mode), None);
+            assert_eq!(q16(2).checked_recip(mode), None);
+            assert_eq!(q16(-1).checked_recip(mode), None);
+        }
+        // Ties, in a format with one fractional bit: 4 / 8 = 0.5 of a step.
+        let q1 = Fx32::<1>::from_raw;
+        for (raw, want) in [(8, [0, 1, 0, 1, 0, 1]), (-8, [-1, 0, 0, -1, 0, 0])] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    q1(raw).checked_recip(mode),
+                    Some(q1(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        // Fx32<0>: 1 / n is 0 or 1 by rounding; Fx32<30>: 1 / 1 = 1.
+        assert_eq!(
+            Fx32::<0>::from_raw(1).checked_recip(Floor).map(Fx32::raw),
+            Some(1)
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(3).checked_recip(Floor).map(Fx32::raw),
+            Some(0)
+        );
+        assert_eq!(
+            Fx32::<0>::from_raw(3).checked_recip(Ceil).map(Fx32::raw),
+            Some(1)
+        );
+        assert_eq!(Fx32::<30>::ONE.checked_recip(Floor), Some(Fx32::<30>::ONE));
+        // In Q2.30, 1 / 0.5 = 2 is out of range and 1 / -0.5 = -2 is MIN.
+        assert_eq!(Fx32::<30>::from_raw(1 << 29).checked_recip(Floor), None);
+        assert_eq!(
+            Fx32::<30>::from_raw(-(1 << 29)).checked_recip(Floor),
+            Some(Fx32::MIN)
+        );
+    }
+
+    #[test]
+    fn hypot_known_values() {
+        for mode in MODES {
+            // 3-4-5 with every combination of signs, and the degenerate cases.
+            for (a, b) in [(3, 4), (-3, 4), (3, -4), (-3, -4), (4, 3)] {
+                assert_eq!(
+                    q16(a << 16).checked_hypot(q16(b << 16), mode),
+                    Some(q16(5 << 16))
+                );
+            }
+            assert_eq!(q16(0).checked_hypot(q16(0), mode), Some(q16(0)));
+            assert_eq!(q16(-7).checked_hypot(q16(0), mode), Some(q16(7)));
+            assert_eq!(
+                q16(0).checked_hypot(q16(i32::MAX), mode),
+                Some(q16(i32::MAX))
+            );
+            // |MIN| = 2^31 does not fit, alone or with anything.
+            assert_eq!(q16(i32::MIN).checked_hypot(q16(0), mode), None);
+            assert_eq!(q16(i32::MIN).checked_hypot(q16(i32::MIN), mode), None);
+            assert_eq!(q16(i32::MAX).checked_hypot(q16(i32::MAX), mode), None);
+            // sqrt(MAX^2 + 65536^2) = 2^31 + 2e-10: just out, in every mode.
+            assert_eq!(q16(i32::MAX).checked_hypot(q16(65_536), mode), None);
+        }
+        // Columns follow MODES.
+        for (a, b, want) in [
+            // sqrt(2) = 92681.90 steps; sqrt(5) raw = 2.236.
+            (
+                1 << 16,
+                1 << 16,
+                [
+                    Some(92_681),
+                    Some(92_682),
+                    Some(92_681),
+                    Some(92_682),
+                    Some(92_682),
+                    Some(92_682),
+                ],
+            ),
+            (1, 2, [Some(2), Some(3), Some(2), Some(2), Some(2), Some(2)]),
+            (
+                -1,
+                -1,
+                [Some(1), Some(2), Some(1), Some(1), Some(1), Some(1)],
+            ),
+            // 2147483646.60 and 2147483647.31: the top of the range.
+            (
+                1_518_500_249,
+                1_518_500_249,
+                [
+                    Some(2_147_483_646),
+                    Some(i32::MAX),
+                    Some(2_147_483_646),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+            (
+                1_518_500_250,
+                -1_518_500_249,
+                [
+                    Some(i32::MAX),
+                    None,
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+            // MAX + 2e-10: only rounding up leaves the range.
+            (
+                i32::MAX,
+                1,
+                [
+                    Some(i32::MAX),
+                    None,
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                    Some(i32::MAX),
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    q16(a).checked_hypot(q16(b), mode),
+                    want.map(q16),
+                    "{a} {b} {mode:?}"
+                );
+            }
+        }
+        // The format does not enter: same raw result with 0 and 30 bits.
+        assert_eq!(
+            Fx32::<0>::from_raw(3)
+                .checked_hypot(Fx32::from_raw(4), Floor)
+                .map(Fx32::raw),
+            Some(5)
+        );
+        assert_eq!(
+            Fx32::<30>::from_raw(3)
+                .checked_hypot(Fx32::from_raw(4), Floor)
+                .map(Fx32::raw),
+            Some(5)
+        );
+    }
 
     #[test]
     fn lerp_known_values() {

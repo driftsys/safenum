@@ -181,6 +181,47 @@ macro_rules! conversions {
     };
 }
 
+macro_rules! recip_hypot {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn fx_recip(r in raw(), m in mode()) {
+                    let got = Fx32::<$f>::from_raw(r).checked_recip(m).map(|x| x.raw() as i128);
+                    let want = if r == 0 { None } else { fit(exact_round(1i128 << (2 * $f), r as i128, m)) };
+                    prop_assert_eq!(got, want);
+                }
+
+                #[test]
+                fn dec_recip(r in raw(), m in mode()) {
+                    let got = Dec32::<$d>::from_raw(r).checked_recip(m).map(|x| x.raw() as i128);
+                    let want = if r == 0 { None } else { fit(exact_round(10i128.pow(2 * $d), r as i128, m)) };
+                    prop_assert_eq!(got, want);
+                }
+
+                #[test]
+                fn hypot(a in raw(), b in raw(), m in mode()) {
+                    let n = (a as i128 * a as i128 + b as i128 * b as i128) as u128;
+                    let fx = Fx32::<$f>::from_raw(a).checked_hypot(Fx32::from_raw(b), m).map(|x| x.raw());
+                    let dec = Dec32::<$d>::from_raw(a).checked_hypot(Dec32::from_raw(b), m).map(|x| x.raw());
+                    prop_assert_eq!(fx, dec);
+                    match fx {
+                        Some(r) => prop_assert!(r >= 0 && is_rounded_sqrt(n, m, r as u128)),
+                        // Out of range: no value up to MAX is the rounded root.
+                        None => prop_assert!(!is_rounded_sqrt(n, m, i32::MAX as u128) && n > (i32::MAX as u128).pow(2)),
+                    }
+                }
+            }
+        }
+    };
+}
+recip_hypot!(rh_dec2_fx24, 2, 24);
+recip_hypot!(rh_dec0_fx0, 0, 0);
+recip_hypot!(rh_dec9_fx30, 9, 30);
+recip_hypot!(rh_dec4_fx16, 4, 16);
+recip_hypot!(rh_dec1_fx1, 1, 1);
+
 /// A weight in `[0, scale]`, biased to the ends and the middle.
 fn weight(scale: i32) -> impl Strategy<Value = i32> {
     prop_oneof![

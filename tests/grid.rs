@@ -1054,6 +1054,110 @@ fn grid_interp() {
     interp_chk::<8, 30, 1, 9>(77_777);
 }
 
+/// Reciprocal over the grid: `None` for zero and out of range, the rounded
+/// quotient otherwise; and antitone on each side of zero.
+fn fx_recip_chk<const F: u32>() {
+    let mut g = grid();
+    g.sort_unstable();
+    for m in MODES {
+        let mut prev: Option<(i32, i128)> = None;
+        for &a in &g {
+            let got = Fx32::<F>::from_raw(a)
+                .checked_recip(m)
+                .map(|x| x.raw() as i128);
+            if a == 0 {
+                assert_eq!(got, None);
+                prev = None;
+                continue;
+            }
+            let exact = rnd(p2(F) * p2(F), a as i128, m);
+            assert_eq!(got, fits(exact).then_some(exact), "F={F} a={a} {m:?}");
+            if let Some((_, p)) = prev {
+                assert!(exact <= p, "F={F} a={a} {m:?}: not antitone");
+            }
+            prev = Some((a, exact));
+        }
+    }
+}
+fn dec_recip_chk<const D: u32>() {
+    let mut g = grid();
+    g.sort_unstable();
+    for m in MODES {
+        let mut prev: Option<(i32, i128)> = None;
+        for &a in &g {
+            let got = Dec32::<D>::from_raw(a)
+                .checked_recip(m)
+                .map(|x| x.raw() as i128);
+            if a == 0 {
+                assert_eq!(got, None);
+                prev = None;
+                continue;
+            }
+            let exact = rnd(p10(D) * p10(D), a as i128, m);
+            assert_eq!(got, fits(exact).then_some(exact), "D={D} a={a} {m:?}");
+            if let Some((_, p)) = prev {
+                assert!(exact <= p, "D={D} a={a} {m:?}: not antitone");
+            }
+            prev = Some((a, exact));
+        }
+    }
+}
+/// Hypotenuse on every pair of the small grid and on random pairs: the
+/// bisection reference, symmetry, and independence from the format.
+fn hypot_chk<const F: u32, const D: u32>() {
+    let g = small_grid();
+    let mut ps: Vec<(i32, i32)> = pairs(F as u64 * 131 + D as u64 + 5);
+    for &a in &g {
+        for &b in &g {
+            ps.push((a, b));
+        }
+    }
+    for &(a, b) in &ps {
+        let n = (a as i128 * a as i128 + b as i128 * b as i128) as u128;
+        for m in MODES {
+            let want = sqrt_ref(n, m);
+            let want = (want <= i32::MAX as u128).then_some(want as i32);
+            let got = Fx32::<F>::from_raw(a)
+                .checked_hypot(Fx32::from_raw(b), m)
+                .map(|x| x.raw());
+            assert_eq!(got, want, "F={F} {a} {b} {m:?}");
+            assert_eq!(
+                Fx32::<F>::from_raw(b)
+                    .checked_hypot(Fx32::from_raw(a), m)
+                    .map(|x| x.raw()),
+                want
+            );
+            assert_eq!(
+                Dec32::<D>::from_raw(a)
+                    .checked_hypot(Dec32::from_raw(b), m)
+                    .map(|x| x.raw()),
+                want
+            );
+            if let Some(r) = got {
+                // Not below the longer leg.
+                assert!(r as i64 >= (a as i64).abs().max((b as i64).abs()));
+            }
+        }
+    }
+}
+#[test]
+fn grid_recip() {
+    each!(
+        fx_recip_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_recip_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+#[test]
+fn grid_hypot() {
+    hypot_chk::<0, 0>();
+    hypot_chk::<16, 2>();
+    hypot_chk::<30, 9>();
+}
+
 #[test]
 fn grid_sqrt() {
     each!(

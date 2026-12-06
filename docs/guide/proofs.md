@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries forty-three proof harnesses, run by the Kani model checker
-on every change. This page says what such a proof is, what it rests on, and
-where each one stops. The previous page places the proofs among the other means
-of checking.
+The library carries forty-six proof harnesses, run by the Kani model checker on
+every change. This page says what such a proof is, what it rests on, and where
+each one stops. The previous page places the proofs among the other means of
+checking.
 
 ## What a Kani proof is
 
@@ -111,6 +111,9 @@ that takes a mode.
 | `fx_mul_to_0_0_24_exact`      | `<0>` by `<0>` to `<24>`                                            | all `i32` pairs                                         | exact when it fits, clamped by sign otherwise                                                      |
 | `fx8_sqrt_correctly_rounded`  | `Fx32<8>`                                                           | all `i16` raw values                                    | `None` for negatives; correctly rounded root otherwise                                             |
 | `sqrt_total`                  | `Fx32<30>`, `Dec32<9>`                                              | all `i32`                                               | no panic; `None` exactly for negatives; result not negative                                        |
+| `recip_total`                 | `Fx32<24>`, `Dec32<2>`                                              | all `i32`                                               | no panic; `None` for zero; sign of the result. **Value not proved**                                |
+| `hypot_correctly_rounded_8`   | `Fx32<16>`, `Dec32<2>`                                              | all `i8` pairs                                          | correctly rounded in every mode; same in both types                                                |
+| `hypot_total`                 | `Fx32<16>`                                                          | all `i32` pairs                                         | no panic; result not below either leg                                                              |
 | `lerp_total`                  | `Fx32<16>` with `Fx32<8>` weight, `Dec32<2>` with `Dec32<2>` weight | all `i32` triples                                       | no panic; `None` exactly outside `[0, 1]`; result between the ends                                 |
 | `interp_total`                | `Fx32<8>` to `Fx32<16>`                                             | all tables of up to 4 entries of `i8` values, any order | no panic, no out-of-bounds read; result between two adjacent values whose points bracket the input |
 

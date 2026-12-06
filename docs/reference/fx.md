@@ -6,27 +6,29 @@ soon as a value is constructed. The sign bit counts in the integer part:
 integer. There is no `Display`: a binary fraction is shown by converting to
 `Dec32` with an explicit rounding mode.
 
-| Operation                             | Result                                                | Fails / saturates when                                        |
-| ------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------- |
-| `from_raw`, `raw`                     | the raw integer, unchanged                            | never                                                         |
-| `checked_from_int(int)`               | the value equal to `int`                              | `None` if `int * 2^F` does not fit in `i32`                   |
-| `checked_add`, `checked_sub`          | exact sum or difference                               | `None` if it does not fit in `i32`                            |
-| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                        | clamps                                                        |
-| `checked_neg`, `checked_abs`          | exact                                                 | `None` for `Fx32::MIN`                                        |
-| `==`, `<`, `cmp`                      | order of the values (same `F` only)                   | never                                                         |
-| `checked_mul_int(k)`                  | exact product with the integer `k`                    | `None` if it does not fit in `i32`                            |
-| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                                | `None` if `k == 0`, or for `MIN / -1`                         |
-| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                       | clamps to `MIN` or `MAX` by the sign of the product           |
-| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                            | `None` if the rounded product does not fit                    |
-| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`           | clamps to the range of `Fx32<OUT>`                            |
-| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                         | `None` if it does not fit in `Fx32<OUT>`                      |
-| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`           | `None` if `b == 0` or the quotient does not fit               |
-| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                            | `None` if `b == 0` or the quotient does not fit               |
-| `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded     | `None` for a negative value only                              |
-| `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>` | `None` if `t` is outside `[0, 1]`                             |
-| `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once  | `None` outside the table, or for an empty or mismatched table |
-| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                     | never                                                         |
-| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                  | `None` if the result does not fit                             |
+| Operation                             | Result                                                          | Fails / saturates when                                        |
+| ------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| `from_raw`, `raw`                     | the raw integer, unchanged                                      | never                                                         |
+| `checked_from_int(int)`               | the value equal to `int`                                        | `None` if `int * 2^F` does not fit in `i32`                   |
+| `checked_add`, `checked_sub`          | exact sum or difference                                         | `None` if it does not fit in `i32`                            |
+| `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                                  | clamps                                                        |
+| `checked_neg`, `checked_abs`          | exact                                                           | `None` for `Fx32::MIN`                                        |
+| `==`, `<`, `cmp`                      | order of the values (same `F` only)                             | never                                                         |
+| `checked_mul_int(k)`                  | exact product with the integer `k`                              | `None` if it does not fit in `i32`                            |
+| `checked_div_int(k, mode)`            | `round(raw / k, mode)`                                          | `None` if `k == 0`, or for `MIN / -1`                         |
+| `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                                 | clamps to `MIN` or `MAX` by the sign of the product           |
+| `checked_mul(rhs, mode)`              | `round(a * b / 2^F, mode)`                                      | `None` if the rounded product does not fit                    |
+| `saturating_mul_to::<G, OUT>(rhs, m)` | product of `Fx32<F>` and `Fx32<G>` in `OUT`                     | clamps to the range of `Fx32<OUT>`                            |
+| `checked_mul_to::<G, OUT>(rhs, m)`    | the same product, not clamped                                   | `None` if it does not fit in `Fx32<OUT>`                      |
+| `checked_div_to::<G, OUT>(rhs, m)`    | quotient of `Fx32<F>` by `Fx32<G>` in `OUT`                     | `None` if `b == 0` or the quotient does not fit               |
+| `checked_div(rhs, mode)`              | `round(a * 2^F / b, mode)`                                      | `None` if `b == 0` or the quotient does not fit               |
+| `checked_sqrt(mode)`                  | `round(sqrt(raw * 2^F), mode)`, correctly rounded               | `None` for a negative value only                              |
+| `checked_recip(mode)`                 | `round(2^(2F) / raw, mode)`, correctly rounded                  | `None` for zero, or if the result does not fit                |
+| `checked_hypot(rhs, mode)`            | `round(sqrt(a^2 + b^2), mode)` on raw values, correctly rounded | `None` if the rounded result does not fit                     |
+| `checked_lerp(to, t, mode)`           | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`           | `None` if `t` is outside `[0, 1]`                             |
+| `checked_interp(&xs, &ys, mode)`      | piecewise-linear table value at `self`, rounded once            | `None` outside the table, or for an empty or mismatched table |
+| `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                               | never                                                         |
+| `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                            | `None` if the result does not fit                             |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -67,6 +69,11 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   strictly increasing. Derivation in
   [Linear interpolation](../math/interpolation.md).
 
+- **`checked_recip`** and **`checked_hypot`** return the true value rounded
+  once. The hypotenuse forms the sum of squares exactly in 64 bits, so it
+  neither overflows nor loses small values. Derivation in
+  [Reciprocal and hypotenuse](../math/recip-hypot.md).
+
 ## Checked by
 
 - Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
@@ -97,3 +104,7 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `interp_known_values`; oracle tests `lerp_*`, `fx_interp`,
   `interp_never_panics`; grid tests `grid_lerp`, `grid_interp`; exhaustive tests
   `lerp_small_window`, `interp_small_tables`.
+- `checked_recip`, `checked_hypot`: harnesses `recip_total`,
+  `hypot_correctly_rounded_8`, `hypot_total`; unit tests `recip_known_values`,
+  `hypot_known_values`; oracle tests `rh_*`; grid tests `grid_recip`,
+  `grid_hypot`; exhaustive tests `recip_small_raws`, `hypot_small_raws`.
