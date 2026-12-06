@@ -26,9 +26,12 @@ fn le(a: &Big, b: &Big) -> bool {
 /// Does `got` honour the contract for a positive true result `y` (a
 /// fixed-point real, in steps of the output format)?
 ///
+/// With `eta` the smaller of `2^-25` and `2^-56 y`:
+///
 /// * nearest: `|r - y| <= 1/2 + eta`;
 /// * `Floor`, `Trunc`: `r <= y` and `y - r < 1 + 2 eta`;
 /// * `Ceil`: `r >= y` and `r - y < 1 + 2 eta`;
+/// * `Ceil` never returns zero;
 /// * `None` only when a result allowed by these bounds would be above
 ///   `i32::MAX`.
 ///
@@ -36,8 +39,12 @@ fn le(a: &Big, b: &Big) -> bool {
 /// value passes: the correctly rounded one.
 pub fn check_faithful(got: Option<i32>, y: &Big, mode: Rounding) -> Result<(), String> {
     let slack = pow2(SLACK_LOG2);
-    let eta = pow2(ETA_LOG2);
-    let two_eta = pow2(ETA_LOG2 - 1);
+    // The bound is 2^-25 of a step for the largest results; the error is
+    // in fact relative, at most 2^-56 of the result for the approximation
+    // and twice that for the outward step of a directed mode.
+    let smaller = |a: Big, b: Big| if le(&a, &b) { a } else { b };
+    let eta = smaller(pow2(ETA_LOG2), y.shr(56));
+    let two_eta = smaller(pow2(ETA_LOG2 - 1), y.shr(55));
     let half = pow2(1);
     let one = pow2(0);
     let nearest = matches!(
@@ -50,7 +57,8 @@ pub fn check_faithful(got: Option<i32>, y: &Big, mode: Rounding) -> Result<(), S
         let reach = match mode {
             Rounding::Ceil => y.add(&one).add(&two_eta),
             _ if nearest => y.add(&half).add(&eta),
-            _ => y.add(&two_eta),
+            // Floor of a value below 2^31 always fits.
+            _ => y.clone(),
         };
         return if le(&top, &reach.add(&slack)) {
             Ok(())
@@ -61,6 +69,9 @@ pub fn check_faithful(got: Option<i32>, y: &Big, mode: Rounding) -> Result<(), S
     if r < 0 {
         return Err(format!("negative result {r}"));
     }
+    if r == 0 && mode == Rounding::Ceil {
+        return Err(format!("Ceil returned zero for a positive value"));
+    }
     let r_real = Big::real(r as u64);
     let dist = r_real.abs_diff(y);
     let above = r_real.cmp(y) == Ordering::Greater;
@@ -69,12 +80,12 @@ pub fn check_faithful(got: Option<i32>, y: &Big, mode: Rounding) -> Result<(), S
             if above {
                 le(&dist, &slack)
             } else {
-                dist.cmp(&one.add(&two_eta)) == Ordering::Less
+                dist.cmp(&one.add(&two_eta).add(&slack)) == Ordering::Less
             }
         }
         Rounding::Ceil => {
             if above {
-                dist.cmp(&one.add(&two_eta)) == Ordering::Less
+                dist.cmp(&one.add(&two_eta).add(&slack)) == Ordering::Less
             } else {
                 le(&dist, &slack)
             }

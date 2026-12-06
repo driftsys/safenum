@@ -402,7 +402,7 @@ mod tests {
     /// `|exp2_frac(frac) - 2^f * 2^62|` in units of 2^-8 (so 256 is one
     /// unit of the mantissa).
     fn kernel_error(frac: u64) -> u128 {
-        // 2^f = e^(frac * ln2 / 2^64): the reference divides by 2^32 twice.
+        // 2^f = e^(frac * ln2 / 2^64).
         let y = ln2().mul_u64(frac).shr(64);
         let truth = big::exp_real(&y);
         let got = Big::from_u64(exp2_frac(frac)).shl(FRAC - 62);
@@ -480,7 +480,8 @@ mod tests {
         // The derivation gives 8 (kernel) + 24 (reduced argument) units;
         // MANTISSA_ERR is twice that.
         assert!(worst <= 32 * 256, "worst mantissa error {} / 256", worst);
-        assert!(MANTISSA_ERR >= 2 * 32);
+        // The stated bound eta = 2^-25 is derived from this value.
+        assert_eq!(MANTISSA_ERR, 2 * 32);
         std::println!("worst mantissa error: {} / 256 units of 2^-62", worst);
     }
 

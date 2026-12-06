@@ -2278,6 +2278,53 @@ mod tests {
                         Some(one - 1)
                     ]
                 ),
+                // The last raw values on each side for which this happens
+                // (the excess a^2 / 2^31 is below the error bound 2^-26),
+                // and the first for which it does not.
+                (
+                    5,
+                    [
+                        Some(one + 4),
+                        Some(one + 6),
+                        Some(one + 4),
+                        Some(one + 5),
+                        Some(one + 5),
+                        Some(one + 5)
+                    ]
+                ),
+                (
+                    6,
+                    [
+                        Some(one + 6),
+                        Some(one + 7),
+                        Some(one + 6),
+                        Some(one + 6),
+                        Some(one + 6),
+                        Some(one + 6)
+                    ]
+                ),
+                (
+                    -4,
+                    [
+                        Some(one - 5),
+                        Some(one - 3),
+                        Some(one - 5),
+                        Some(one - 4),
+                        Some(one - 4),
+                        Some(one - 4)
+                    ]
+                ),
+                (
+                    -5,
+                    [
+                        Some(one - 5),
+                        Some(one - 4),
+                        Some(one - 5),
+                        Some(one - 5),
+                        Some(one - 5),
+                        Some(one - 5)
+                    ]
+                ),
             ]
         );
         for mode in MODES {

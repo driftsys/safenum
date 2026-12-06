@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use std::vec::Vec;
 
 /// Fractional bits of the fixed-point reals. Every function below is
-/// accurate to far better than 2^-200.
+/// accurate to better than 2^-200 (relative).
 pub const FRAC: u32 = 256;
 
 /// An unsigned integer, little-endian 64-bit limbs, no leading zero limb.

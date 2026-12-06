@@ -156,7 +156,7 @@ derived bound):
 | Quantity                    | Derived bound | Measured worst case | Sample                                                      |
 | --------------------------- | ------------- | ------------------- | ----------------------------------------------------------- |
 | Kernel \\( 2^f \\)          | 8 units       | 4.98 units          | 20 000 random fractions, the ends of the 32 table intervals |
-| Mantissa, reduction included | 32 units      | 18.2 units          | 37 000 arguments, every format, the three bases             |
+| Mantissa, reduction included | 32 units      | 18.2 units          | 37 000 arguments: every format, every base with a rounded constant             |
 
 A mantissa error of 18.2 units is \\( 2^{-26.8} \\) of a step for the largest
 results.
@@ -169,7 +169,8 @@ by 32-bit multiplications. There is no loop that depends on the argument and no
 division in the kernel. The decimal `checked_exp2` and `checked_exp10` first divide the raw
 argument by the scale (one 32-bit division with remainder), to detect an integer
 argument. The constants are
-a table of 32 values, 8 coefficients and three tables of 10 reduction constants:
+a table of 32 values, 8 coefficients, three tables of 10 reduction constants and
+the powers of ten:
 about 800 bytes.
 
 Monotonicity is not claimed for these functions.

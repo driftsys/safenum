@@ -67,7 +67,8 @@ result. Nothing wraps and nothing panics.
 
 `Dec32` has no division between two decimals: go through `Fx32`. An out-of-range
 `D` or `F` is a build error (reported by `cargo build` and `cargo test`, not by
-`cargo check` alone). All intermediates fit in `i64`. Scaling by `2^F` is a
+`cargo check` alone). Every operation is on integers of at most 64 bits; where a function needs a
+wider value it holds it as two 64-bit halves. Scaling by `2^F` is a
 shift and scaling by `10^D` uses a compile-time constant; only the divisions by
 a run-time value (`checked_div`, `checked_div_to`, `checked_div_int`) divide.
 

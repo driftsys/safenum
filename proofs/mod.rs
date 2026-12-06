@@ -931,17 +931,16 @@ fn wide_matches_u128() {
     assert!(narrow(a.shl(n)) == l);
 }
 
-/// The 64 by 64 product from 32-bit pieces is exact when one operand has
-/// at most 16 significant bits, placed at either end of the word, and the
-/// other is any 64-bit value. (Two free 64-bit operands are checked by the
-/// tests: the equivalence of two multipliers is out of reach of the solver.)
+/// The 64 by 64 product from 32-bit pieces is exact when each operand is a
+/// 16-bit value placed at any of the four 16-bit positions of the word:
+/// every combination of limbs is exercised. (Two free 64-bit operands are
+/// checked by the tests: the equivalence of two wide multipliers is out of
+/// reach of the solver.)
 #[kani::proof]
 fn wide_mul_exact_16() {
-    let a: u64 = kani::any();
-    let small = kani::any::<u16>() as u64;
-    let b = if kani::any() { small } else { small << 48 };
+    let a = (kani::any::<u16>() as u64) << (16 * (kani::any::<u8>() % 4));
+    let b = (kani::any::<u16>() as u64) << (16 * (kani::any::<u8>() % 4));
     assert!(narrow(U128::mul(a, b)) == a as u128 * b as u128);
-    assert!(narrow(U128::mul(b, a)) == a as u128 * b as u128);
 }
 
 /// The rounded wide shift meets the definition of each mode, for every

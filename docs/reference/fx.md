@@ -82,8 +82,9 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   true value; `Floor` and `Trunc` never exceed it and `Ceil` is never below it,
   within `1 + 2^-24` of a step. A directed mode may therefore return the next
   value outward when the true value is within `2^-24` of a representable one.
-  The exact points (`e^0`, integer powers of two, representable integer powers
-  of ten) are exact in every mode. Derivation and measured error in
+  The exact points (`e^0`, the representable integer powers of two and of ten)
+  are exact in every mode, and `checked_exp2` of any integer is correctly
+  rounded. Derivation and measured error in
   [The exponentials](../math/exp.md).
 
 ## Checked by
