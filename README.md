@@ -71,7 +71,8 @@ result. Nothing wraps and nothing panics.
 function needs a wider value it holds it as two 64-bit halves. Scaling by `2^F`
 is a shift and scaling by `10^D` uses a compile-time constant; only the
 divisions by a run-time value (`checked_div`, `checked_div_to`,
-`checked_div_int`) divide.
+`checked_div_int`) divide, and the decimal `checked_exp2`, `checked_exp10` and
+`checked_log2`, which divide the raw argument by the scale once.
 
 ## Verification
 
@@ -109,8 +110,8 @@ just mutants # mutation testing (needs cargo-mutants)
 
 This release is the minimal version: `Dec32`, `Fx32`, the conversions between
 them, `div_round` and the rounding modes. Units, a signal-quality enum, factor
-and offset decoding, 64-bit storage, and fixed-point versions of costly
-functions (sin, cos, atan2, exp, log) are not implemented.
+and offset decoding, 64-bit storage, and the powers and the trigonometric
+functions (sin, cos, atan2) are not implemented.
 
 ## License
 

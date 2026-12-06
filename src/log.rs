@@ -139,7 +139,7 @@ const LOG_ERR: u64 = 5;
 const fn mul62(a: i64, b: i64) -> i64 {
     // |a| < 2^63 and |b| <= 2^56 at every call: the quotient fits.
     let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs()).shr(62).lo as i64;
-    if (a < 0) != (b < 0) { -mag } else { mag }
+    if (a ^ b) < 0 { -mag } else { mag }
 }
 
 /// `log2(a) * 2^59` for `a` in `1..2^31`: within 1.25 of the true value,
@@ -193,7 +193,10 @@ const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> 
     let (neg, wide) = log_wide(a, off, mant);
     let err = U128::mul(LOG_ERR, mant);
     let n = 59 + shift;
-    // The lower end of the interval, as a sign and a magnitude.
+    // The lower end of the interval, as a sign and a magnitude. (An
+    // interval that contains zero cannot arise from the six entry points:
+    // away from the exact points the magnitude is far above the allowance.
+    // The cases are kept so that this function is right on its own.)
     let low = if neg {
         (true, wide.add(err))
     } else if wide.lt(err) {
@@ -249,9 +252,7 @@ const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> 
         ),
         _ => (neg, wide.shr_round(n, mode)),
     };
-    if mag.hi != 0 || mag.lo > 1 << 31 {
-        return None;
-    }
+    // The shift is at least 92 bits: the magnitude is below 2^36.
     exact(if neg { -(mag.lo as i64) } else { mag.lo as i64 })
 }
 
@@ -294,10 +295,8 @@ pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw & ((1 << f) - 1) == 0 {
         // An integer: exact when it is a power of ten.
         let mut k = 0;
-        while k < POW10.len() {
-            if let Some(p) = at(&POW10, k)
-                && p == (raw >> f) as u32
-            {
+        while let Some(p) = at(&POW10, k) {
+            if p == (raw >> f) as u32 {
                 return exact((k as i64) << f);
             }
             k += 1;
@@ -319,8 +318,9 @@ pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
     }
     let a = raw as u32;
     // x = 2^k: exact. Upward, raw = 2^k * 10^d.
-    if a.is_multiple_of(scale) && (a / scale).is_power_of_two() {
-        return exact((a / scale).ilog2() as i64 * scale as i64);
+    let q = a / scale;
+    if q * scale == a && q.is_power_of_two() {
+        return exact(q.ilog2() as i64 * scale as i64);
     }
     // Downward, raw * 2^k = 10^d, for k up to d.
     let mut k = 1;
@@ -361,10 +361,8 @@ pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
     }
     // raw = 10^k: the integer k - d.
     let mut k = 0;
-    while k < POW10.len() {
-        if let Some(p) = at(&POW10, k)
-            && p == raw as u32
-        {
+    while let Some(p) = at(&POW10, k) {
+        if p == raw as u32 {
             return exact((k as i64 - d as i64) * scale as i64);
         }
         k += 1;
@@ -485,9 +483,10 @@ mod tests {
             check(a.max(1) >> (x % 31) as u32 | 1);
         }
         check(i32::MAX as u32);
-        // The measured worst case, recorded in the book, is 1.06: the
+        // The measured worst case recorded in the book is 1.06: the
         // truncation to 2^-59 alone comes close to 1.
-        assert!(worst.cmp(&Big::real(1)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(105).div_u64(100)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(107).div_u64(100)) == Ordering::Less);
     }
 
     /// The whole error before the final rounding, in units of the
@@ -536,12 +535,9 @@ mod tests {
                 }
             }
         }
-        // The measured worst case, recorded in the book, is above 1.
-        assert!(worst.cmp(&Big::real(1)) == Ordering::Greater);
-        std::eprintln!(
-            "WORST {}",
-            worst.shr(FRAC - 60).low_u128() as f64 / 2f64.powi(60)
-        );
+        // The measured worst case recorded in the book: 1.67.
+        assert!(worst.cmp(&Big::real(166).div_u64(100)) == Ordering::Greater);
+        assert!(worst.cmp(&Big::real(168).div_u64(100)) == Ordering::Less);
     }
 
     #[test]

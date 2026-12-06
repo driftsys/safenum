@@ -41,7 +41,9 @@ selected by these rules is not a raw value of the format. The second case is
 real in the fine formats: the values of `Fx32<30>` lie in \\( [-2, 2) \\), so
 \\( \ln x \\) has no value there for \\( x < e^{-2} \\).
 
-**Exact points.** These are returned exactly in every mode:
+**Exact points.** These are returned exactly in every mode, or as `None` when
+the integer is not a value of the format (\\( \log_2 2^{-30} = -30 \\) in
+`Fx32<30>`):
 
 - \\( \ln 1 = 0 \\);
 - \\( \log_2 2^k = k \\) for every power of two of the format: \\( k \ge -F \\)
@@ -103,7 +105,8 @@ Errors are first counted in units \\( u = 2^{-62} \\) of \\( \log_2 m \\).
   rounded (at most \\( u/2 \\)).
 
 The sum is below \\( 1.54 u \\), that is \\( 0.2 \\) units of \\( 2^{-59} \\).
-The result is then truncated to \\( 2^{-59} \\), which adds less than one unit.
+The result is then truncated to \\( 2^{-59} \\), which adds less than one unit
+(at most 7/8).
 
 **Offset: at most 0.5 unit**, in decimal only.
 
@@ -135,9 +138,11 @@ representable value is \\( 5 \cdot 2^{-59} C \\) steps: \\( 9.3 \cdot 10^{-9}
 `Fx32<16>`. In `Fx32<30>`, \\( \log_2 x \\) for the raw argument 1 253 500 795
 is 239 783 477.000 000 001 0 steps: `Floor` returns 239 783 476, a correct lower
 bound one step below the best one. For the raw argument 1 004 547 412 it is -103
-188 187.999 999 998 2 steps, and `Floor` returns -103 188 189. A search over the
-two billion arguments of `Fx32<30>` above \\( 2^{27} \\) found 30 arguments
-whose true result is that close to a representable value.
+188 187.999 999 998 2 steps, and `Floor` returns -103 188 189. A one-off search
+over the two billion arguments of `Fx32<30>` above \\( 2^{27} \\) (not repeated
+by the test suite) found 30 arguments whose true result is that close to a
+representable value; 21 of them make `Floor` or `Ceil` step outward, and 3 have
+no representable result at all.
 
 **Systematically, beside one.** In `Fx32<30>`, the argument one raw step above
 one gives
@@ -175,12 +180,13 @@ A unit is \\( 2^{-59} \\) of the base-2 logarithm. An error of 1.67 units is \\(
 ## Cost
 
 One 32-bit by 32-bit product for the reduction, eleven 64-bit by 64-bit products
-in the kernel, one product by the constant, and shifts. Each wide product is
-four 32-bit by 32-bit multiplications. There is no loop that depends on the
-argument and no division in the kernel. The decimal `checked_log2` divides the
-raw argument by the scale once (a 32-bit division with remainder), to detect a
-power of two. The constants are two tables of 32 values, 10 coefficients, four
-tables of 10 constants and the powers of ten: about 1 kilobyte.
+in the kernel, two products by the constant (the value and its allowance), and
+shifts. Each wide product is four 32-bit by 32-bit multiplications. There is no
+loop that depends on the argument and no division in the kernel. The decimal
+`checked_log2` divides the raw argument by the scale once (a 32-bit division),
+to detect a power of two. The constants are two tables of 32 values, 10
+coefficients, four tables of 10 constants and the powers of ten: about 1
+kilobyte.
 
 Monotonicity is not claimed for these functions.
 
@@ -209,9 +215,9 @@ Monotonicity is not claimed for these functions.
 - Exhaustive test `log_small_arguments`: every raw value up to 12 000, in four
   small formats.
 - Kani harnesses `log_exact_points`, `log_of_non_positive_is_none` and
-  `log_total` (no panic for any 32-bit argument). The value for an argument that
-  is not an exact point is not proved: see
-  [Proofs and their limits](../guide/proofs.md).
+  `log_total` (no panic for any positive 32-bit argument of `Fx32<30>` and
+  `Dec32<9>`). The value for an argument that is not an exact point is not
+  proved: see [Proofs and their limits](../guide/proofs.md).
 
 The reference (`tests/common/big.rs`) shares nothing with the implementation: it
 computes the logarithm of an integer from an `atanh` series on big integers, and

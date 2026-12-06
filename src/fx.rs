@@ -2508,6 +2508,23 @@ mod log_tests {
                 }
             };
         }
+        // The edge of the range, where the modes differ: -2^31 + 0.93
+        // steps in Fx32<30>, -2^31 - 0.14 in Dec32<9>.
+        table!(
+            Fx32<30>,
+            checked_ln,
+            [(
+                145_315_154,
+                [
+                    Some(i32::MIN),
+                    Some(i32::MIN + 1),
+                    Some(i32::MIN + 1),
+                    Some(i32::MIN + 1),
+                    Some(i32::MIN + 1),
+                    Some(i32::MIN + 1)
+                ]
+            )]
+        );
         table!(
             Fx32<16>,
             checked_ln,

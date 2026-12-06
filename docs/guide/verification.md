@@ -70,8 +70,9 @@ Proved for all inputs:
   subtraction, comparison and shifts, and its rounded shift meets the definition
   of every mode, for every value. The exponentials return their exact points for
   every integer argument of the working formats, and cannot panic for any 32-bit
-  raw value. The logarithms return their exact points, give `None` for every
-  value up to zero, and cannot panic for any 32-bit raw value.
+  raw value. The logarithms return their exact points in the working formats,
+  and give `None` for every value up to zero and cannot panic for any positive
+  32-bit raw value at the largest scales.
 
 Not proved, tested only:
 

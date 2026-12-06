@@ -139,5 +139,6 @@ integer. There is no `Display`: a binary fraction is shown by converting to
   `exp_*`; grid test `grid_exp`; exhaustive test `exp_whole_window`.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log_total`,
   `log_exact_points`, `log_of_non_positive_is_none`; unit tests
-  `log_known_values` and those of `src/log.rs`; oracle tests `log_*`; grid test
-  `grid_log`; exhaustive test `log_small_arguments`.
+  `log_known_values`, `log2_directed_modes_step_outward_by_chance` and those of
+  `src/log.rs`; oracle tests `log_*`; grid test `grid_log`; exhaustive test
+  `log_small_arguments`.
