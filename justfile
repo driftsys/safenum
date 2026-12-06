@@ -53,6 +53,13 @@ kani:
 mutants:
     cargo mutants --no-shuffle --jobs 4
 
+# Mutation testing limited to the lines changed since `base`: the quick
+# check for a pull request. The full run stays the reference on main.
+mutants-diff base="main":
+    mkdir -p target
+    git diff "origin/{{base}}...HEAD" > target/mutants.diff
+    cargo mutants --no-shuffle --jobs 4 --in-diff target/mutants.diff
+
 # Build the book into target/book (needs mdbook).
 book:
     mdbook build

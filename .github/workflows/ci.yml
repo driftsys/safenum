@@ -125,18 +125,28 @@ jobs:
           cargo kani --version
       - run: just kani
 
-  # Mutation testing: no mutant of src/ may survive the test suite.
+  # Mutation testing: no mutant of src/ may survive the test suite. A pull
+  # request tests the mutants of the lines it changes; main (and a manual run)
+  # tests them all.
   mutants:
     name: mutation testing
     runs-on: ubuntu-latest
-    # About 500 mutants at four jobs; the run takes close to 50 minutes.
+    # The full run is about 550 mutants at four jobs, close to an hour.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The diff against the base branch needs its history.
+          fetch-depth: 0
       - name: install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
-      - run: just mutants
+      - name: mutants of the changed lines
+        if: github.event_name == 'pull_request'
+        run: just mutants-diff ${{ github.base_ref }}
+      - name: every mutant
+        if: github.event_name != 'pull_request'
+        run: just mutants
