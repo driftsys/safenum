@@ -6,6 +6,7 @@ use crate::{
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
     pow::{dec_pow, dec_powi},
+    trig::dec_sin_cos,
 };
 
 /// Exact decimal on 32 bits: `value = raw * 10^-D`, stored in an `i32`.
@@ -430,6 +431,49 @@ impl<const D: u32> Dec32<D> {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
+    }
+
+    /// The sine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-25)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. `sin(0)` is
+    /// zero, and the magnitude never exceeds one nor that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<6>>().unwrap();
+    /// // sin(1) = 0.8414709848...
+    /// assert_eq!(d("1").sin(Rounding::Floor), d("0.841470"));
+    /// assert_eq!(d("1").sin(Rounding::Ceil), d("0.841471"));
+    /// assert_eq!(d("-1").sin(Rounding::Floor), d("-0.841471"));
+    /// assert_eq!(d("0").sin(Rounding::Ceil), d("0"));
+    /// ```
+    pub const fn sin(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos(self.0, D as usize, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful, with the bound of [`sin`](Self::sin).
+    /// `cos(0)` is one, and the result never exceeds one, in any mode.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let d = |s: &str| s.parse::<Dec32<6>>().unwrap();
+    /// // cos(1) = 0.5403023058...
+    /// assert_eq!(d("1").cos(Rounding::Floor), d("0.540302"));
+    /// assert_eq!(d("1").cos(Rounding::Ceil), d("0.540303"));
+    /// assert_eq!(d("0").cos(Rounding::Floor), d("1"));
+    /// // Never above one: the cosine of one raw step.
+    /// assert_eq!(d("0.000001").cos(Rounding::Ceil), d("1"));
+    /// ```
+    pub const fn cos(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos(self.0, D as usize, true, mode))
     }
 
     /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):

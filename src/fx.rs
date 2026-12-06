@@ -4,6 +4,7 @@ use crate::{
     exp::{fx_exp, fx_exp2, fx_exp10},
     log::{fx_ln, fx_log2, fx_log10},
     pow::{fx_pow, fx_powi},
+    trig::fx_sin_cos,
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -641,6 +642,48 @@ impl<const F: u32> Fx32<F> {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
+    }
+
+    /// The sine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-25)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. `sin(0)` is
+    /// zero, and the magnitude never exceeds one nor that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let x = Fx32::<16>::checked_from_int(1).unwrap();
+    /// // sin(1) = 0.84147098..., that is 55146.5 steps.
+    /// assert_eq!(x.sin(Rounding::Floor).raw(), 55_146);
+    /// assert_eq!(x.sin(Rounding::Ceil).raw(), 55_147);
+    /// assert_eq!(Fx32::<16>::ZERO.sin(Rounding::Floor), Fx32::ZERO);
+    /// ```
+    pub const fn sin(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos(self.0, F, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful, with the bound of [`sin`](Self::sin).
+    /// `cos(0)` is one, and the result never exceeds one, in any mode.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let x = Fx32::<16>::checked_from_int(1).unwrap();
+    /// // cos(1) = 0.54030230..., that is 35409.2 steps.
+    /// assert_eq!(x.cos(Rounding::Floor).raw(), 35_409);
+    /// assert_eq!(x.cos(Rounding::Ceil).raw(), 35_410);
+    /// assert_eq!(Fx32::<16>::ZERO.cos(Rounding::Floor), x);
+    /// // Never above one: the cosine of one raw step.
+    /// assert_eq!(Fx32::<16>::from_raw(1).cos(Rounding::Ceil), x);
+    /// ```
+    pub const fn cos(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos(self.0, F, true, mode))
     }
 
     /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):

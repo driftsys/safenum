@@ -347,3 +347,69 @@ pub fn powr_ref(a: u64, den: u64, n: i64, m: u64, scale: u64) -> Big {
     };
     exp_signed(below_one != (n < 0), &y, scale)
 }
+
+/// `atan(1 / n)` for an integer `n >= 2`, from the alternating series
+/// `sum (-1)^k / ((2k + 1) n^(2k + 1))`.
+fn atan_inv(n: u64) -> Big {
+    let mut power = Big::real(1).div_u64(n);
+    let (mut plus, mut minus) = (Big::zero(), Big::zero());
+    let mut k = 0u64;
+    while !power.is_zero() {
+        let term = power.div_u64(2 * k + 1);
+        if k % 2 == 0 {
+            plus = plus.add(&term);
+        } else {
+            minus = minus.add(&term);
+        }
+        power = power.div_u64(n * n);
+        k += 1;
+    }
+    plus.sub(&minus)
+}
+
+/// `pi = 16 atan(1/5) - 4 atan(1/239)` (Machin).
+pub fn pi() -> Big {
+    static PI: OnceLock<Big> = OnceLock::new();
+    PI.get_or_init(|| atan_inv(5).mul_u64(16).sub(&atan_inv(239).mul_u64(4)))
+        .clone()
+}
+
+/// `sin(r)` and `cos(r)` for a fixed-point real `r` in `[0, 2]`, by Taylor
+/// series.
+pub fn sin_cos_real(r: &Big) -> (Big, Big) {
+    // term = r^n / n!; the sine takes the odd ones and the cosine the even
+    // ones, with alternating signs.
+    let mut term = Big::real(1);
+    let mut sums = [Big::zero(), Big::zero(), Big::zero(), Big::zero()];
+    let mut n = 0u64;
+    while !term.is_zero() {
+        sums[(n % 4) as usize] = sums[(n % 4) as usize].add(&term);
+        n += 1;
+        term = term.mul_real(r).div_u64(n);
+    }
+    (sums[1].sub(&sums[3]), sums[0].sub(&sums[2]))
+}
+
+/// `sin(raw / den) * scale` or, with `cosine`, `cos(raw / den) * scale`:
+/// whether it is negative, and its magnitude as a fixed-point real.
+pub fn sin_cos_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) {
+    let x = Big::real(raw.unsigned_abs()).div_u64(den);
+    let half_pi = pi().shr(1);
+    // k = floor(x / (pi / 2)), from an estimate corrected by one either
+    // way.
+    let mut k = x.mul_real(&recip_real(&half_pi)).shr(FRAC).low_u128() as u64;
+    if half_pi.mul_u64(k).cmp(&x) == Ordering::Greater {
+        k -= 1;
+    }
+    if half_pi.mul_u64(k + 1).cmp(&x) != Ordering::Greater {
+        k += 1;
+    }
+    let r = x.sub(&half_pi.mul_u64(k));
+    assert!(r.cmp(&half_pi) == Ordering::Less);
+    let (sin, cos) = sin_cos_real(&r);
+    // cos(x) = sin(x + pi / 2); by quarter turns: sin, cos, -sin, -cos.
+    let quarter = (k + cosine as u64) % 4;
+    let magnitude = if quarter % 2 == 0 { sin } else { cos };
+    let negative = (quarter >= 2) != (!cosine && raw < 0);
+    (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
+}

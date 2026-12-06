@@ -55,6 +55,7 @@ mod fx;
 mod log;
 mod pow;
 mod rounding;
+mod trig;
 mod wide;
 
 pub use convert::div_round;

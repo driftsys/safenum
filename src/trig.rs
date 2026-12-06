@@ -1,0 +1,740 @@
+//! Sine and cosine: the argument is reduced by a multiple of pi/2 with a
+//! 128-bit inverse of pi, and the result is formed as an exact or
+//! near-exact leading term minus a correction computed to a relative
+//! precision. See `docs/math/trig.md` for the derivation of the bound.
+
+use crate::Rounding;
+use crate::convert::at;
+use crate::pow::POW10;
+use crate::wide::U128;
+
+/// `2 / pi * 2^128`, rounded down.
+const TWO_OVER_PI: U128 = U128 {
+    hi: 0xa2f9836e4e441529,
+    lo: 0xfc2757d1f534ddc0,
+};
+/// `2 / (pi * 10^d) * 2^128`, rounded down, for `d` in `0..=9`.
+const TWO_OVER_PI_POW10: [U128; 10] = [
+    U128 {
+        hi: 0xa2f9836e4e441529,
+        lo: 0xfc2757d1f534ddc0,
+    },
+    U128 {
+        hi: 0x104c26be3b06ceea,
+        lo: 0x99372261cbb87c93,
+    },
+    U128 {
+        hi: 0x01a1371305e714b1,
+        lo: 0x0f52503cfac5a60e,
+    },
+    U128 {
+        hi: 0x0029b8b51a30b544,
+        lo: 0xe7eea19fb2ad5d67,
+    },
+    U128 {
+        hi: 0x00042c121c381220,
+        lo: 0x7d97dcf65eaaefbd,
+    },
+    U128 {
+        hi: 0x00006ace9c6c01d0,
+        lo: 0x0c8f2fb23caab192,
+    },
+    U128 {
+        hi: 0x00000aae42d799c8,
+        lo: 0x014184c5061111c1,
+    },
+    U128 {
+        hi: 0x000001116d158f60,
+        lo: 0xccecf3ad4d681b60,
+    },
+    U128 {
+        hi: 0x0000001b57b55b23,
+        lo: 0x47b14b91548a6923,
+    },
+    U128 {
+        hi: 0x00000002bbf8891d,
+        lo: 0x20c4edf4eedaa41d,
+    },
+];
+/// `pi / 2 * 2^62`, rounded.
+const HALF_PI: u64 = 0x6487ed5110b4611a;
+/// `(pi / 2)^(2k) / (2k)! * 2^62`, rounded, for `k` in `1..=10`: the
+/// coefficients of `(1 - cos(pi g / 2)) / g^2` in `g^2`, with alternating
+/// signs.
+const COS_POLY: [u64; 10] = [
+    0x4ef4f326f9177969,
+    0x103c1f081b5ac3b3,
+    0x0155d3c7e3cbffa0,
+    0x000f0fa83448dd5d,
+    0x000069b47ca8812a,
+    0x000001f9d38a3764,
+    0x00000006db893d13,
+    0x00000000120c62c3,
+    0x000000000025418b,
+    0x0000000000003dee,
+];
+/// `(pi / 2)^(2k) / (2k + 1)! * 2^62`, rounded, for `k` in `1..=9`: the
+/// coefficients of `(1 - sin(pi g / 2) / (pi g / 2)) / g^2` in `g^2`, with
+/// alternating signs.
+const SIN_POLY: [u64; 9] = [
+    0x1a51a6625307d323,
+    0x033f396805788d8a,
+    0x0030d51c8e41b6ce,
+    0x0001ac6805cf350a,
+    0x0000099c0b552304,
+    0x00000026e8e33f56,
+    0x0000000075092634,
+    0x00000000010fc993,
+    0x000000000001f5fa,
+];
+
+const ZERO: U128 = U128 { hi: 0, lo: 0 };
+
+/// `a - b`, or zero when `b` is larger.
+const fn sat_sub(a: U128, b: U128) -> U128 {
+    if a.lt(b) { ZERO } else { a.sub(b) }
+}
+
+/// `c[0] - z (c[1] - z (c[2] - ...))` in units of 2^-62, for `z` in units
+/// of 2^-64, at most 2^62 (one quarter).
+pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
+    let mut h = 0u64;
+    let mut n = c.len();
+    while n > 0 {
+        n -= 1;
+        let Some(q) = at(c, n) else {
+            return 0;
+        };
+        // Each coefficient is more than a quarter of the next sum.
+        h = q - U128::mul(h, z).hi;
+    }
+    h
+}
+
+/// `m * c / 2^160` split into its nearest integer `q` and the rest `g`,
+/// with `|g| <= 1/2`: the integer, whether `g` is negative, and `|g|` in
+/// units of 2^-128.
+pub(crate) const fn reduce(m: u64, c: U128) -> (u64, bool, U128) {
+    // The product on three words: t2, t1, t0.
+    let high = U128::mul(m, c.hi);
+    let low = U128::mul(m, c.lo);
+    let (t1, carry) = high.lo.overflowing_add(low.hi);
+    let t2 = high.hi + carry as u64;
+    let q = t2 >> 32;
+    let g = U128 {
+        hi: (t2 << 32) + (t1 >> 32),
+        lo: (t1 << 32) + (low.lo >> 32),
+    };
+    if g.hi >> 63 == 1 {
+        (q + 1, true, ZERO.sub(g))
+    } else {
+        (q, false, g)
+    }
+}
+
+/// The magnitude of `sin` or `cos` of `pi / 2 * g` times the scale, as an
+/// interval in units of 2^-62 of a step: its lower end, its best value and
+/// its upper end. `g` is in units of 2^-128, at most 2^127. With `exact`,
+/// the leading term of the sine is `exact` steps, known exactly.
+pub(crate) const fn magnitude(
+    g: U128,
+    scale: u32,
+    cosine: bool,
+    exact: Option<u32>,
+) -> (U128, U128, U128) {
+    // g = gm * 2^-(64 + gs) and z = g^2 = zm * 2^-(64 + 2 gs), both to a
+    // relative precision; z also in units of 2^-64 for the polynomial.
+    let gs = if g.hi != 0 {
+        g.hi.leading_zeros()
+    } else {
+        64 + g.lo.leading_zeros()
+    };
+    let gm = g.shl(gs).hi;
+    let zm = U128::mul(gm, gm).hi;
+    let z = match zm.checked_shr(2 * gs) {
+        Some(z) => z,
+        None => 0,
+    };
+    let s = scale as u64;
+    // The result is base - delta.
+    let (base, base_err, delta) = if cosine {
+        // 1 - z B(z): the leading term is the scale.
+        let p = U128::mul(zm, poly(&COS_POLY, z)).hi;
+        let base = U128 {
+            hi: s >> 2,
+            lo: s << 62,
+        };
+        (base, 0, U128::mul(p, s).shr(2 * gs))
+    } else {
+        // (pi / 2) g (1 - z A(z)): the leading term is x itself when there
+        // was no reduction.
+        let (base, base_err) = match exact {
+            Some(a) => (
+                U128 {
+                    hi: a as u64 >> 2,
+                    lo: (a as u64) << 62,
+                },
+                0,
+            ),
+            None => {
+                let b = U128::mul(U128::mul(gm, HALF_PI).hi, s).shr(gs);
+                (b, 2 + b.shr(58).lo)
+            }
+        };
+        let p = U128::mul(zm, poly(&SIN_POLY, z)).hi;
+        (
+            base,
+            base_err,
+            base.mul_shr(U128 { hi: 0, lo: p }, 62).shr(2 * gs),
+        )
+    };
+    // delta is known to a relative 2^-56 and two units; it is positive, so
+    // its lower end is at least one unit.
+    let err = U128 {
+        hi: 0,
+        lo: delta.shr(56).lo + 2,
+    };
+    let low = sat_sub(delta, err);
+    let low = if low.lt(U128::ONE) { U128::ONE } else { low };
+    let base_err = U128 {
+        hi: 0,
+        lo: base_err,
+    };
+    (
+        sat_sub(base, delta.add(err).add(base_err)),
+        sat_sub(base, delta),
+        sat_sub(base, low).add(base_err),
+    )
+}
+
+/// `sin(x)` or `cos(x)` for a non-zero `x = raw / scale`, with `|x| = (a *
+/// 2^shift) * c / 2^160` quarter turns: whether it is negative, and the
+/// interval of its magnitude as [`magnitude`] gives it.
+const fn interval(
+    raw: i32,
+    shift: u32,
+    c: U128,
+    scale: u32,
+    cosine: bool,
+) -> (bool, (U128, U128, U128)) {
+    let a = raw.unsigned_abs();
+    let (q, g_negative, g) = reduce((a as u64) << shift, c);
+    // cos(x) = sin(x + pi / 2). In quarter turns: sin, cos, -sin, -cos.
+    let quarter = q + cosine as u64;
+    let use_cos = quarter & 1 == 1;
+    let exact = if q == 0 && !cosine { Some(a) } else { None };
+    // The sine is odd, in the reduced argument and in x.
+    let negative = (quarter & 2 == 2) ^ (!use_cos && g_negative) ^ (!cosine && raw.is_negative());
+    (negative, magnitude(g, scale, use_cos, exact))
+}
+
+/// `sin(x)` or `cos(x)` in steps of the format, with the arguments of
+/// [`interval`].
+const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: Rounding) -> i32 {
+    if raw == 0 {
+        return if cosine { scale as i32 } else { 0 };
+    }
+    let (negative, (low, mid, high)) = interval(raw, shift, c, scale, cosine);
+    // The magnitude, rounded the other way for a negative result.
+    let mode = match (negative, mode) {
+        (true, Rounding::Floor) => Rounding::Ceil,
+        (true, Rounding::Ceil) => Rounding::Floor,
+        (_, m) => m,
+    };
+    let wide = match mode {
+        Rounding::Floor | Rounding::Trunc => low,
+        Rounding::Ceil => high,
+        _ => mid,
+    };
+    // At most the scale.
+    let r = wide.shr_round(62, mode).lo as i32;
+    if negative { -r } else { r }
+}
+
+/// `sin(x)` or `cos(x)` for `x = raw / 2^f`, as a raw value of the same
+/// format.
+pub(crate) const fn fx_sin_cos(raw: i32, f: u32, cosine: bool, mode: Rounding) -> i32 {
+    sin_cos(raw, 32 - f, TWO_OVER_PI, 1 << f, cosine, mode)
+}
+
+/// `sin(x)` or `cos(x)` for `x = raw / 10^d`.
+pub(crate) const fn dec_sin_cos(raw: i32, d: usize, cosine: bool, mode: Rounding) -> i32 {
+    match (at(&TWO_OVER_PI_POW10, d), at(&POW10, d)) {
+        (Some(c), Some(scale)) => sin_cos(raw, 32, c, scale, cosine, mode),
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::big::{Big, FRAC, pi, recip_real, round_at, sin_cos_ref};
+    use std::cmp::Ordering;
+
+    const MODES: [Rounding; 6] = [
+        Rounding::Floor,
+        Rounding::Ceil,
+        Rounding::Trunc,
+        Rounding::NearestTiesAway,
+        Rounding::NearestTiesEven,
+        Rounding::NearestTiesUp,
+    ];
+
+    fn wide(v: u128) -> U128 {
+        U128 {
+            hi: (v >> 64) as u64,
+            lo: v as u64,
+        }
+    }
+
+    fn big(v: U128) -> Big {
+        Big(std::vec![v.lo, v.hi])
+    }
+
+    /// Every constant is the documented value, recomputed by the reference.
+    #[test]
+    fn tables_are_the_documented_values() {
+        let half_pi = pi().shr(1);
+        let two_over_pi = recip_real(&half_pi);
+        for d in 0..10u32 {
+            let want = two_over_pi.div_u64(10u64.pow(d)).shr(FRAC - 128).low_u128();
+            assert_eq!(TWO_OVER_PI_POW10[d as usize], wide(want), "{d}");
+        }
+        assert_eq!(TWO_OVER_PI, TWO_OVER_PI_POW10[0]);
+        assert_eq!(HALF_PI as u128, round_at(&half_pi, 62));
+        // (pi / 2)^n / n!, for n from 2.
+        let mut term = half_pi.clone();
+        for n in 2..=21u64 {
+            term = term.mul_real(&half_pi).div_u64(n);
+            let want = round_at(&term, 62) as u64;
+            let k = (n / 2) as usize;
+            if n % 2 == 0 {
+                assert_eq!(COS_POLY[k - 1], want, "cos {k}");
+            } else if k <= SIN_POLY.len() {
+                // The sine series is divided by its first term, pi / 2:
+                // (pi / 2)^(2k) / (2k + 1)!.
+                let want = round_at(&term.mul_real(&recip_real(&half_pi)), 62) as u64;
+                assert_eq!(SIN_POLY[k - 1], want, "sin {k}");
+            }
+        }
+        assert_eq!((COS_POLY.len(), SIN_POLY.len()), (10, 9));
+    }
+
+    #[test]
+    fn polynomial_alternates() {
+        // 5 - z (3 - z * 2), with z = 1/4 and 1/2 in units of 2^-64.
+        let c = [5 << 60, 3 << 60, 2 << 60];
+        assert_eq!(poly(&c, 0), 5 << 60);
+        assert_eq!(poly(&c, 1 << 62), (5 << 60) - (5 << 57));
+        assert_eq!(poly(&c, 1 << 63), 4 << 60);
+        assert_eq!(poly(&[], 1 << 62), 0);
+        assert_eq!(poly(&[7], u64::MAX), 7);
+    }
+
+    #[test]
+    fn reduction_splits_the_product() {
+        let half = wide(1 << 127);
+        // m / 2^33 quarter turns.
+        assert_eq!(reduce(1, half), (0, false, wide(1 << 95)));
+        assert_eq!(reduce(5 << 31, half), (1, false, wide(1 << 126)));
+        assert_eq!(reduce(7 << 31, half), (2, true, wide(1 << 126)));
+        // A tie goes up, with a negative rest.
+        assert_eq!(reduce(3 << 32, half), (2, true, wide(1 << 127)));
+        assert_eq!(reduce(8 << 32, half), (4, false, wide(0)));
+        assert_eq!(reduce(0, half), (0, false, wide(0)));
+        // Against the product on big integers, carries included.
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut cases = std::vec![
+            (u64::MAX, wide(u128::MAX)),
+            (u64::MAX, wide(1 << 127)),
+            (u64::MAX / 3, wide(u128::MAX / 3)),
+            (1 << 63, TWO_OVER_PI),
+            (3, wide(u128::MAX)),
+        ];
+        for _ in 0..2_000 {
+            cases.push((
+                next() >> (next() % 64),
+                wide((next() as u128) << 64 | next() as u128),
+            ));
+        }
+        for (m, c) in cases {
+            let t = big(c).mul_u64(m);
+            let floor = t.shr(160).low_u128() as u64;
+            let rest = t.shr(32).low_u128();
+            let want = if rest >> 127 == 1 {
+                (floor + 1, true, wide(rest.wrapping_neg()))
+            } else {
+                (floor, false, wide(rest))
+            };
+            assert_eq!(reduce(m, c), want, "{m} {c:?}");
+        }
+    }
+
+    /// The format arguments of `interval`: Fx32<F> for `fx`, Dec32<D>
+    /// otherwise.
+    fn format(fx: bool, n: u32) -> (u32, U128, u32) {
+        if fx {
+            (32 - n, TWO_OVER_PI, 1 << n)
+        } else {
+            (32, TWO_OVER_PI_POW10[n as usize], 10u32.pow(n))
+        }
+    }
+
+    /// The error of the best value against the reference, in units of 2^-62
+    /// of a step; the true value must lie in the interval.
+    fn kernel_error(fx: bool, n: u32, raw: i32, cosine: bool) -> Big {
+        let (shift, c, scale) = format(fx, n);
+        let (negative, (low, mid, high)) = interval(raw, shift, c, scale, cosine);
+        let (want_negative, y) = sin_cos_ref(raw as i64, scale as u64, scale as u64, cosine);
+        let what = std::format!("{fx} {n} {raw} {cosine}");
+        assert_eq!(negative, want_negative, "{what}");
+        let at = |v: U128| big(v).shl(FRAC - 62);
+        assert!(at(low).cmp(&y) != Ordering::Greater, "low {what}");
+        // The upper end is kept one unit below an exact leading term even
+        // when the correction is smaller than that: for the rounding only
+        // the strict inequality matters.
+        let unit = Big::from_u64(1).shl(FRAC - 62);
+        assert!(at(high).add(&unit).cmp(&y) != Ordering::Less, "high {what}");
+        // The interval is the stated allowance: 2^-56 of the scale, in
+        // these units 64 times the scale, and a few units.
+        let width = high.sub(low);
+        assert!(
+            width.hi == 0 && width.lo <= 64 * scale as u64 + 16,
+            "width {what}"
+        );
+        at(mid).abs_diff(&y).shr(FRAC - 62 - 16)
+    }
+
+    /// The raw value closest to a multiple of pi / 2 in each format (from
+    /// the continued fraction of 2 / (pi * scale)): `(fx, n, raw)`.
+    const CLOSEST: [(bool, u32, i32); 41] = [
+        (true, 0, 534_483_448),
+        (true, 1, 1_068_966_896),
+        (true, 2, 2_137_933_792),
+        (true, 3, 411_557_987),
+        (true, 4, 411_557_987),
+        (true, 5, 411_557_987),
+        (true, 6, 411_557_987),
+        (true, 7, 823_115_974),
+        (true, 8, 1_646_231_948),
+        (true, 9, 870_743_725),
+        (true, 10, 1_741_487_450),
+        (true, 11, 680_232_721),
+        (true, 12, 680_232_721),
+        (true, 13, 1_360_465_442),
+        (true, 14, 843_855_311),
+        (true, 15, 1_877_075_573),
+        (true, 16, 1_877_075_573),
+        (true, 17, 1_877_075_573),
+        (true, 18, 1_119_615_769),
+        (true, 19, 395_303_839),
+        (true, 20, 395_303_839),
+        (true, 21, 395_303_839),
+        (true, 22, 395_303_839),
+        (true, 23, 395_303_839),
+        (true, 24, 395_303_839),
+        (true, 25, 790_607_678),
+        (true, 26, 1_581_215_356),
+        (true, 27, 1_686_629_713),
+        (true, 28, 1_686_629_713),
+        (true, 29, 1_686_629_713),
+        (true, 30, 1_686_629_713),
+        (false, 0, 534_483_448),
+        (false, 1, 657_408_909),
+        (false, 2, 1_886_663_519),
+        (false, 3, 1_031_031_439),
+        (false, 4, 2_062_062_878),
+        (false, 5, 848_858_335),
+        (false, 6, 240_331_838),
+        (false, 7, 879_645_943),
+        (false, 8, 471_238_898),
+        (false, 9, 1_570_796_327),
+    ];
+
+    #[test]
+    fn kernel_contains_the_true_value() {
+        let mut worst = Big::zero();
+        let mut check = |fx: bool, n: u32, raw: i32| {
+            for cosine in [false, true] {
+                // In units of 2^-62 of the scale: the error relative to one.
+                let err = kernel_error(fx, n, raw, cosine).div_u64(format(fx, n).2 as u64);
+                if err.cmp(&worst) == Ordering::Greater {
+                    worst = err;
+                }
+            }
+        };
+        for (fx, n, raw) in CLOSEST {
+            for r in [raw - 1, raw, -raw] {
+                check(fx, n, r);
+            }
+            check(fx, n, raw.saturating_add(1));
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for fx in [true, false] {
+            for n in 0..if fx { 31 } else { 10 } {
+                let one = format(fx, n).2 as i64;
+                let mut raws = std::vec![
+                    1,
+                    2,
+                    3,
+                    one,
+                    one / 2,
+                    one * 3 / 2 + 1,
+                    one * 11 / 14,
+                    one * 11 / 7
+                ];
+                raws.extend([
+                    one * 22 / 7,
+                    one * 355 / 113,
+                    i32::MAX as i64,
+                    i32::MIN as i64,
+                ]);
+                for _ in 0..40 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    raws.push(x as i32 as i64);
+                    raws.push((x >> 20) as i64 % (8 * one + 1));
+                }
+                for raw in raws {
+                    if raw != 0 && raw >= i32::MIN as i64 && raw <= i32::MAX as i64 {
+                        check(fx, n, raw as i32);
+                        check(fx, n, (-raw).max(i32::MIN as i64) as i32);
+                    }
+                }
+            }
+        }
+        // Derived in docs/math/trig.md: below 2^-57 of one, that is 32
+        // units of 2^-62. The measured worst case recorded in the book.
+        // In 65536ths of a unit.
+        let worst = worst.low_u128();
+        assert!(worst < 32 << 16, "{worst}");
+        // Recorded in the book: one unit.
+        assert!(worst > 1 << 15 && worst < 2 << 16, "{worst}");
+    }
+
+    #[test]
+    fn zero_is_exact() {
+        for mode in MODES {
+            for f in 0..=30 {
+                assert_eq!(fx_sin_cos(0, f, false, mode), 0);
+                assert_eq!(fx_sin_cos(0, f, true, mode), 1 << f);
+            }
+            for d in 0..=9 {
+                assert_eq!(dec_sin_cos(0, d, false, mode), 0);
+                assert_eq!(dec_sin_cos(0, d, true, mode), 10i32.pow(d as u32));
+            }
+            assert_eq!(dec_sin_cos(1, 10, false, mode), 0);
+        }
+    }
+
+    /// One column per mode: Floor, Ceil, Trunc, Away, Even, Up.
+    #[test]
+    fn rounds_once_in_every_mode() {
+        // Fx32<16>. sin(1) = 0.84147098...: 55146.64 steps. cos(1) =
+        // 0.54030230...: 35409.25. cos(2) = -0.41614683...: -27272.60.
+        // sin(4) = -0.75680249...: -49597.81. cos(4) = -0.65364362...:
+        // -42837.19. sin(5.5) = -0.70554032...: -46238.29.
+        let one = 1 << 16;
+        let cases = [
+            (one, false, [55_146, 55_147, 55_146, 55_147, 55_147, 55_147]),
+            (
+                -one,
+                false,
+                [-55_147, -55_146, -55_146, -55_147, -55_147, -55_147],
+            ),
+            (one, true, [35_409, 35_410, 35_409, 35_409, 35_409, 35_409]),
+            (-one, true, [35_409, 35_410, 35_409, 35_409, 35_409, 35_409]),
+            (
+                2 * one,
+                true,
+                [-27_273, -27_272, -27_272, -27_273, -27_273, -27_273],
+            ),
+            (
+                4 * one,
+                false,
+                [-49_598, -49_597, -49_597, -49_598, -49_598, -49_598],
+            ),
+            (
+                -4 * one,
+                false,
+                [49_597, 49_598, 49_597, 49_598, 49_598, 49_598],
+            ),
+            (
+                4 * one,
+                true,
+                [-42_838, -42_837, -42_837, -42_837, -42_837, -42_837],
+            ),
+            (
+                11 * one / 2,
+                false,
+                [-46_239, -46_238, -46_238, -46_238, -46_238, -46_238],
+            ),
+        ];
+        for (raw, cosine, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    fx_sin_cos(raw, 16, cosine, mode),
+                    w,
+                    "{raw} {cosine} {mode:?}"
+                );
+            }
+        }
+        // Dec32<4>. sin(0.5) = 0.47942553..., cos(0.5) = 0.87758256...,
+        // sin(3) = 0.14112000..., cos(3) = -0.98999249..., sin(100) =
+        // -0.50636564..., cos(100) = 0.86231887...
+        let cases = [
+            (5_000, false, [4_794, 4_795, 4_794, 4_794, 4_794, 4_794]),
+            (5_000, true, [8_775, 8_776, 8_775, 8_776, 8_776, 8_776]),
+            (30_000, false, [1_411, 1_412, 1_411, 1_411, 1_411, 1_411]),
+            (
+                30_000,
+                true,
+                [-9_900, -9_899, -9_899, -9_900, -9_900, -9_900],
+            ),
+            (
+                1_000_000,
+                false,
+                [-5_064, -5_063, -5_063, -5_064, -5_064, -5_064],
+            ),
+            (1_000_000, true, [8_623, 8_624, 8_623, 8_623, 8_623, 8_623]),
+        ];
+        for (raw, cosine, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    dec_sin_cos(raw, 4, cosine, mode),
+                    w,
+                    "{raw} {cosine} {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// Beside zero the results are the correctly rounded ones, in the
+    /// finest formats too: sin(x) is just below x and cos(x) just below
+    /// one, by less than any error allowance on the result.
+    #[test]
+    fn beside_zero_the_results_are_correctly_rounded() {
+        for (fx, n) in [
+            (true, 30),
+            (true, 29),
+            (true, 16),
+            (false, 9),
+            (false, 8),
+            (false, 4),
+        ] {
+            let (shift, c, scale) = format(fx, n);
+            let one = scale as i32;
+            for raw in [1i32, 2, 3, 7, 100, 1_000] {
+                // x - x^3 / 6 is within a step of x while raw^3 < 6 S^2,
+                // and 1 - x^2 / 2 within a step of one while raw^2 < 2 S:
+                // true of all of these but the largest in the two coarse
+                // formats.
+                let (r, s) = (raw as u64, scale as u64);
+                if r * r >= 2 * s {
+                    assert!(s <= 1 << 16 && r >= 100);
+                    continue;
+                }
+                for (mode, w) in MODES
+                    .into_iter()
+                    .zip([raw - 1, raw, raw - 1, raw, raw, raw])
+                {
+                    assert_eq!(
+                        sin_cos(raw, shift, c, scale, false, mode),
+                        w,
+                        "{fx} {n} {raw}"
+                    );
+                    assert_eq!(sin_cos(-raw, shift, c, scale, false, mode), {
+                        // The opposite, with Floor and Ceil exchanged.
+                        match mode {
+                            Rounding::Floor => -raw,
+                            Rounding::Ceil => 1 - raw,
+                            _ => -w,
+                        }
+                    });
+                }
+                for (mode, w) in MODES
+                    .into_iter()
+                    .zip([one - 1, one, one - 1, one, one, one])
+                {
+                    assert_eq!(
+                        sin_cos(raw, shift, c, scale, true, mode),
+                        w,
+                        "{fx} {n} {raw}"
+                    );
+                    assert_eq!(
+                        sin_cos(-raw, shift, c, scale, true, mode),
+                        w,
+                        "{fx} {n} -{raw}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Beside a quarter turn the sine is just below one, and no mode
+    /// returns more than one: the raw values nearest to pi / 2 in the
+    /// finest formats.
+    #[test]
+    fn beside_a_quarter_turn_the_sine_stays_below_one() {
+        for (fx, n, raw) in [
+            (true, 30, 1_686_629_713),
+            (true, 29, 843_314_857),
+            (false, 9, 1_570_796_327),
+        ] {
+            let (shift, c, scale) = format(fx, n);
+            let one = scale as i32;
+            for (mode, w) in MODES
+                .into_iter()
+                .zip([one - 1, one, one - 1, one, one, one])
+            {
+                assert_eq!(
+                    sin_cos(raw, shift, c, scale, false, mode),
+                    w,
+                    "{fx} {n} {mode:?}"
+                );
+                assert_eq!(
+                    sin_cos(raw - 1, shift, c, scale, false, mode),
+                    w,
+                    "{fx} {n} {mode:?}"
+                );
+                assert_eq!(
+                    sin_cos(raw + 1, shift, c, scale, false, mode),
+                    w,
+                    "{fx} {n} {mode:?}"
+                );
+            }
+            // And the cosine is beside zero, of either sign.
+            for mode in MODES {
+                assert!(sin_cos(raw, shift, c, scale, true, mode).abs() <= 1);
+            }
+        }
+    }
+
+    /// The magnitude never exceeds one, in any mode, at the arguments
+    /// nearest to the multiples of a quarter turn.
+    #[test]
+    fn never_above_one() {
+        for (fx, n, raw) in CLOSEST {
+            let (shift, c, scale) = format(fx, n);
+            for mode in MODES {
+                for r in [raw, -raw, raw - 1, raw.saturating_add(1)] {
+                    for cosine in [false, true] {
+                        let got = sin_cos(r, shift, c, scale, cosine, mode);
+                        assert!(
+                            got.unsigned_abs() <= scale,
+                            "{fx} {n} {r} {cosine} {mode:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
