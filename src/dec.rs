@@ -927,7 +927,7 @@ impl<const D: u32> Dec32<D> {
     }
 }
 
-/// Why [`Dec32::parse`] rejected a text.
+/// Why [`Dec32::parse`] or [`Dec64::parse`](crate::Dec64::parse) rejected a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParseDecError {

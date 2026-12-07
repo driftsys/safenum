@@ -31,9 +31,10 @@ one-line formula with a one-line bound.
 
 ## The design in five rules
 
-1. **Two types, two bases.** `Dec32<D>` is \\( r \cdot 10^{-D} \\) and `Fx32<F>`
-   is \\( r \cdot 2^{-F} \\), with \\( r \\) an `i32`. The scale is part of the
-   type; values of different formats cannot be mixed by accident.
+1. **Two kinds of number, two bases.** `Dec32<D>` is \\( r \cdot 10^{-D} \\) and
+   `Fx32<F>` is \\( r \cdot 2^{-F} \\), with \\( r \\) an `i32`; `Dec64<D>` and
+   `Fx64<F>` are the same with an `i64`. The scale is part of the type; values
+   of different formats cannot be mixed by accident.
 2. **No implicit change of base.** Crossing between decimal and binary is a
    function call with a rounding mode and a documented error bound.
 3. **Every rounding is chosen by the caller.** Any operation that can round
@@ -42,7 +43,8 @@ one-line formula with a one-line bound.
    `saturating_` (clamps). There are no arithmetic operators, so no call site
    can overflow without saying how it handles it.
 5. **Nothing else.** No floating point, no `unsafe`, no allocation, no panic, no
-   dependency, `no_std`. Every operation is on integers of at most 64 bits.
+   dependency, `no_std`. Every operation of the 32-bit types is on integers of
+   at most 64 bits; the 64-bit types use 128-bit integers inside.
 
 ## A first example
 

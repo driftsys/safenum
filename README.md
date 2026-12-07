@@ -5,12 +5,14 @@
 SafeNum is the numeric companion of
 [SafeIO](https://github.com/driftsys/safeio). It is a small, dependency-free,
 `no_std` crate of integer-based arithmetic for quantised values such as vehicle
-signals: two types, explicit conversions, and machine-checked bounds.
+signals: two kinds of number, explicit conversions, and machine-checked bounds.
 
 - `Dec32<D>`: exact decimal, `value = raw * 10^-D`, stored in an `i32`
   (`D <= 9`).
 - `Fx32<F>`: binary fixed point, `value = raw * 2^-F`, stored in an `i32`
   (`F <= 30`).
+- `Dec64<D>` (`D <= 18`) and `Fx64<F>` (`F <= 62`): the same on an `i64`, for
+  quantities that need more range or more resolution.
 - **No implicit change of base.** Decimal and binary values are different types.
   Every crossing is one named function with a documented error bound.
 - **Explicit rounding.** Every operation that can round takes a `Rounding` mode:
@@ -58,6 +60,9 @@ assert_eq!(out.raw(), 617); // 6.17
 |                             | `checked_mul_to`, `saturating_mul_to`, `checked_div_to`, `saturating_div_to`: two formats in, a third out                                                                                                                                                                                                                                                                                                              |
 |                             | `checked_to_dec`, `saturating_to_dec`, `display` (decimal text with a chosen number of digits and mode)                                                                                                                                                                                                                                                                                                                |
 | `FxDisplay<DIGITS>`         | what `Fx32::display` returns: the value rounded to `DIGITS` decimal digits; implements `Display`, `scaled()` gives the integer                                                                                                                                                                                                                                                                                         |
+| `Dec64<D>`, `Fx64<F>`       | the same two kinds of number on 64 bits (`D <= 18`, `F <= 62`), rounded once through 128 bits: `from_raw`, `raw`, `checked_from_int`, the constants, `checked_`/`saturating_` add and sub, `checked_neg`, `checked_abs`, `checked_mul`, `saturating_mul`, `checked_div`, `saturating_div`, `checked_mul_int`, `checked_div_int`, `round_to_int`, `checked_rescale`                                                     |
+|                             | `checked_to_fx`, `saturating_to_fx`, `checked_to_dec`, `saturating_to_dec`; `Display`, `parse` and `FromStr` for the decimal                                                                                                                                                                                                                                                                                           |
+|                             | `Dec32::to_dec64`, `Fx32::to_fx64` (exact, infallible), `checked_to_dec32`, `checked_to_fx32`                                                                                                                                                                                                                                                                                                                          |
 | `Linear<D>`                 | a signal coding `value = raw * factor + offset`: `new`, `checked_decode` (exact), `encode` (rounded)                                                                                                                                                                                                                                                                                                                   |
 | `SignalDef<D>`, `Signal<T>` | a coding with its valid raw range and reserved codes; `decode` gives `Valid(value)`, `NotAvailable`, `Error` or `OutOfRange`, `checked_encode` never produces a reserved code                                                                                                                                                                                                                                          |
 | `LowPass<F>`                | first-order low-pass filter with an exact state: stays between its inputs, reaches a constant input, within two steps of the unrounded filter                                                                                                                                                                                                                                                                          |
@@ -73,13 +78,18 @@ result (a clamped quotient is `None` on a zero divisor, and only then). Nothing
 wraps and nothing panics.
 
 An out-of-range `D` or `F` is a build error (reported by `cargo build` and
-`cargo test`, not by `cargo check` alone). Every operation is on integers of at
-most 64 bits; where a function needs a wider value it holds it as two 64-bit
-halves. Scaling by `2^F` is a shift and scaling by `10^D` uses a compile-time
-constant; only the divisions by a run-time value (`checked_div`,
-`checked_div_to`, their `saturating_` forms, `checked_div_int`) divide, and the
-decimal `checked_exp2`, `checked_exp10` and `checked_log2`, which divide the raw
-argument by the scale once.
+`cargo test`, not by `cargo check` alone). Every operation of the 32-bit types
+is on integers of at most 64 bits; where a function needs a wider value it holds
+it as two 64-bit halves. The 64-bit types use the native `i128` for their
+products, quotients and conversions. In the 32-bit types scaling by `2^F` is a
+shift and scaling by `10^D` uses a compile-time constant; only the divisions by
+a run-time value (`checked_div`, `checked_div_to`, their `saturating_` forms,
+`checked_div_int`) divide, and the decimal `checked_exp2`, `checked_exp10` and
+`checked_log2`, which divide the raw argument by the scale once, the arctangent
+(four divisions for the ratio of its arguments) and `checked_pow` (two in its
+reduction). In the 64-bit types the decimal product, both quotients and the
+conversion to binary make one 128-bit division, a library routine on most
+processors.
 
 ## Verification
 
@@ -115,9 +125,10 @@ just mutants # mutation testing (needs cargo-mutants)
 
 ## Scope
 
-This release holds `Dec32`, `Fx32`, the conversions between them, `div_round`,
-the rounding modes, the linear coding of signals and three filters. Units, the
-extraction of a raw field from a frame and 64-bit storage are not implemented.
+This release holds `Dec32`, `Fx32`, the conversions between them, their
+mathematical functions, the 64-bit types `Dec64` and `Fx64`, `div_round`, the
+rounding modes, the linear coding of signals and three filters. Units and the
+extraction of a raw field from a frame are not implemented.
 
 ## License
 

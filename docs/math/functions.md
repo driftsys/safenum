@@ -99,8 +99,8 @@ it has been established for that function.
   retry at a higher precision. The number of iterations of every loop is a
   constant of the function.
 - **64-bit intermediates.** Every operation is on integers of at most 64 bits,
-  as in the rest of the library. Where a kernel needs a wider value, it holds it
-  as two 64-bit halves and builds the product from 32-bit pieces.
+  as for the rest of the 32-bit types. Where a kernel needs a wider value, it
+  holds it as two 64-bit halves and builds the product from 32-bit pieces.
 - **Few divisions.** The exponentials, the logarithms, the sine and the cosine
   evaluate polynomials by multiplication and shift, with small constant tables,
   and divide nothing. The arctangent has four 64-bit divisions for the ratio of

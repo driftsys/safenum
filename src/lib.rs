@@ -1,9 +1,12 @@
 //! Exact fixed-point and decimal arithmetic for safety-critical systems.
 //!
-//! Two types, no implicit change of base:
+//! Two kinds of number, no implicit change of base:
 //!
 //! * [`Dec32<D>`]: decimal, `value = raw * 10^-D`, `D <= 9`.
 //! * [`Fx32<F>`]: binary, `value = raw * 2^-F`, `F <= 30`.
+//!
+//! and their 64-bit companions [`Dec64<D>`] (`D <= 18`) and [`Fx64<F>`]
+//! (`F <= 62`), for quantities that need more range or more resolution.
 //!
 //! Every crossing is a named function ([`Dec32::saturating_to_fx`],
 //! [`Fx32::saturating_to_dec`] and their `checked_` forms) with a documented
@@ -52,9 +55,12 @@
 mod atan;
 mod convert;
 mod dec;
+mod dec64;
 mod exp;
 mod filter;
 mod fx;
+mod fx64;
+mod int128;
 mod log;
 mod pow;
 mod rounding;
@@ -64,8 +70,10 @@ mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
+pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
 pub use fx::{Fx32, FxDisplay};
+pub use fx64::Fx64;
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
 
@@ -103,6 +111,7 @@ mod big;
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
+#[doc = include_str!("../docs/math/wide.md")]
 #[doc = include_str!("../docs/math/filters.md")]
 #[doc = include_str!("../docs/math/trig.md")]
 #[doc = include_str!("../docs/math/atan.md")]

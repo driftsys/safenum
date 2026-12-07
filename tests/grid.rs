@@ -18,7 +18,9 @@ use faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
     powi_spec,
 };
-use safenum::{Dec32, Fx32, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round};
+use safenum::{
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round,
+};
 const MODES: [Rounding; 6] = [
     Floor,
     Ceil,
@@ -2363,4 +2365,315 @@ fn grid_filters() {
         ]
     );
     each!(moving_average_chk, [1, 2, 3, 4, 7, 8, 64, 1000, 4096]);
+}
+
+/// Edge values of an `i64`: zero, both ends, the neighbours of powers of
+/// two and of ten, and pseudo-random values.
+fn grid64(seed: u64) -> Vec<i64> {
+    let mut v: Vec<i128> = vec![0, i64::MIN as i128, i64::MAX as i128];
+    for k in [0u32, 1, 2, 15, 30, 31, 32, 33, 47, 61, 62, 63] {
+        for s in [-1i128, 1] {
+            for o in [-1i128, 0, 1] {
+                v.push(s * (1i128 << k) + o);
+                v.push(s * 3 * (1i128 << k) / 2 + o);
+            }
+        }
+    }
+    for k in [1u32, 2, 9, 10, 17, 18] {
+        for s in [-1i128, 1] {
+            for o in [-1i128, 0, 1] {
+                v.push(s * 10i128.pow(k) + o);
+                v.push(s * 10i128.pow(k) / 2 + o);
+            }
+        }
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..24 {
+        v.push(r.next() as i64 as i128);
+        v.push((r.next() as i64 >> 31) as i128);
+    }
+    let mut out: Vec<i64> = v
+        .into_iter()
+        .filter(|x| fits64(*x))
+        .map(|x| x as i64)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+fn fits64(x: i128) -> bool {
+    x >= i64::MIN as i128 && x <= i64::MAX as i128
+}
+fn fit64(x: i128) -> Option<i64> {
+    fits64(x).then_some(x as i64)
+}
+fn sat64(x: i128) -> i64 {
+    x.clamp(i64::MIN as i128, i64::MAX as i128) as i64
+}
+
+/// The arithmetic of `Fx64<F>` on every pair of the grid.
+fn fx64_chk<const F: u32>() {
+    let one = 1i128 << F;
+    let g = grid64(0x64F0 + F as u64);
+    for &a in &g {
+        let x = Fx64::<F>::from_raw(a);
+        assert_eq!(
+            Fx64::<F>::checked_from_int(a).map(Fx64::raw),
+            fit64(a as i128 * one)
+        );
+        for m in MODES {
+            assert_eq!(
+                x.round_to_int(m) as i128,
+                rnd(a as i128, one, m),
+                "{a} F={F} {m:?}"
+            );
+            let up: Option<Fx64<62>> = x.checked_rescale(m);
+            assert_eq!(
+                up.map(Fx64::raw),
+                fit64((a as i128) << (62 - F)),
+                "{a} F={F}"
+            );
+            let down: Option<Fx64<0>> = x.checked_rescale(m);
+            assert_eq!(
+                down.map(Fx64::raw),
+                fit64(rnd(a as i128, one, m)),
+                "{a} F={F} {m:?}"
+            );
+        }
+        for &b in &g {
+            let y = Fx64::<F>::from_raw(b);
+            assert_eq!(
+                x.checked_add(y).map(Fx64::raw),
+                fit64(a as i128 + b as i128)
+            );
+            assert_eq!(
+                x.checked_sub(y).map(Fx64::raw),
+                fit64(a as i128 - b as i128)
+            );
+            assert_eq!(x.saturating_add(y).raw(), sat64(a as i128 + b as i128));
+            assert_eq!(x.saturating_sub(y).raw(), sat64(a as i128 - b as i128));
+            assert_eq!(
+                x.checked_mul_int(b).map(Fx64::raw),
+                fit64(a as i128 * b as i128)
+            );
+            for m in MODES {
+                let p = rnd(a as i128 * b as i128, one, m);
+                assert_eq!(
+                    x.checked_mul(y, m).map(Fx64::raw),
+                    fit64(p),
+                    "{a} * {b} F={F} {m:?}"
+                );
+                assert_eq!(
+                    x.saturating_mul(y, m).raw(),
+                    sat64(p),
+                    "{a} * {b} F={F} {m:?}"
+                );
+                let q = (b != 0).then(|| rnd(a as i128 * one, b as i128, m));
+                assert_eq!(
+                    x.checked_div(y, m).map(Fx64::raw),
+                    q.and_then(fit64),
+                    "{a} / {b} F={F} {m:?}"
+                );
+                assert_eq!(
+                    x.saturating_div(y, m).map(Fx64::raw),
+                    q.map(sat64),
+                    "{a} / {b} F={F} {m:?}"
+                );
+                let q = (b != 0).then(|| rnd(a as i128, b as i128, m));
+                assert_eq!(x.checked_div_int(b, m).map(Fx64::raw), q.and_then(fit64));
+            }
+        }
+    }
+}
+
+/// The arithmetic of `Dec64<D>` on every pair of the grid, and its text.
+fn dec64_chk<const D: u32>() {
+    let one = 10i128.pow(D);
+    let g = grid64(0x64D0 + D as u64);
+    for &a in &g {
+        let x = Dec64::<D>::from_raw(a);
+        assert_eq!(
+            Dec64::<D>::checked_from_int(a).map(Dec64::raw),
+            fit64(a as i128 * one)
+        );
+        let shown = x.to_string();
+        assert_eq!(shown.parse(), Ok(x), "{shown}");
+        // The text is the integer with a point D digits from the end.
+        let digits: String = shown.chars().filter(|c| *c != '.').collect();
+        assert_eq!(digits.parse::<i128>(), Ok(a as i128), "{shown}");
+        assert_eq!(
+            shown.find('.').map(|i| shown.len() - i - 1),
+            (D > 0).then_some(D as usize)
+        );
+        for m in MODES {
+            assert_eq!(
+                x.round_to_int(m) as i128,
+                rnd(a as i128, one, m),
+                "{a} D={D} {m:?}"
+            );
+            let up: Option<Dec64<18>> = x.checked_rescale(m);
+            assert_eq!(
+                up.map(Dec64::raw),
+                fit64(a as i128 * 10i128.pow(18 - D)),
+                "{a} D={D}"
+            );
+            let down: Option<Dec64<0>> = x.checked_rescale(m);
+            assert_eq!(
+                down.map(Dec64::raw),
+                fit64(rnd(a as i128, one, m)),
+                "{a} D={D} {m:?}"
+            );
+        }
+        for &b in &g {
+            let y = Dec64::<D>::from_raw(b);
+            assert_eq!(
+                x.checked_add(y).map(Dec64::raw),
+                fit64(a as i128 + b as i128)
+            );
+            assert_eq!(
+                x.checked_sub(y).map(Dec64::raw),
+                fit64(a as i128 - b as i128)
+            );
+            assert_eq!(x.saturating_add(y).raw(), sat64(a as i128 + b as i128));
+            assert_eq!(x.saturating_sub(y).raw(), sat64(a as i128 - b as i128));
+            assert_eq!(
+                x.checked_mul_int(b).map(Dec64::raw),
+                fit64(a as i128 * b as i128)
+            );
+            for m in MODES {
+                let p = rnd(a as i128 * b as i128, one, m);
+                assert_eq!(
+                    x.checked_mul(y, m).map(Dec64::raw),
+                    fit64(p),
+                    "{a} * {b} D={D} {m:?}"
+                );
+                assert_eq!(
+                    x.saturating_mul(y, m).raw(),
+                    sat64(p),
+                    "{a} * {b} D={D} {m:?}"
+                );
+                let q = (b != 0).then(|| rnd(a as i128 * one, b as i128, m));
+                assert_eq!(
+                    x.checked_div(y, m).map(Dec64::raw),
+                    q.and_then(fit64),
+                    "{a} / {b} D={D} {m:?}"
+                );
+                assert_eq!(
+                    x.saturating_div(y, m).map(Dec64::raw),
+                    q.map(sat64),
+                    "{a} / {b} D={D} {m:?}"
+                );
+                let q = (b != 0).then(|| rnd(a as i128, b as i128, m));
+                assert_eq!(x.checked_div_int(b, m).map(Dec64::raw), q.and_then(fit64));
+            }
+        }
+    }
+}
+
+/// Both conversions between `Dec64<D>` and `Fx64<F>`: the rounded value,
+/// its error bound in units of the result, the direction of saturation and
+/// the order of consecutive grid values.
+fn conv64_chk<const D: u32, const F: u32>() {
+    let (ten, two) = (10i128.pow(D), 1i128 << F);
+    let g = grid64(0x64C0 + (D * 64 + F) as u64);
+    for m in MODES {
+        let (mut last_fx, mut last_dec) = (i64::MIN, i64::MIN);
+        for &a in &g {
+            let want = rnd(a as i128 * two, ten, m);
+            let x = Dec64::<D>::from_raw(a);
+            assert_eq!(
+                x.checked_to_fx::<F>(m).map(Fx64::raw),
+                fit64(want),
+                "{a} {D} {F} {m:?}"
+            );
+            let got = x.saturating_to_fx::<F>(m).raw();
+            assert_eq!(got, sat64(want), "{a} {D} {F} {m:?}");
+            // |want * 10^D - a * 2^F| < 10^D, half of it for a nearest mode.
+            let err = (want * ten - a as i128 * two).abs();
+            assert!(if NEAREST.contains(&m) {
+                2 * err <= ten
+            } else {
+                err < ten
+            });
+            assert!(last_fx <= got);
+            last_fx = got;
+            // The round trip: back to the same decimal with a nearest mode
+            // when the binary step is fine enough for the way there.
+            let fine = if NEAREST.contains(&m) {
+                ten < two
+            } else {
+                2 * ten <= two
+            };
+            if let (true, Some(y)) = (fine, x.checked_to_fx::<F>(m)) {
+                for back in NEAREST {
+                    assert_eq!(
+                        y.checked_to_dec::<D>(back).map(Dec64::raw),
+                        Some(a),
+                        "{a} {D} {F} {m:?} {back:?}"
+                    );
+                }
+            }
+
+            let want = rnd(a as i128 * ten, two, m);
+            let x = Fx64::<F>::from_raw(a);
+            assert_eq!(
+                x.checked_to_dec::<D>(m).map(Dec64::raw),
+                fit64(want),
+                "{a} {F} {D} {m:?}"
+            );
+            let got = x.saturating_to_dec::<D>(m).raw();
+            assert_eq!(got, sat64(want), "{a} {F} {D} {m:?}");
+            let err = (want * two - a as i128 * ten).abs();
+            assert!(if NEAREST.contains(&m) {
+                2 * err <= two
+            } else {
+                err < two
+            });
+            // Exact when the decimal has at least as many digits as the
+            // binary has bits.
+            assert!(D < F || err == 0, "{a} {F} {D} {m:?}");
+            assert!(last_dec <= got);
+            last_dec = got;
+        }
+    }
+}
+
+/// Every `F` of `Fx64`.
+#[test]
+fn grid_fx64() {
+    each!(
+        fx64_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+}
+
+/// Every `D` of `Dec64`.
+#[test]
+fn grid_dec64() {
+    each!(
+        dec64_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Every pair of a `D` and an `F`: 19 by 63 formats.
+#[test]
+fn grid_conv64() {
+    cross2!(
+        conv64_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
 }

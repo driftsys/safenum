@@ -7,10 +7,14 @@ use common::faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
     exp_window, log_eta,
 };
-use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
+use common::{
+    MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
+    is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
+};
 use proptest::prelude::*;
 use safenum::{
-    Dec32, Fx32, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal, SignalDef, div_round,
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
+    SignalDef, div_round,
 };
 
 fn mode() -> impl Strategy<Value = Rounding> {
@@ -1584,3 +1588,335 @@ integrator!(integrator_0, 0u32);
 integrator!(integrator_10, 10u32);
 integrator!(integrator_16, 16u32);
 integrator!(integrator_30, 30u32);
+
+/// Raw values of the 64-bit types: uniform, small, of 32 bits, beside the
+/// ends and beside every power of two and of ten.
+fn raw64() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        any::<i64>(),
+        -1000i64..1000,
+        any::<i32>().prop_map(i64::from),
+        (0i64..1000).prop_map(|x| i64::MAX - x),
+        (0i64..1000).prop_map(|x| i64::MIN + x),
+        (0u32..63, -3i64..=3, any::<bool>())
+            .prop_map(|(k, o, neg)| ((1i64 << k) + o) * if neg { -1 } else { 1 }),
+        (0u32..19, -3i64..=3, any::<bool>())
+            .prop_map(|(k, o, neg)| (10i64.pow(k) + o) * if neg { -1 } else { 1 }),
+    ]
+}
+
+/// The rounded quotient of the definition: the one integer beside the exact
+/// quotient that the definition of the mode accepts, and the only one.
+fn round64(n: i128, d: i128, m: Rounding) -> i128 {
+    let q = exact_round_wide(n, d, m);
+    assert!(!is_rounded_quotient_wide(n, d, m, q - 1));
+    assert!(!is_rounded_quotient_wide(n, d, m, q + 1));
+    q
+}
+
+macro_rules! fx64 {
+    ($name:ident, $f:literal) => {
+        mod $name {
+            use super::*;
+            type T = Fx64<$f>;
+            const ONE: i128 = 1 << $f;
+            proptest! {
+                #[test]
+                fn mul(a in raw64(), b in raw64(), m in mode()) {
+                    let want = round64(a as i128 * b as i128, ONE, m);
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    prop_assert_eq!(x.checked_mul(y, m).map(|v| v.raw() as i128), fit64(want));
+                    prop_assert_eq!(x.saturating_mul(y, m).raw() as i128, sat64(want));
+                    prop_assert_eq!(x.checked_mul(y, m), y.checked_mul(x, m));
+                }
+
+                #[test]
+                fn div(a in raw64(), b in raw64(), m in mode()) {
+                    let got = T::from_raw(a).checked_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    let clamped = T::from_raw(a).saturating_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    if b == 0 {
+                        prop_assert_eq!(got, None);
+                        prop_assert_eq!(clamped, None);
+                    } else {
+                        // The same rational over a positive divisor.
+                        let (n, d) = (a as i128 * ONE, b as i128);
+                        let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+                        prop_assert_eq!(got, fit64(round64(n, d, m)));
+                        prop_assert_eq!(clamped, Some(sat64(round64(n, d, m))));
+                    }
+                }
+
+                #[test]
+                fn sums(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (sum, diff) = (a as i128 + b as i128, a as i128 - b as i128);
+                    prop_assert_eq!(x.checked_add(y).map(|v| v.raw() as i128), fit64(sum));
+                    prop_assert_eq!(x.checked_sub(y).map(|v| v.raw() as i128), fit64(diff));
+                    prop_assert_eq!(x.saturating_add(y).raw() as i128, sat64(sum));
+                    prop_assert_eq!(x.saturating_sub(y).raw() as i128, sat64(diff));
+                    prop_assert_eq!(x.checked_neg().map(|v| v.raw() as i128), fit64(-(a as i128)));
+                    prop_assert_eq!(x.checked_abs().map(|v| v.raw() as i128), fit64((a as i128).abs()));
+                    prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+                }
+
+                #[test]
+                fn integers(a in raw64(), k in raw64(), m in mode()) {
+                    let x = T::from_raw(a);
+                    prop_assert_eq!(T::checked_from_int(a).map(|v| v.raw() as i128), fit64(a as i128 * ONE));
+                    prop_assert_eq!(x.checked_mul_int(k).map(|v| v.raw() as i128), fit64(a as i128 * k as i128));
+                    let quotient = (k != 0).then(|| {
+                        let (n, d) = if k < 0 { (-(a as i128), -(k as i128)) } else { (a as i128, k as i128) };
+                        round64(n, d, m)
+                    });
+                    prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
+                    prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                }
+
+                #[test]
+                fn rescale(a in raw64(), m in mode()) {
+                    let x = T::from_raw(a);
+                    // To no bit, to every bit, and to itself.
+                    prop_assert_eq!(
+                        x.checked_rescale::<0>(m).map(|v| v.raw() as i128),
+                        fit64(round64(a as i128, ONE, m))
+                    );
+                    prop_assert_eq!(
+                        x.checked_rescale::<62>(m).map(|v| v.raw() as i128),
+                        fit64((a as i128) << (62 - $f))
+                    );
+                    prop_assert_eq!(x.checked_rescale::<$f>(m), Some(x));
+                    prop_assert_eq!(
+                        x.checked_rescale::<17>(m).map(|v| v.raw() as i128),
+                        fit64(round64((a as i128) << 17, ONE, m))
+                    );
+                }
+            }
+        }
+    };
+}
+
+fx64!(fx64_0, 0u32);
+fx64!(fx64_1, 1u32);
+fx64!(fx64_17, 17u32);
+fx64!(fx64_32, 32u32);
+fx64!(fx64_48, 48u32);
+fx64!(fx64_62, 62u32);
+
+macro_rules! dec64 {
+    ($name:ident, $d:literal) => {
+        mod $name {
+            use super::*;
+            type T = Dec64<$d>;
+            const ONE: i128 = 10i128.pow($d);
+            proptest! {
+                #[test]
+                fn mul(a in raw64(), b in raw64(), m in mode()) {
+                    let want = round64(a as i128 * b as i128, ONE, m);
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    prop_assert_eq!(x.checked_mul(y, m).map(|v| v.raw() as i128), fit64(want));
+                    prop_assert_eq!(x.saturating_mul(y, m).raw() as i128, sat64(want));
+                    prop_assert_eq!(x.checked_mul(y, m), y.checked_mul(x, m));
+                }
+
+                #[test]
+                fn div(a in raw64(), b in raw64(), m in mode()) {
+                    let got = T::from_raw(a).checked_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    let clamped = T::from_raw(a).saturating_div(T::from_raw(b), m).map(|v| v.raw() as i128);
+                    if b == 0 {
+                        prop_assert_eq!(got, None);
+                        prop_assert_eq!(clamped, None);
+                    } else {
+                        let (n, d) = (a as i128 * ONE, b as i128);
+                        let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
+                        prop_assert_eq!(got, fit64(round64(n, d, m)));
+                        prop_assert_eq!(clamped, Some(sat64(round64(n, d, m))));
+                    }
+                }
+
+                #[test]
+                fn sums(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (sum, diff) = (a as i128 + b as i128, a as i128 - b as i128);
+                    prop_assert_eq!(x.checked_add(y).map(|v| v.raw() as i128), fit64(sum));
+                    prop_assert_eq!(x.checked_sub(y).map(|v| v.raw() as i128), fit64(diff));
+                    prop_assert_eq!(x.saturating_add(y).raw() as i128, sat64(sum));
+                    prop_assert_eq!(x.saturating_sub(y).raw() as i128, sat64(diff));
+                    prop_assert_eq!(x.checked_neg().map(|v| v.raw() as i128), fit64(-(a as i128)));
+                    prop_assert_eq!(x.checked_abs().map(|v| v.raw() as i128), fit64((a as i128).abs()));
+                    prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+                }
+
+                #[test]
+                fn integers(a in raw64(), k in raw64(), m in mode()) {
+                    let x = T::from_raw(a);
+                    prop_assert_eq!(T::checked_from_int(a).map(|v| v.raw() as i128), fit64(a as i128 * ONE));
+                    prop_assert_eq!(x.checked_mul_int(k).map(|v| v.raw() as i128), fit64(a as i128 * k as i128));
+                    let quotient = (k != 0).then(|| {
+                        let (n, d) = if k < 0 { (-(a as i128), -(k as i128)) } else { (a as i128, k as i128) };
+                        round64(n, d, m)
+                    });
+                    prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
+                    prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                }
+
+                #[test]
+                fn rescale(a in raw64(), m in mode()) {
+                    let x = T::from_raw(a);
+                    prop_assert_eq!(
+                        x.checked_rescale::<0>(m).map(|v| v.raw() as i128),
+                        fit64(round64(a as i128, ONE, m))
+                    );
+                    prop_assert_eq!(
+                        x.checked_rescale::<18>(m).map(|v| v.raw() as i128),
+                        fit64(a as i128 * 10i128.pow(18 - $d))
+                    );
+                    prop_assert_eq!(x.checked_rescale::<$d>(m), Some(x));
+                    prop_assert_eq!(
+                        x.checked_rescale::<7>(m).map(|v| v.raw() as i128),
+                        fit64(round64(a as i128 * 10i128.pow(7), ONE, m))
+                    );
+                }
+
+                #[test]
+                fn text(a in raw64()) {
+                    let x = T::from_raw(a);
+                    let shown = x.to_string();
+                    prop_assert_eq!(T::parse(&shown), Ok(x));
+                    prop_assert_eq!(parse_ref64(&shown, $d), Ok(a as i128));
+                    // The shape: sign, digits, and exactly D digits after a point.
+                    let body = shown.strip_prefix('-').unwrap_or(&shown);
+                    prop_assert_eq!(shown.starts_with('-'), a < 0);
+                    match body.split_once('.') {
+                        Some((int, frac)) => {
+                            prop_assert!(!frac.is_empty() && frac.len() as u32 == $d && !int.is_empty());
+                            prop_assert!(int == "0" || !int.starts_with('0'));
+                        }
+                        None => prop_assert!($d == 0),
+                    }
+                }
+
+                #[test]
+                fn parse(text in prop_oneof![
+                    "-?[0-9]{1,22}(\\.[0-9]{0,20})?",
+                    // Around the range limits of every format.
+                    "-?0{0,3}92233720368547758[0-9]{0,4}(\\.[0-9]{0,19})?",
+                    "-?0{0,2}9\\.2233720368547758[0-9]{0,4}",
+                    "[-+0-9. e]{0,8}",
+                ]) {
+                    let got = T::parse(&text).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got, parse_ref64(&text, $d), "{:?}", text);
+                    prop_assert_eq!(text.parse::<T>().map(|x| x.raw() as i128), got);
+                }
+            }
+        }
+    };
+}
+
+dec64!(dec64_0, 0u32);
+dec64!(dec64_2, 2u32);
+dec64!(dec64_9, 9u32);
+dec64!(dec64_18, 18u32);
+
+macro_rules! conv64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const TEN: i128 = 10i128.pow($d);
+            const TWO: i128 = 1 << $f;
+            proptest! {
+                #[test]
+                fn to_fx(a in raw64(), m in mode()) {
+                    let want = round64(a as i128 * TWO, TEN, m);
+                    let x = Dec64::<$d>::from_raw(a);
+                    prop_assert_eq!(x.checked_to_fx::<$f>(m).map(|v| v.raw() as i128), fit64(want));
+                    prop_assert_eq!(x.saturating_to_fx::<$f>(m).raw() as i128, sat64(want));
+                }
+
+                #[test]
+                fn to_dec(a in raw64(), m in mode()) {
+                    let want = round64(a as i128 * TEN, TWO, m);
+                    let x = Fx64::<$f>::from_raw(a);
+                    prop_assert_eq!(x.checked_to_dec::<$d>(m).map(|v| v.raw() as i128), fit64(want));
+                    prop_assert_eq!(x.saturating_to_dec::<$d>(m).raw() as i128, sat64(want));
+                }
+
+                /// Both conversions keep the order, across saturation too.
+                #[test]
+                fn monotonic(a in raw64(), b in raw64(), m in mode()) {
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    prop_assert!(
+                        Dec64::<$d>::from_raw(lo).saturating_to_fx::<$f>(m)
+                            <= Dec64::<$d>::from_raw(hi).saturating_to_fx::<$f>(m)
+                    );
+                    prop_assert!(
+                        Fx64::<$f>::from_raw(lo).saturating_to_dec::<$d>(m)
+                            <= Fx64::<$f>::from_raw(hi).saturating_to_dec::<$d>(m)
+                    );
+                }
+            }
+        }
+    };
+}
+
+conv64!(conv64_0_0, 0u32, 0u32);
+conv64!(conv64_2_32, 2u32, 32u32);
+conv64!(conv64_18_62, 18u32, 62u32);
+conv64!(conv64_18_0, 18u32, 0u32);
+conv64!(conv64_0_62, 0u32, 62u32);
+conv64!(conv64_9_30, 9u32, 30u32);
+
+proptest! {
+    /// Between the 32-bit and the 64-bit types: exact, same raw value.
+    #[test]
+    fn narrow_and_widen(a in raw(), w in raw64()) {
+        prop_assert_eq!(Fx32::<16>::from_raw(a).to_fx64().raw(), a as i64);
+        prop_assert_eq!(Dec32::<4>::from_raw(a).to_dec64().raw(), a as i64);
+        prop_assert_eq!(Fx32::<16>::from_raw(a).to_fx64().checked_to_fx32(), Some(Fx32::from_raw(a)));
+        prop_assert_eq!(Dec32::<4>::from_raw(a).to_dec64().checked_to_dec32(), Some(Dec32::from_raw(a)));
+        let fits = fit(w as i128).map(|v| v as i32);
+        prop_assert_eq!(Fx64::<16>::from_raw(w).checked_to_fx32().map(|v| v.raw()), fits);
+        prop_assert_eq!(Dec64::<4>::from_raw(w).checked_to_dec32().map(|v| v.raw()), fits);
+    }
+
+    /// The 128-bit reference agrees with the 64-bit one where both apply.
+    #[test]
+    fn wide_reference_agrees(n in any::<i64>(), d in 1i64..=i64::MAX, m in mode()) {
+        prop_assert_eq!(exact_round_wide(n as i128, d as i128, m), exact_round(n as i128, d as i128, m));
+    }
+}
+
+macro_rules! roundtrip64 {
+    ($name:ident, $d:literal, $f:literal, $directed:literal) => {
+        proptest! {
+            /// The round-trip theorem on 64 bits: back to the same decimal
+            /// with a nearest mode, whenever the binary value is in range
+            /// and the formats satisfy the condition of the way there.
+            #[test]
+            fn $name(a in raw64(), there in mode(), back in mode()) {
+                let x = Dec64::<$d>::from_raw(a);
+                let nearest = |m: Rounding| !matches!(m, Rounding::Floor | Rounding::Ceil | Rounding::Trunc);
+                if let Some(y) = x.checked_to_fx::<$f>(there) {
+                    let z = y.checked_to_dec::<$d>(back).map(|v| v.raw() as i128);
+                    if nearest(back) && (nearest(there) || $directed) {
+                        prop_assert_eq!(z, Some(a as i128));
+                    } else if $d == 0 && $f == 0 {
+                        // No digit and no bit: the identity in every mode.
+                        prop_assert_eq!(z, Some(a as i128));
+                    } else if nearest(there) || $directed {
+                        // A directed way back is at most one step off.
+                        let off = z.map(|v| (v - a as i128).abs());
+                        prop_assert!(off.is_none() || off <= Some(1), "{:?}", z);
+                    }
+                }
+            }
+        }
+    };
+}
+
+// 10^3 < 2^32 and 2 * 10^3 <= 2^32; 10^9 < 2^30 but 2 * 10^9 > 2^30;
+// 2 * 10^18 <= 2^62; no digit at all.
+roundtrip64!(roundtrip64_3_32, 3u32, 32u32, true);
+roundtrip64!(roundtrip64_9_30, 9u32, 30u32, false);
+roundtrip64!(roundtrip64_18_62, 18u32, 62u32, true);
+roundtrip64!(roundtrip64_18_60, 18u32, 60u32, false);
+roundtrip64!(roundtrip64_0_0, 0u32, 0u32, true);

@@ -49,8 +49,10 @@ The upper end of each range is one step below the figure shown.
 
 If constraints 1 and 2 cannot both be met, the quantity does not fit a 32-bit
 binary format with a lossless round trip. Either accept a bounded loss, keep the
-computation in decimal, or split the quantity. A 64-bit type is outside this
-version.
+computation in decimal, or use the 64-bit types `Dec64<D>` and `Fx64<F>`
+([The 64-bit types](../math/wide.md)): up to 18 digits or 62 bits, for the
+arithmetic and the conversions but not for the mathematical functions, and at
+the cost of 128-bit operations.
 
 ## Worked choices
 

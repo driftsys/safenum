@@ -49,7 +49,14 @@ Proved for all inputs:
   for all thirty-six pairs of modes.
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
-- Absence of panic in every operation, including the parser on short texts.
+- Absence of panic in every operation of the 32-bit types, including the parser
+  on short texts.
+- The 64-bit types: the shift kernel for every dividend of a magnitude up to
+  2^126; the division kernel, products, quotients and conversions on small
+  operands; the value of the exact operations (sums, negation, integers,
+  rescaling to more bits or digits, narrowing) for every 64-bit operand; the
+  absence of panic of the binary product, of the integer factors and of
+  `round_to_int` for every pair of 64-bit values.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -102,6 +109,9 @@ Not proved, tested only:
   result, and a fully symbolic 64-bit square did not finish in the time a CI job
   allows. Inputs outside the proved families are established by the tests, which
   check the definition in 128 bits.
+- The **value** of a product, a quotient or a conversion of the 64-bit types on
+  full 64-bit operands: a symbolic 128-bit multiplication or division is beyond
+  the solver. The tests reach every format and both ends of the range.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
