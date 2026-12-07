@@ -127,12 +127,11 @@ jobs:
       - run: just kani
 
   # Mutation testing: no mutant of src/ may survive the test suite. A pull
-  # request tests the mutants of the lines it changes; main (and a manual run)
-  # tests them all.
+  # request tests the mutants of the lines it changes.
   mutants:
     name: mutation testing
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    # The full run is about 550 mutants at four jobs, close to an hour.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -146,8 +145,27 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
       - name: mutants of the changed lines
-        if: github.event_name == 'pull_request'
         run: just mutants-diff ${{ github.base_ref }}
-      - name: every mutant
-        if: github.event_name != 'pull_request'
-        run: just mutants
+
+  # main (and a manual run) tests every mutant. There are about 1700 of
+  # them, each a build and a run of the tests: several hours on one runner,
+  # so the list is cut into twelve parts tested side by side.
+  mutants-full:
+    name: mutation testing (${{ matrix.shard }}/12)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - name: install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
+      - name: one part of every mutant
+        run: just mutants-shard ${{ matrix.shard }} 12
