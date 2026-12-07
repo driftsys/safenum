@@ -53,6 +53,11 @@ kani:
 mutants:
     cargo mutants --no-shuffle --jobs 4
 
+# One part of the full run: part `k` (from 0) of `n`. CI runs the parts side
+# by side on main; together they are `just mutants`.
+mutants-shard k n:
+    cargo mutants --no-shuffle --jobs 4 --shard {{k}}/{{n}}
+
 # Mutation testing limited to the lines changed since `base`: the quick
 # check for a pull request. The full run stays the reference on main.
 mutants-diff base="main":
