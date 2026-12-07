@@ -127,12 +127,17 @@ jobs:
       - run: just kani
 
   # Mutation testing: no mutant of src/ may survive the test suite. A pull
-  # request tests the mutants of the lines it changes.
+  # request tests the mutants of the lines it changes, in four parts: a large
+  # change has a few hundred of them.
   mutants:
-    name: mutation testing
+    name: mutation testing (changed lines, ${{ matrix.shard }}/4)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,7 +150,7 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
       - name: mutants of the changed lines
-        run: just mutants-diff ${{ github.base_ref }}
+        run: just mutants-diff ${{ github.base_ref }} ${{ matrix.shard }} 4
 
   # main (and a manual run) tests every mutant. There are about 1700 of
   # them, each a build and a run of the tests: several hours on one runner,
