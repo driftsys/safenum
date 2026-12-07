@@ -111,8 +111,8 @@ jobs:
   kani:
     name: kani proofs
     runs-on: ubuntu-latest
-    # About 25 minutes, of which `exp_total` is more than half.
-    timeout-minutes: 60
+    # About 50 minutes; the slowest harnesses take four to six minutes each.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2

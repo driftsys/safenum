@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries seventy-five proof harnesses, run by the Kani model checker
-on every change. This page says what such a proof is, what it rests on, and
-where each one stops. The previous page places the proofs among the other means
-of checking.
+The library carries eighty-one proof harnesses, run by the Kani model checker on
+every change. This page says what such a proof is, what it rests on, and where
+each one stops. The previous page places the proofs among the other means of
+checking.
 
 ## What a Kani proof is
 
@@ -164,6 +164,17 @@ that takes a mode.
 | `dec2_fx24_roundtrip`    | `Dec32<2>` and `Fx32<24>` | raw from -12800 to 12799 | identity when the way back is nearest, one step otherwise; all 36 mode pairs |
 | `fx0_to_dec9_saturates`  | `Fx32<0>` to `Dec32<9>`   | all `i32`                | exact for -2 to 2, clamped by sign outside                                   |
 | `fx0_checked_to_dec9`    | `Fx32<0>` to `Dec32<9>`   | all `i32`                | `Some` exactly for -2 to 2                                                   |
+
+### Signals
+
+| Harness               | Format         | Inputs                                                                    | Property                                                                        |
+| --------------------- | -------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `signal_decode_exact` | `Linear<2>`    | all `i64` raw integers with any coding; `i32` raw integer by `i16` factor | no panic; `Some` exactly when `raw * factor + offset` fits, then exact          |
+| `signal_encode_total` | `Linear<2>`    | all `i32` values, any coding                                              | no panic; magnitude below `2^32`. **Value not proved**                          |
+| `signal_encode_8`     | `Linear<1>`    | all 8-bit values, factors and offsets                                     | equal to the rounded division of `value - offset` by the factor, every mode     |
+| `signal_round_trip_8` | `Linear<1>`    | all 8-bit raw integers, factors and offsets                               | encoding a decoded value gives the raw integer back, every mode                 |
+| `signal_def_total`    | `SignalDef<2>` | any range, codes and raw integer                                          | the answer of `decode` case by case (codes, range, exact value or `OutOfRange`) |
+| `signal_def_encode_8` | `SignalDef<1>` | any range and codes; every 8-bit value, factor and offset                 | a value is sent exactly when its raw integer reads back as a value              |
 
 ## Where the proofs stop
 

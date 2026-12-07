@@ -50,6 +50,10 @@ Proved for all inputs:
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
+- Signals: decoding is exact for a 32-bit raw integer and a 16-bit factor; the
+  answer of a signal description (codes, range, value) is the specified one for
+  any range, codes and raw integer; a value is only sent as a raw integer that
+  reads back as a value (proved for 8-bit values, factors and offsets).
 - The square root is correctly rounded in every mode for every 16-bit raw value
   (`Fx32<8>` and `Dec32<2>`: the non-negative ones, and `None` for the negative
   ones). Its kernel satisfies the definition of the integer root on 16-bit
@@ -87,9 +91,10 @@ Proved for all inputs:
 Not proved, tested only:
 
 - The **value** of a quotient with a run-time divisor (`checked_div`,
-  `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`). A
-  symbolic 64-bit division is beyond the solver. Kani proves these functions
-  cannot panic; their results are established by the three test layers.
+  `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_recip`,
+  `Linear::encode` beyond 8-bit operands). A symbolic 64-bit division is beyond
+  the solver. Kani proves these functions cannot panic; their results are
+  established by the three test layers.
 - The **value** of a square root for every 32-bit input. The proof squares the
   result, and a fully symbolic 64-bit square did not finish in the time a CI job
   allows. Inputs outside the proved families are established by the tests, which

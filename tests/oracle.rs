@@ -9,7 +9,7 @@ use common::faithful::{
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
 use proptest::prelude::*;
-use safenum::{Dec32, Fx32, Rounding, div_round};
+use safenum::{Dec32, Fx32, Linear, Rounding, Signal, SignalDef, div_round};
 
 fn mode() -> impl Strategy<Value = Rounding> {
     prop::sample::select(MODES.to_vec())
@@ -647,6 +647,100 @@ div_same!(div_same_16_2, 16u32, 2u32);
 div_same!(div_same_24_4, 24u32, 4u32);
 div_same!(div_same_30_9, 30u32, 9u32);
 
+/// Raw integers of a bus field: small, of 32 bits either way, and extreme.
+fn bus_raw() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        -70_000i64..70_000,
+        (i32::MIN as i64)..=(u32::MAX as i64),
+        any::<i64>(),
+        (0u32..63).prop_map(|k| 1i64 << k),
+        (0u32..64).prop_map(|k| (-1i64) << k)
+    ]
+}
+
+/// A factor: small as in a bus database, or any non-zero raw value.
+fn factor() -> impl Strategy<Value = i32> {
+    prop_oneof![1i32..2000, -2000i32..0, raw()].prop_filter("not zero", |f| *f != 0)
+}
+
+macro_rules! signal {
+    ($name:ident, $d:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn decode(r in bus_raw(), f in factor(), o in raw()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let want = (r as i128) * (f as i128) + (o as i128);
+                    let got = coding.checked_decode(r);
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), fit(want));
+                    // Encoding a decoded value gives the raw integer back.
+                    if let Some(v) = got {
+                        for m in MODES {
+                            prop_assert_eq!(coding.encode(v, m), r);
+                        }
+                    }
+                }
+
+                #[test]
+                fn encode(v in raw(), f in factor(), o in raw(), m in mode()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let want = exact_round((v as i128) - (o as i128), f as i128, m);
+                    prop_assert_eq!(coding.encode(Dec32::from_raw(v), m) as i128, want);
+                }
+
+                #[test]
+                fn def(
+                    r in -300i64..600, v in -700i32..1400, f in prop_oneof![1i32..6, -5i32..0],
+                    o in -50i32..50, lo in -10i64..300, len in -5i64..300,
+                    na in proptest::option::of(-10i64..520), err in proptest::option::of(-10i64..520),
+                    m in mode(),
+                ) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let def = SignalDef { coding, raw_min: lo, raw_max: lo + len, not_available: na, error: err };
+                    let reserved = na == Some(r) || err == Some(r);
+                    let want = if na == Some(r) {
+                        Signal::NotAvailable
+                    } else if err == Some(r) {
+                        Signal::Error
+                    } else if r < lo || r > lo + len {
+                        Signal::OutOfRange
+                    } else {
+                        Signal::Valid(Dec32::from_raw((r * f as i64 + o as i64) as i32))
+                    };
+                    prop_assert_eq!(def.decode(r), want);
+                    prop_assert_eq!(def.decode(r).is_valid(), !reserved && r >= lo && r <= lo + len);
+                    // A value is sent only as a valid raw integer.
+                    let q = exact_round((v - o) as i128, f as i128, m) as i64;
+                    let sendable = q >= lo && q <= lo + len && na != Some(q) && err != Some(q);
+                    let sent = def.checked_encode(Dec32::from_raw(v), m);
+                    prop_assert_eq!(sent, sendable.then_some(q));
+                    if let Some(q) = sent {
+                        prop_assert!(def.decode(q).is_valid());
+                    }
+                }
+
+                /// Any value and coding, a range wider than 32 bits: the
+                /// rounded raw integer is sent only if its own value fits.
+                #[test]
+                fn def_wide(v in raw(), f in factor(), o in raw(), m in mode()) {
+                    let coding = Linear::<$d>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+                    let def = SignalDef {
+                        coding, raw_min: -(1i64 << 33), raw_max: 1i64 << 33, not_available: None, error: None,
+                    };
+                    let q = exact_round((v as i128) - (o as i128), f as i128, m);
+                    let back = fit(q * (f as i128) + (o as i128));
+                    let sent = def.checked_encode(Dec32::from_raw(v), m);
+                    prop_assert_eq!(sent.map(|q| q as i128), back.map(|_| q));
+                    if let Some(sent) = sent {
+                        prop_assert_eq!(def.decode(sent).valid().map(|x| x.raw() as i128), back);
+                    }
+                }
+            }
+        }
+    };
+}
+
 macro_rules! fx_display {
     ($name:ident, $f:literal, $digits:literal) => {
         proptest! {
@@ -678,6 +772,10 @@ macro_rules! fx_display {
         }
     };
 }
+
+signal!(signal_0, 0u32);
+signal!(signal_2, 2u32);
+signal!(signal_9, 9u32);
 
 fx_display!(fx_display_16_4, 16u32, 4u32);
 fx_display!(fx_display_24_9, 24u32, 9u32);

@@ -18,7 +18,7 @@ use faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
     powi_spec,
 };
-use safenum::{Dec32, Fx32, Rounding, div_round};
+use safenum::{Dec32, Fx32, Linear, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
     Ceil,
@@ -739,6 +739,50 @@ fn grid_dec_mul_to() {
         [0, 1, 2, 3, 6, 9]
     );
 }
+/// The linear coding of a signal in every decimal format: decoding is the
+/// exact `raw * factor + offset`, encoding the rounded quotient, and
+/// encoding a decoded value gives the raw integer back.
+fn signal_chk<const D: u32>() {
+    let ps = pairs(D as u64 * 5003 + 13);
+    let factors = [1, -1, 2, -3, 5, 75, -100, 1000, 65_536, i32::MAX, i32::MIN];
+    for (k, &(a, b)) in ps.iter().enumerate() {
+        let f = factors[k % factors.len()];
+        let coding = Linear::<D>::new(Dec32::from_raw(f), Dec32::from_raw(b)).expect("non-zero");
+        // Raw integers of 32 bits, and some far beyond.
+        for raw in [
+            a as i64,
+            a as i64 - b as i64,
+            (a as i64) << 20,
+            a as i64 / 1000,
+        ] {
+            let exact = raw as i128 * f as i128 + b as i128;
+            let got = coding.checked_decode(raw);
+            assert_eq!(
+                got.map(|v| v.raw()),
+                fits(exact).then_some(exact as i32),
+                "decode D={D} f={f} o={b} raw={raw}"
+            );
+            if let Some(v) = got {
+                for m in MODES {
+                    assert_eq!(coding.encode(v, m), raw, "round trip D={D} f={f} o={b}");
+                }
+            }
+        }
+        for m in MODES {
+            let want = rnd(a as i128 - b as i128, f as i128, m);
+            assert_eq!(
+                coding.encode(Dec32::from_raw(a), m) as i128,
+                want,
+                "encode D={D} f={f} o={b} v={a} {m:?}"
+            );
+        }
+    }
+}
+#[test]
+fn grid_signal() {
+    each!(signal_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
 /// The decimal text of a binary value: the exact value rounded once to
 /// DIGITS digits, written as an integer with a point DIGITS from the end.
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {

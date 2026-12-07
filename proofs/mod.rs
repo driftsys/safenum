@@ -12,7 +12,7 @@ use crate::log::{log_round, log2_int};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
-use crate::{Dec32, Fx32, Rounding, div_round};
+use crate::{Dec32, Fx32, Linear, Rounding, Signal, SignalDef, div_round};
 
 fn any_mode() -> Rounding {
     match kani::any::<u8>() % 6 {
@@ -1409,6 +1409,134 @@ fn pow_of_zero_dec() {
         assert!(zero.is_none());
     } else {
         assert!(zero.unwrap().raw() == 100);
+    }
+}
+
+fn any_linear<const D: u32>() -> Linear<D> {
+    let (factor, offset): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(factor != 0);
+    match Linear::new(Dec32::from_raw(factor), Dec32::from_raw(offset)) {
+        Some(coding) => coding,
+        None => unreachable!(),
+    }
+}
+
+/// Decoding a signal, every 64-bit raw integer with every coding: no
+/// panic. With a 32-bit raw integer and a 16-bit factor: `Some` exactly
+/// when `raw * factor + offset` fits, and then that value.
+#[kani::proof]
+fn signal_decode_exact() {
+    let _ = any_linear::<2>().checked_decode(kani::any());
+    let (raw, factor, offset): (i32, i16, i32) = (kani::any(), kani::any(), kani::any());
+    if let Some(coding) = Linear::<2>::new(Dec32::from_raw(factor as i32), Dec32::from_raw(offset))
+    {
+        let exact = (raw as i64) * (factor as i64) + offset as i64;
+        match coding.checked_decode(raw as i64) {
+            Some(v) => assert!(v.raw() as i64 == exact),
+            None => assert!(exact > i32::MAX as i64 || exact < i32::MIN as i64),
+        }
+    } else {
+        assert!(factor == 0);
+    }
+}
+
+/// Encoding a signal, every value with every coding: no panic, and a
+/// quotient below 2^32 in magnitude. Its value is checked by the tests
+/// and, on small domains, by the two harnesses that follow.
+#[kani::proof]
+fn signal_encode_total() {
+    let raw = any_linear::<2>().encode(Dec32::from_raw(kani::any()), any_mode());
+    assert!(-(1i64 << 32) < raw && raw < (1i64 << 32));
+}
+
+/// Encoding is the rounded division of `value - offset` by the factor,
+/// for either sign of the factor: every 8-bit value, factor and offset.
+#[kani::proof]
+fn signal_encode_8() {
+    let (value, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let coding = Linear::<1>::new(
+        Dec32::from_raw(factor as i32),
+        Dec32::from_raw(offset as i32),
+    );
+    if let Some(coding) = coding {
+        let want = div_round(value as i64 - offset as i64, factor as i64, mode);
+        assert!(Some(coding.encode(Dec32::from_raw(value as i32), mode)) == want);
+    }
+}
+
+/// Encoding a decoded value gives the raw integer back, in every mode:
+/// every 8-bit raw integer, non-zero factor and offset.
+#[kani::proof]
+fn signal_round_trip_8() {
+    let (raw, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    kani::assume(factor != 0);
+    let coding = Linear::<1>::new(
+        Dec32::from_raw(factor as i32),
+        Dec32::from_raw(offset as i32),
+    );
+    if let Some(coding) = coding {
+        match coding.checked_decode(raw as i64) {
+            Some(v) => assert!(coding.encode(v, any_mode()) == raw as i64),
+            None => unreachable!(),
+        }
+    }
+}
+
+/// A signal with any range and any reserved codes, every raw integer and
+/// every value. The answer of `decode` is the one of the specification,
+/// case by case: the codes first, then the range, then the exact value or
+/// `OutOfRange` when it does not fit.
+#[kani::proof]
+fn signal_def_total() {
+    let def = SignalDef {
+        coding: any_linear::<2>(),
+        raw_min: kani::any(),
+        raw_max: kani::any(),
+        not_available: kani::any(),
+        error: kani::any(),
+    };
+    let raw: i64 = kani::any();
+    let in_range = def.raw_min <= raw && raw <= def.raw_max;
+    let value = def.coding.checked_decode(raw);
+    match def.decode(raw) {
+        Signal::NotAvailable => assert!(def.not_available == Some(raw)),
+        Signal::Error => assert!(def.error == Some(raw) && def.not_available != Some(raw)),
+        Signal::Valid(v) => {
+            assert!(def.not_available != Some(raw) && def.error != Some(raw));
+            assert!(in_range && value == Some(v));
+        }
+        Signal::OutOfRange => {
+            assert!(def.not_available != Some(raw) && def.error != Some(raw));
+            assert!(!in_range || value.is_none());
+        }
+    }
+}
+
+/// A value is encoded exactly when the rounded raw integer reads back as a
+/// value: any range and any reserved codes, every 8-bit value, factor and
+/// offset. (With 32-bit operands the division did not finish.)
+#[kani::proof]
+fn signal_def_encode_8() {
+    let (value, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let coding = Linear::<1>::new(
+        Dec32::from_raw(factor as i32),
+        Dec32::from_raw(offset as i32),
+    );
+    if let Some(coding) = coding {
+        let def = SignalDef {
+            coding,
+            raw_min: kani::any(),
+            raw_max: kani::any(),
+            not_available: kani::any(),
+            error: kani::any(),
+        };
+        let (x, mode) = (Dec32::from_raw(value as i32), any_mode());
+        let sent = def.coding.encode(x, mode);
+        match def.checked_encode(x, mode) {
+            Some(q) => assert!(q == sent && def.decode(q).is_valid()),
+            None => assert!(!def.decode(sent).is_valid()),
+        }
     }
 }
 
