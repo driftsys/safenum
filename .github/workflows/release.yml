@@ -5,7 +5,7 @@ name: release
 # holds no release logic of its own: it runs the justfile recipes.
 #
 # A push made with the workflow token starts no other workflow, so the docs
-# deployment (normally triggered by the tag) is started explicitly.
+# deployment is started explicitly, on main.
 
 on:
   workflow_dispatch:
@@ -83,4 +83,6 @@ jobs:
         run: just release-tag-current
       - name: deploy the docs for the new tag
         if: inputs.action == 'bump'
-        run: gh workflow run docs.yml --ref "$(git describe --tags --exact-match --match 'v*')"
+        # On main, which is the tagged commit: the github-pages environment
+        # only lets main deploy, so a run on the tag ref is rejected.
+        run: gh workflow run docs.yml --ref main
