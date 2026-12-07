@@ -8,7 +8,9 @@ use common::faithful::{
     powi_spec,
 };
 use common::{MODES, exact_round, fit, is_rounded_quotient, is_rounded_sqrt, parse_ref, sat};
-use safenum::{Dec32, Fx32, Linear, Signal, SignalDef, div_round};
+use safenum::{
+    Dec32, Fx32, Integrator, Linear, LowPass, MovingAverage, Signal, SignalDef, div_round,
+};
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
 /// 8-bit divisor: the algorithm is enumerated in full on small widths. (The
@@ -845,4 +847,170 @@ fn atan2_small_arguments() {
     dec::<2>();
     dec::<3>();
     dec::<9>();
+}
+
+/// The low-pass filter on small values, every start, input, shift and mode:
+/// it moves towards a constant input without passing it, reaches it within
+/// the documented number of samples, and stays.
+#[test]
+fn low_pass_small_steps() {
+    for shift in 0..=5u32 {
+        for y0 in -40..=40 {
+            for x in -40..=40 {
+                for mode in MODES {
+                    let mut filter = LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
+                    let (mut last, mut steps) = (y0, 0u32);
+                    while last != x {
+                        let y = filter.update(Fx32::from_raw(x)).raw();
+                        let towards = if y0 < x {
+                            last <= y && y <= x
+                        } else {
+                            x <= y && y <= last
+                        };
+                        assert!(towards, "{y0} {x} {shift} {mode:?}");
+                        last = y;
+                        steps += 1;
+                        assert!(steps <= 45 << shift, "{y0} {x} {shift} {mode:?}");
+                    }
+                    assert_eq!(filter.update(Fx32::from_raw(x)).raw(), x);
+                }
+            }
+        }
+    }
+}
+
+/// The low-pass filter over every sequence of three small samples: the
+/// output stays between the smallest and the largest value seen.
+#[test]
+fn low_pass_small_sequences() {
+    let values = [-9, -4, -1, 0, 1, 2, 7];
+    for shift in 0..=4u32 {
+        for mode in MODES {
+            for y0 in values {
+                for a in values {
+                    for b in values {
+                        for c in values {
+                            let mut filter =
+                                LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
+                            let (mut lo, mut hi) = (y0, y0);
+                            for x in [a, b, c] {
+                                let y = filter.update(Fx32::from_raw(x)).raw();
+                                (lo, hi) = (lo.min(x), hi.max(x));
+                                assert!(lo <= y && y <= hi, "{y0} {a} {b} {c} {shift} {mode:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The moving average of every triple of small samples, in windows of two
+/// and three: the mean of the window, rounded as the mode defines.
+#[test]
+fn moving_average_small_windows() {
+    for a in -12..=12 {
+        for b in -12..=12 {
+            for c in -12..=12 {
+                for mode in MODES {
+                    let mut two = MovingAverage::<8, 2>::new();
+                    let mut three = MovingAverage::<8, 3>::new();
+                    for x in [a, b, c] {
+                        two.update(Fx32::from_raw(x));
+                        three.update(Fx32::from_raw(x));
+                    }
+                    let q = two.value(mode).unwrap().raw();
+                    assert!(is_rounded_quotient((b + c) as i128, 2, mode, q as i128));
+                    let q = three.value(mode).unwrap().raw();
+                    assert!(is_rounded_quotient((a + b + c) as i128, 3, mode, q as i128));
+                }
+            }
+        }
+    }
+}
+
+/// The integrator on small steps, limits and samples: the value is the
+/// rounded product of the step and of the sum, the sum being held where one
+/// more sample would leave the limits.
+#[test]
+fn integrator_small_cases() {
+    for dt in 1..=6i32 {
+        for (min, max) in [(-9, 9), (0, 7), (-7, 0), (-6, 20)] {
+            let mut built = Vec::new();
+            built.push((
+                1i128,
+                Integrator::<8>::new(
+                    Fx32::<0>::from_raw(dt),
+                    Fx32::from_raw(min),
+                    Fx32::from_raw(max),
+                )
+                .unwrap(),
+            ));
+            built.push((
+                4,
+                Integrator::<8>::new(
+                    Fx32::<2>::from_raw(dt),
+                    Fx32::from_raw(min),
+                    Fx32::from_raw(max),
+                )
+                .unwrap(),
+            ));
+            for (one, start) in built {
+                for a in -15..=15 {
+                    for b in -15..=15 {
+                        let mut integral = start;
+                        let mut sum = 0i128;
+                        for x in [a, b] {
+                            integral.saturating_update(Fx32::from_raw(x));
+                            let next = sum + x as i128;
+                            // Held: the product would leave the limits.
+                            let inside = |s: i128| {
+                                min as i128 * one <= s * dt as i128
+                                    && s * dt as i128 <= max as i128 * one
+                            };
+                            if inside(next) {
+                                sum = next;
+                            } else {
+                                while inside(sum + (x as i128).signum()) {
+                                    sum += (x as i128).signum();
+                                }
+                            }
+                            // At a limit: one more step either way would leave.
+                            assert_eq!(
+                                integral.is_saturated(),
+                                !inside(sum + 1) || !inside(sum - 1),
+                                "{dt} {min} {max} {a} {b}"
+                            );
+                            for mode in MODES {
+                                let q = integral.value(mode).raw();
+                                assert!(
+                                    is_rounded_quotient(sum * dt as i128, one, mode, q as i128),
+                                    "{dt} {min} {max} {a} {b} {mode:?}"
+                                );
+                                assert!(min <= q && q <= max);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Limits that hold no whole step: refused.
+    for dt in 1..=6i32 {
+        for min in -7..=0 {
+            for max in 0..=7 {
+                let built = Integrator::<8>::new(
+                    Fx32::<1>::from_raw(dt),
+                    Fx32::from_raw(min),
+                    Fx32::from_raw(max),
+                );
+                assert_eq!(
+                    built.is_some(),
+                    2 * max >= dt || 2 * min <= -dt,
+                    "{dt} {min} {max}"
+                );
+            }
+        }
+    }
 }

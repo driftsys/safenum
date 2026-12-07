@@ -14,6 +14,7 @@ mathematics behind each statement is in the first part of this book.
 | [dec](dec.md)             | `Dec32<D>` arithmetic, compare, decimal multiply, `round_to_int`, rescale, display, parsing |
 | [fx](fx.md)               | `Fx32<F>` arithmetic, compare, multiply, divide, `round_to_int`, rescale, `display`         |
 | [signal](signal.md)       | `Linear<D>` (factor and offset), `Signal<T>`, `SignalDef<D>`                                |
+| [filter](filter.md)       | `LowPass<F>`, `MovingAverage<F, N>`, `Integrator<F>`                                        |
 
 Notation: `round(x, mode)` is the exact rational `x` rounded to an integer by
 `mode`; `sat(x)` clamps to `[i32::MIN, i32::MAX]`; `fit(x)` is `Some(x)` when

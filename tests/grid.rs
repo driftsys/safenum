@@ -18,7 +18,7 @@ use faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
     powi_spec,
 };
-use safenum::{Dec32, Fx32, Linear, Rounding, div_round};
+use safenum::{Dec32, Fx32, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round};
 const MODES: [Rounding; 6] = [
     Floor,
     Ceil,
@@ -2254,4 +2254,113 @@ fn grid_atan() {
         ]
     );
     each!(dec_atan_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// The low-pass filter for one shift: three samples from every pair of the
+/// grid, against the recursion on exact integers, with the range of the
+/// output and its distance to the exact filter.
+fn low_pass_chk(shift: u32) {
+    let one = p2(shift);
+    for (y0, x) in pairs(0xF117 + shift as u64) {
+        for m in MODES {
+            let mut filter = LowPass::<20>::new(shift, Fx32::from_raw(y0), m).unwrap();
+            let (lo, hi) = (y0.min(x), y0.max(x));
+            let mut state = y0 as i128 * one;
+            // The exact filter after n samples, times 2^(n shift).
+            let (mut exact, mut scale) = (y0 as i128, 1i128);
+            for _ in 0..3 {
+                state += x as i128 - rnd(state, one, m);
+                let got = filter.update(Fx32::from_raw(x)).raw();
+                assert_eq!(got as i128, rnd(state, one, m), "{y0} {x} {shift} {m:?}");
+                assert!(lo <= got && got <= hi, "{y0} {x} {shift} {m:?}");
+                exact = exact * (one - 1) + x as i128 * scale;
+                scale *= one;
+                let err = (got as i128 * scale - exact).abs();
+                match m {
+                    Trunc => assert!(err < 2 * scale, "{y0} {x} {shift} {m:?}"),
+                    Floor | Ceil => assert!(err < scale, "{y0} {x} {shift} {m:?}"),
+                    _ => assert!(err <= scale, "{y0} {x} {shift} {m:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// The integrator for one format of the step: limits and samples from the
+/// grid, against the clamped exact sum.
+fn integrator_chk<const G: u32>() {
+    let one = p2(G);
+    let g = small_grid();
+    let steps = [1, 2, 3, 1000, 1 << 16, i32::MAX];
+    for (k, &(a, b)) in pairs(0x1A7E + G as u64).iter().enumerate().take(4000) {
+        let dt = steps[k % steps.len()];
+        let (min, max) = (a.min(0), b.max(0));
+        let lo = rnd(min as i128 * one, dt as i128, Ceil);
+        let hi = rnd(max as i128 * one, dt as i128, Floor);
+        let built = Integrator::<20>::new(
+            Fx32::<G>::from_raw(dt),
+            Fx32::from_raw(min),
+            Fx32::from_raw(max),
+        );
+        // Refused exactly when no whole step fits on either side.
+        assert_eq!(built.is_some(), lo < hi, "{dt} {min} {max}");
+        let Some(mut integral) = built else { continue };
+        let mut sum = 0i128;
+        for j in 0..4 {
+            let x = [a, b, g[(k + j) % g.len()], g[(7 * k + j) % g.len()]][j];
+            integral.saturating_update(Fx32::from_raw(x));
+            sum = (sum + x as i128).clamp(lo, hi);
+            assert_eq!(integral.is_saturated(), sum == lo || sum == hi);
+            for m in MODES {
+                let got = integral.value(m).raw();
+                assert_eq!(
+                    got as i128,
+                    rnd(sum * dt as i128, one, m),
+                    "{dt} {min} {max} {m:?}"
+                );
+                assert!(min <= got && got <= max, "{dt} {min} {max} {m:?}");
+            }
+        }
+    }
+    // A step that is not positive, or limits that do not hold zero.
+    for dt in [0, -1, i32::MIN] {
+        assert!(Integrator::<20>::new(Fx32::<G>::from_raw(dt), Fx32::MIN, Fx32::MAX).is_none());
+    }
+    let dt = Fx32::<G>::from_raw(1);
+    assert!(Integrator::<20>::new(dt, Fx32::from_raw(1), Fx32::MAX).is_none());
+    assert!(Integrator::<20>::new(dt, Fx32::MIN, Fx32::from_raw(-1)).is_none());
+}
+
+/// The moving average over `N` samples, sliding along the grid.
+fn moving_average_chk<const N: usize>() {
+    let g = grid();
+    let mut mean = MovingAverage::<20, N>::new();
+    for (k, &x) in g.iter().chain(g.iter().rev()).enumerate() {
+        mean.update(Fx32::from_raw(x));
+        let both: Vec<i32> = g.iter().chain(g.iter().rev()).copied().collect();
+        let window = &both[(k + 1).saturating_sub(N)..=k];
+        let sum: i128 = window.iter().map(|&v| v as i128).sum();
+        for m in MODES {
+            let got = mean.value(m).unwrap().raw();
+            assert_eq!(got as i128, rnd(sum, window.len() as i128, m), "{k} {m:?}");
+        }
+    }
+}
+
+/// Every shift of the low-pass filter, every format of the integrator's
+/// step, and windows from one sample to more than the grid holds.
+#[test]
+fn grid_filters() {
+    for shift in 0..=30 {
+        low_pass_chk(shift);
+    }
+    assert!(LowPass::<20>::new(31, Fx32::ZERO, Floor).is_none());
+    each!(
+        integrator_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(moving_average_chk, [1, 2, 3, 4, 7, 8, 64, 1000, 4096]);
 }

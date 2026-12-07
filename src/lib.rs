@@ -53,6 +53,7 @@ mod atan;
 mod convert;
 mod dec;
 mod exp;
+mod filter;
 mod fx;
 mod log;
 mod pow;
@@ -63,6 +64,7 @@ mod wide;
 
 pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
+pub use filter::{Integrator, LowPass, MovingAverage};
 pub use fx::{Fx32, FxDisplay};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
@@ -101,6 +103,7 @@ mod big;
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]
+#[doc = include_str!("../docs/math/filters.md")]
 #[doc = include_str!("../docs/math/trig.md")]
 #[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]

@@ -50,6 +50,9 @@ Proved for all inputs:
 - Exactness of the integer operations; error bound of the decimal product; the
   widening binary product for every pair of 32-bit operands.
 - Absence of panic in every operation, including the parser on short texts.
+- Filters: from any state it can be in, the low-pass filter keeps its output and
+  its state between its inputs, and approaches a constant input without passing
+  it; the integrator keeps its sum and its value within the limits.
 - Signals: decoding is exact for a 32-bit raw integer and a 16-bit factor; the
   answer of a signal description (codes, range, value) is the specified one for
   any range, codes and raw integer; a value is only sent as a raw integer that

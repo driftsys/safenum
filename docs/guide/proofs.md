@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries eighty-one proof harnesses, run by the Kani model checker on
-every change. This page says what such a proof is, what it rests on, and where
-each one stops. The previous page places the proofs among the other means of
-checking.
+The library carries eighty-seven proof harnesses, run by the Kani model checker
+on every change. This page says what such a proof is, what it rests on, and
+where each one stops. The previous page places the proofs among the other means
+of checking.
 
 ## What a Kani proof is
 
@@ -175,6 +175,17 @@ that takes a mode.
 | `signal_round_trip_8` | `Linear<1>`    | all 8-bit raw integers, factors and offsets                               | encoding a decoded value gives the raw integer back, every mode                 |
 | `signal_def_total`    | `SignalDef<2>` | any range, codes and raw integer                                          | the answer of `decode` case by case (codes, range, exact value or `OutOfRange`) |
 | `signal_def_encode_8` | `SignalDef<1>` | any range and codes; every 8-bit value, factor and offset                 | a value is sent exactly when its raw integer reads back as a value              |
+
+### Filters
+
+| Harness                                | Formats                           | Inputs                                                       | Property                                                                                                                                                                    |
+| -------------------------------------- | --------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `low_pass_stays_between_its_inputs`    | `LowPass<16>`, every shift        | any two bounds, any state and sample between them            | the output before and after the sample, and the next state, stay between the bounds: the induction step of F1                                                               |
+| `low_pass_approaches_a_constant_input` | `LowPass<16>`, shifts 0, 1, 4, 30 | any input, any state between the start and the input         | the distance of the state to the input shrinks and keeps its side; an output equal to the input stays                                                                       |
+| `low_pass_new_total`                   | `LowPass<16>`                     | every shift, all `i32` values                                | `None` exactly above a shift of 30; the state is the value times `2^shift`, at the start and after `reset`                                                                  |
+| `moving_average_window_3`              | `MovingAverage<16, 3>`            | five samples, all `i32`                                      | length, and the mean of the samples held as `div_round` gives it, after each sample                                                                                         |
+| `integrator_within_limits`             | steps 1/1024, 0.75 and 1          | any limits, any sum between its limits, any sample           | refused exactly when no step fits; the limits of the sum are the extreme ones; the sum stays within them; the value is the quotient of `div_round`, within the limits given |
+| `integrator_total`                     | step in `Fx32<30>`                | all `i32` step, limits and sample; sum at zero or at a limit | no panic; `None` exactly for a step that is not positive, limits that do not hold zero, or limits that hold no whole step                                                   |
 
 ## Where the proofs stop
 

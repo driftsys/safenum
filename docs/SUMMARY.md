@@ -22,6 +22,7 @@
   - [Powers](math/pow.md)
   - [Sine and cosine](math/trig.md)
   - [The arctangent](math/atan.md)
+- [Filters: state without drift](math/filters.md)
 
 # Using the library
 
@@ -38,3 +39,4 @@
   - [Decimal to binary](reference/to_fx.md)
   - [Binary to decimal](reference/to_dec.md)
   - [Signals](reference/signal.md)
+  - [Filters](reference/filter.md)
