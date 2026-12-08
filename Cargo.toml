@@ -9,22 +9,23 @@ homepage = "https://github.com/driftsys/safenum"
 keywords = ["fixed-point", "no-std", "safety", "embedded"]
 categories = ["no-std", "mathematics", "embedded"]
 readme = "README.md"
-# Repository tooling. Keep docs/, proofs/ and tests/: src/lib.rs includes files
-# from all three.
+# Repository tooling. A leading "/" matches only at the package root. Keep
+# docs/, proofs/ and tests/: src/lib.rs includes files from all three for tests,
+# doctests and Kani, so `cargo publish` succeeds without them but those runs fail.
 exclude = [
-  ".cargo/",
-  ".githooks/",
-  ".github/",
-  ".editorconfig",
-  ".git-std.toml",
-  ".gitignore",
-  ".primignore",
-  "AGENTS.md",
-  "CLAUDE.md",
-  "book.toml",
-  "bootstrap",
-  "justfile",
-  "rust-toolchain.toml",
+  "/.cargo/",
+  "/.githooks/",
+  "/.github/",
+  "/.editorconfig",
+  "/.git-std.toml",
+  "/.gitignore",
+  "/.primignore",
+  "/AGENTS.md",
+  "/CLAUDE.md",
+  "/book.toml",
+  "/bootstrap",
+  "/justfile",
+  "/rust-toolchain.toml",
 ]
 
 [dependencies]
