@@ -24,6 +24,38 @@ env:
   MUTANTS_VERSION: 27.1.0
 
 jobs:
+  # What the change needs (see `just ci-scope`). A pull request is compared
+  # with its base; a push to main with the last commit whose run passed. A
+  # manual run does everything. The jobs below are skipped one by one, so the
+  # run still succeeds and `just release` can rely on it.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tests: ${{ steps.scope.outputs.tests }}
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }}
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$(just ci-last-passed)" ;;
+            *) base="" ;;
+          esac
+          just ci-changes "$base" | tee -a "$GITHUB_OUTPUT"
+
   # Connective tissue (prim), shell scripts, commit messages.
   repo:
     runs-on: ubuntu-latest
@@ -69,6 +101,8 @@ jobs:
         run: just lint-commits ${{ github.base_ref }}
 
   test:
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +130,8 @@ jobs:
   # std dependency fails here.
   no-std:
     name: no_std build
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +146,8 @@ jobs:
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:
     name: kani proofs
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     # About 50 minutes; the slowest harnesses take four to six minutes each.
     timeout-minutes: 90
@@ -131,7 +169,8 @@ jobs:
   # change has a few hundred of them.
   mutants:
     name: mutation testing (changed lines, ${{ matrix.shard }}/4)
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -157,7 +196,8 @@ jobs:
   # so the list is cut into twelve parts tested side by side.
   mutants-full:
     name: mutation testing (${{ matrix.shard }}/12)
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:

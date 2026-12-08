@@ -147,4 +147,6 @@ just mutants
 
 The full run takes close to an hour. On a pull request, CI tests only the
 mutants of the lines the change touches (`just mutants-diff`); every mutant is
-tested again on `main` after the merge.
+tested again on `main` after the merge. CI runs neither Kani nor mutation
+testing for a change that touches only documentation or repository files that no
+build reads (`just ci-scope`).

@@ -54,7 +54,9 @@ just release    # git-std bump (changelog + tag) on a clean, CI-green main
 
 CI (`.github/workflows/ci.yml`) runs only `just` recipes. On a pull request the
 mutation job tests the mutants of the changed lines only; the full run happens
-on `main`, cut into twelve parallel parts (`just mutants-shard`).
+on `main`, cut into twelve parallel parts (`just mutants-shard`). CI skips what
+a change cannot affect (`just ci-scope`): add a new file there only if no build,
+test or proof reads it.
 
 ## Workflow
 

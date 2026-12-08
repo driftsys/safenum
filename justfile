@@ -143,6 +143,43 @@ ci-passed commit:
         --json status,conclusion --jq '.[0] | if . == null then "no run" elif .status != "completed" then .status else .conclusion end')"
     [ "$ci" = success ] || { echo "ci-passed: ci has not passed on main for {{ commit }} ($ci)" >&2; exit 1; }
 
+# Say which CI jobs a change needs, from the changed paths on stdin. `tests`:
+# the test suite. `full`: also the no_std build, Kani and mutation testing.
+# A path that is not listed here needs everything. README.md and docs/ need the
+# tests because src/lib.rs includes them as doctests.
+ci-scope:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tests=false
+    full=false
+    while IFS= read -r path; do
+        case "$path" in
+            README.md | docs/*.md) tests=true ;;
+            AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
+            .editorconfig | .gitignore | .primignore | .git-std.toml | .githooks/*) ;;
+            .github/workflows/docs.yml | .github/workflows/release.yml) ;;
+            *) tests=true full=true ;;
+        esac
+    done
+    printf 'tests=%s\nfull=%s\n' "$tests" "$full"
+
+# `ci-scope` for the difference between commit `base` and HEAD. Without a
+# commit to compare with, everything runs.
+ci-changes base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if git rev-parse --verify --quiet "{{ base }}^{commit}" >/dev/null; then
+        git diff --name-only --no-renames "{{ base }}" HEAD | just ci-scope
+    else
+        printf 'tests=true\nfull=true\n'
+    fi
+
+# Print the last commit of main whose `ci` run passed. CI compares a push with
+# it, not with the previous push: a newer push cancels the run before it.
+ci-last-passed:
+    gh run list --workflow ci --branch main --event push --status success --limit 1 \
+        --json headSha --jq '.[0].headSha // ""'
+
 # Push the release commit and its tag.
 release-push:
     git push --follow-tags origin main
