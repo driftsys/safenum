@@ -27,7 +27,8 @@ jobs:
   # What the change needs (see `just ci-scope`). A pull request is compared
   # with its base; a push to main with the last commit whose run passed. A
   # manual run does everything. The jobs below are skipped one by one, so the
-  # run still succeeds and `just release` can rely on it.
+  # run still succeeds and `just release` can rely on it. A job is skipped only
+  # on an explicit "false": without an answer from this job, it runs.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -35,6 +36,7 @@ jobs:
       actions: read
     outputs:
       tests: ${{ steps.scope.outputs.tests }}
+      mutants: ${{ steps.scope.outputs.mutants }}
       full: ${{ steps.scope.outputs.full }}
     steps:
       - uses: actions/checkout@v4
@@ -96,13 +98,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: just check
       - run: just shellcheck
+      - run: just ci-scope-test
       - name: lint commits
         if: github.event_name == 'pull_request'
         run: just lint-commits ${{ github.base_ref }}
 
   test:
     needs: changes
-    if: needs.changes.outputs.tests == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.tests != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +134,7 @@ jobs:
   no-std:
     name: no_std build
     needs: changes
-    if: needs.changes.outputs.full == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -147,7 +150,7 @@ jobs:
   kani:
     name: kani proofs
     needs: changes
-    if: needs.changes.outputs.full == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     # About 50 minutes; the slowest harnesses take four to six minutes each.
     timeout-minutes: 90
@@ -170,7 +173,7 @@ jobs:
   mutants:
     name: mutation testing (changed lines, ${{ matrix.shard }}/4)
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.full == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -197,7 +200,7 @@ jobs:
   mutants-full:
     name: mutation testing (${{ matrix.shard }}/12)
     needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.full == 'true'
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.mutants != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:

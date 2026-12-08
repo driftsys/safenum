@@ -147,6 +147,7 @@ just mutants
 
 The full run takes close to an hour. On a pull request, CI tests only the
 mutants of the lines the change touches (`just mutants-diff`); every mutant is
-tested again on `main` after the merge. CI runs neither Kani nor mutation
-testing for a change that touches only documentation or repository files that no
-build reads (`just ci-scope`).
+tested again on `main` after a merge that changes code or documentation, because
+the documentation examples also catch mutants. A documentation change skips Kani
+and the `no_std` build. A change to repository files that no build reads runs no
+test (`just ci-scope`).

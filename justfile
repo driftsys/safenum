@@ -111,7 +111,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std shellcheck
+build: toolchain-check check fmt-check compile test lint no-std shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint
@@ -144,24 +144,66 @@ ci-passed commit:
     [ "$ci" = success ] || { echo "ci-passed: ci has not passed on main for {{ commit }} ($ci)" >&2; exit 1; }
 
 # Say which CI jobs a change needs, from the changed paths on stdin. `tests`:
-# the test suite. `full`: also the no_std build, Kani and mutation testing.
-# A path that is not listed here needs everything. README.md and docs/ need the
-# tests because src/lib.rs includes them as doctests.
+# the test suite. `mutants`: the full mutation run on main. `full`: the no_std
+# build, Kani and the mutants of a pull request's lines. A path that is not
+# listed here needs everything. README.md and docs/ need the tests and the full
+# mutation run: src/lib.rs includes them as doctests, which also catch mutants.
 ci-scope:
     #!/usr/bin/env bash
     set -euo pipefail
     tests=false
+    mutants=false
     full=false
     while IFS= read -r path; do
         case "$path" in
-            README.md | docs/*.md) tests=true ;;
+            README.md | docs/*.md) tests=true mutants=true ;;
             AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
-            .editorconfig | .gitignore | .primignore | .git-std.toml | .githooks/*) ;;
+            .editorconfig | .primignore | .git-std.toml | .githooks/*) ;;
             .github/workflows/docs.yml | .github/workflows/release.yml) ;;
-            *) tests=true full=true ;;
+            *) tests=true mutants=true full=true ;;
         esac
     done
-    printf 'tests=%s\nfull=%s\n' "$tests" "$full"
+    printf 'tests=%s\nmutants=%s\nfull=%s\n' "$tests" "$mutants" "$full"
+
+# Check `ci-scope` against a table of paths, and check that every file that
+# src/lib.rs includes still runs the tests.
+ci-scope-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scope() { printf '%s\n' "$@" | just ci-scope | cut -d= -f2 | tr '\n' ' '; }
+    failed=0
+    expect() {
+        want="$1 $2 $3 "
+        shift 3
+        got="$(scope "$@")"
+        [ "$got" = "$want" ] || { echo "ci-scope-test: $*: got $got, want $want" >&2; failed=1; }
+    }
+    #      tests mutants full
+    for path in src/lib.rs src/fx.rs tests/grid.rs tests/common/big.rs proofs/mod.rs \
+        Cargo.toml Cargo.lock rust-toolchain.toml .cargo/mutants.toml justfile \
+        .github/workflows/ci.yml .gitignore docs/example.rs unknown/file; do
+        expect true true true "$path"
+    done
+    for path in README.md docs/README.md docs/math/exp.md; do
+        expect true true false "$path"
+    done
+    for path in AGENTS.md CLAUDE.md CHANGELOG.md LICENSE book.toml bootstrap .editorconfig \
+        .primignore .git-std.toml .githooks/pre-commit .github/workflows/docs.yml \
+        .github/workflows/release.yml; do
+        expect false false false "$path"
+    done
+    expect true true true AGENTS.md src/lib.rs CHANGELOG.md
+    expect true true false AGENTS.md README.md
+    included="$(sed -nE 's/.*(include_str!\(|#\[path = )"\.\.\/([^"]+)".*/\2/p' src/lib.rs)"
+    [ -n "$included" ] || { echo "ci-scope-test: found no include in src/lib.rs" >&2; exit 1; }
+    for path in $included; do
+        case "$(scope "$path")" in
+            true*) ;;
+            *) echo "ci-scope-test: src/lib.rs includes $path, which skips the tests" >&2; failed=1 ;;
+        esac
+    done
+    [ "$failed" = 0 ] || exit 1
+    echo "ci-scope-test: ok"
 
 # `ci-scope` for the difference between commit `base` and HEAD. Without a
 # commit to compare with, everything runs.
@@ -171,7 +213,7 @@ ci-changes base="":
     if git rev-parse --verify --quiet "{{ base }}^{commit}" >/dev/null; then
         git diff --name-only --no-renames "{{ base }}" HEAD | just ci-scope
     else
-        printf 'tests=true\nfull=true\n'
+        printf 'tests=true\nmutants=true\nfull=true\n'
     fi
 
 # Print the last commit of main whose `ci` run passed. CI compares a push with
