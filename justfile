@@ -171,7 +171,9 @@ ci-scope:
 ci-scope-test:
     #!/usr/bin/env bash
     set -euo pipefail
-    scope() { printf '%s\n' "$@" | just ci-scope | cut -d= -f2 | tr '\n' ' '; }
+    # The body of `ci-scope`, run directly: starting `just` for each path is slow.
+    rules="$(just --show ci-scope | sed -n '/#!/,$p')"
+    scope() { printf '%s\n' "$@" | bash -c "$rules" | cut -d= -f2 | tr '\n' ' '; }
     failed=0
     expect() {
         want="$1 $2 $3 "
@@ -195,13 +197,28 @@ ci-scope-test:
     done
     expect true true true AGENTS.md src/lib.rs CHANGELOG.md
     expect true true false AGENTS.md README.md
-    got="$(printf 'AGENTS.md\nsrc/lib.rs' | just ci-scope | tr '\n' ' ')"
+    # A later path never clears what an earlier one needs.
+    for later in README.md AGENTS.md .editorconfig .githooks/pre-commit .github/workflows/docs.yml; do
+        expect true true true src/lib.rs "$later"
+    done
+    # `ci-changes`: no usable base, no difference, and a base with no file.
+    changes() { just ci-changes "$1" | cut -d= -f2 | tr '\n' ' '; }
+    empty="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+        git commit-tree "$(git mktree </dev/null)" -m empty)"
+    for case in ":true true true " "no-such-commit:true true true " \
+        "HEAD:false false false " "$empty:true true true "; do
+        got="$(changes "${case%%:*}")"
+        [ "$got" = "${case#*:}" ] || { echo "ci-scope-test: ci-changes '${case%%:*}': got $got" >&2; failed=1; }
+    done
+    got="$(printf 'AGENTS.md\nsrc/lib.rs' | bash -c "$rules" | tr '\n' ' ')"
     [ "$got" = "tests=true mutants=true full=true " ] || { echo "ci-scope-test: last line without newline is lost" >&2; failed=1; }
     included="$(sed -nE 's/.*(include_str!\(|#\[path = )"\.\.\/([^"]+)".*/\2/p' src/lib.rs)"
     [ -n "$included" ] || { echo "ci-scope-test: found no include in src/lib.rs" >&2; exit 1; }
     for path in $included; do
+        want="true "
+        case "$path" in *.md) want="true true " ;; esac
         case "$(scope "$path")" in
-            true*) ;;
+            "$want"*) ;;
             *) echo "ci-scope-test: src/lib.rs includes $path, which skips the tests" >&2; failed=1 ;;
         esac
     done

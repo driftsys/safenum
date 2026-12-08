@@ -27,8 +27,8 @@ jobs:
   # What the change needs (see `just ci-scope`). A pull request is compared
   # with its base; a push to main with the last commit whose run passed. A
   # manual run does everything. The jobs that need this one are skipped one
-  # by one, so the run still succeeds and `just release` can rely on it. A job is skipped only
-  # on an explicit "false": without an answer from this job, it runs.
+  # by one, so the run still succeeds and `just release` can rely on it. This job skips another
+  # only with an explicit "false": without an answer from it, that job runs.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -58,7 +58,7 @@ jobs:
           esac
           just ci-changes "$base" | tee -a "$GITHUB_OUTPUT"
 
-  # Connective tissue (prim), shell scripts, commit messages.
+  # Connective tissue (prim), shell scripts, CI scope rules, commit messages.
   repo:
     runs-on: ubuntu-latest
     steps:
