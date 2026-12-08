@@ -26,8 +26,8 @@ env:
 jobs:
   # What the change needs (see `just ci-scope`). A pull request is compared
   # with its base; a push to main with the last commit whose run passed. A
-  # manual run does everything. The jobs below are skipped one by one, so the
-  # run still succeeds and `just release` can rely on it. A job is skipped only
+  # manual run does everything. The jobs that need this one are skipped one
+  # by one, so the run still succeeds and `just release` can rely on it. A job is skipped only
   # on an explicit "false": without an answer from this job, it runs.
   changes:
     runs-on: ubuntu-latest
@@ -194,7 +194,7 @@ jobs:
       - name: mutants of the changed lines
         run: just mutants-diff ${{ github.base_ref }} ${{ matrix.shard }} 4
 
-  # main (and a manual run) tests every mutant. There are about 1700 of
+  # main (when code or documentation changed) and a manual run test every mutant. There are about 1700 of
   # them, each a build and a run of the tests: several hours on one runner,
   # so the list is cut into twelve parts tested side by side.
   mutants-full:

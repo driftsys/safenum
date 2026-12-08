@@ -1,9 +1,9 @@
 # Proofs and their limits
 
 The library carries ninety-seven proof harnesses, run by the Kani model checker
-on every change. This page says what such a proof is, what it rests on, and
-where each one stops. The previous page places the proofs among the other means
-of checking.
+in CI on every change that can affect them. This page says what such a proof is,
+what it rests on, and where each one stops. The previous page places the proofs
+among the other means of checking.
 
 ## What a Kani proof is
 

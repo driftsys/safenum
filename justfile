@@ -146,15 +146,16 @@ ci-passed commit:
 # Say which CI jobs a change needs, from the changed paths on stdin. `tests`:
 # the test suite. `mutants`: the full mutation run on main. `full`: the no_std
 # build, Kani and the mutants of a pull request's lines. A path that is not
-# listed here needs everything. README.md and docs/ need the tests and the full
-# mutation run: src/lib.rs includes them as doctests, which also catch mutants.
+# listed here needs everything. README.md and Markdown under docs/ need the tests
+# and the full mutation run: src/lib.rs includes many of them as doctests, which
+# also catch mutants.
 ci-scope:
     #!/usr/bin/env bash
     set -euo pipefail
     tests=false
     mutants=false
     full=false
-    while IFS= read -r path; do
+    while IFS= read -r path || [ -n "$path" ]; do
         case "$path" in
             README.md | docs/*.md) tests=true mutants=true ;;
             AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
@@ -194,6 +195,8 @@ ci-scope-test:
     done
     expect true true true AGENTS.md src/lib.rs CHANGELOG.md
     expect true true false AGENTS.md README.md
+    got="$(printf 'AGENTS.md\nsrc/lib.rs' | just ci-scope | tr '\n' ' ')"
+    [ "$got" = "tests=true mutants=true full=true " ] || { echo "ci-scope-test: last line without newline is lost" >&2; failed=1; }
     included="$(sed -nE 's/.*(include_str!\(|#\[path = )"\.\.\/([^"]+)".*/\2/p' src/lib.rs)"
     [ -n "$included" ] || { echo "ci-scope-test: found no include in src/lib.rs" >&2; exit 1; }
     for path in $included; do
