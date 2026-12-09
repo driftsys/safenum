@@ -287,6 +287,7 @@ CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
 `just kani-shard 3 4`: the harnesses are taken in the order of their names and
 dealt out in turn, so the four parts together are `just kani`. The time of a
 proof is not stable: `log_kernel_total` took from seven minutes to over an hour
-on the same code with the default solver. It now names another solver, Kissat,
-which took three to eight minutes on the cases tried. A part that is cut by its
-time limit on a harness the change did not touch is run again.
+on the same code with the default solver. It and `pow_log_total`, the two
+slowest, name another solver, Kissat, which took three to eight minutes on the
+cases tried. A part that is cut by its time limit on a harness the change did
+not touch is run again.

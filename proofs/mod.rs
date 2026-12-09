@@ -1377,6 +1377,8 @@ fn log_round_total() {
 /// of a raw value: no overflow in the two reductions, no index out of the
 /// tables. Its result is at most 31, in units of 2^-120. (Its value is
 /// established by the tests.)
+///
+/// Kissat, as for `log_kernel_total`: the same nested products.
 #[kani::proof]
 #[kani::unwind(10)]
 #[kani::solver(kissat)]
