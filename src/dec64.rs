@@ -2,7 +2,7 @@ use core::fmt;
 
 use crate::{
     Dec32, Fx64, ParseDecError, Rounding,
-    convert::{div_round, div_round_pos},
+    convert::{Divisor, div_round, div_round_by, div_round_wide_by},
     int128::{div_round_wide, fit_i64, sat_i64},
 };
 
@@ -44,6 +44,9 @@ impl<const D: u32> Dec64<D> {
     pub const ZERO: Self = Self::from_raw(0);
     /// The value 1.
     pub const ONE: Self = Self::from_raw(Self::SCALE);
+
+    /// The multiplier that divides by [`SCALE`](Self::SCALE).
+    const BY_SCALE: Divisor = Divisor::new(Self::SCALE as u64);
     /// The smallest value, `i64::MIN * 10^-D`.
     pub const MIN: Self = Self::from_raw(i64::MIN);
     /// The largest value, `i64::MAX * 10^-D`.
@@ -124,11 +127,7 @@ impl<const D: u32> Dec64<D> {
     #[inline]
     const fn mul_wide(self, rhs: Self, mode: Rounding) -> i128 {
         // |a * b| <= 2^126: exact in i128.
-        div_round_wide(
-            (self.0 as i128) * (rhs.0 as i128),
-            Self::SCALE as i128,
-            mode,
-        )
+        div_round_wide_by((self.0 as i128) * (rhs.0 as i128), Self::BY_SCALE, mode)
     }
 
     /// Product rounded once per `mode`, or `None` if it does not fit.
@@ -206,7 +205,7 @@ impl<const D: u32> Dec64<D> {
     /// The value rounded to an integer per `mode`. It always fits.
     #[inline]
     pub const fn round_to_int(self, mode: Rounding) -> i64 {
-        div_round_pos(self.0, Self::SCALE, mode)
+        div_round_by(self.0, Self::BY_SCALE, mode)
     }
 
     /// The same value with `D2` digits: exact towards more digits, rounded
@@ -224,9 +223,9 @@ impl<const D: u32> Dec64<D> {
                 None => None,
             }
         } else {
-            Some(Dec64(div_round_pos(
+            Some(Dec64(div_round_by(
                 self.0,
-                const { 10i64.pow(D.saturating_sub(D2)) },
+                const { Divisor::new(10u64.pow(D.saturating_sub(D2))) },
                 mode,
             )))
         }
@@ -255,7 +254,7 @@ impl<const D: u32> Dec64<D> {
     const fn to_fx_wide<const F: u32>(self, mode: Rounding) -> i128 {
         let () = Fx64::<F>::SCALE_OK;
         // |raw| * 2^F <= 2^125.
-        div_round_wide((self.0 as i128) << F, Self::SCALE as i128, mode)
+        div_round_wide_by((self.0 as i128) << F, Self::BY_SCALE, mode)
     }
 
     /// The nearest binary value per `mode`: `round(raw * 2^F / 10^D)`, or

@@ -44,27 +44,32 @@ instruction pays more for every division.
 
 ## Reading the table
 
-| Kind of cost                  | Operations                                                                                     | Instructions   |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- | -------------- |
-| Additions and comparisons     | sums, differences, signal decoding, the update of a filter                                     | about 10       |
-| One multiplication, a shift   | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product         | 10 to 60       |
-| A hardware 32-bit division    | division by an integer, the reading of a moving average                                        | 20 to 40       |
-| A software 64-bit division    | decimal product, decimal to binary, quotient of two values, binary reciprocal, signal encoding | 100 to 250     |
-| A loop of 32 steps            | square root, hypotenuse                                                                        | about 580      |
-| Wide products                 | exponentials, logarithms, sine and cosine                                                      | 300 to 800     |
-| Wide products and divisions   | arctangent (four software divisions), powers                                                   | 1,300 to 2,900 |
-| A bit-by-bit 128-bit division | the 64-bit decimal product, quotients and conversion from decimal to binary                    | 1,200 to 5,400 |
+| Kind of cost                  | Operations                                                                             | Instructions   |
+| ----------------------------- | -------------------------------------------------------------------------------------- | -------------- |
+| Additions and comparisons     | sums, differences, signal decoding, the update of a filter                             | about 10       |
+| One multiplication, a shift   | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product | 10 to 60       |
+| A hardware 32-bit division    | division by an integer, the reading of a moving average                                | 20 to 40       |
+| Two 64-bit multiplications    | decimal product, decimal to binary                                                     | 60 to 70       |
+| A software 64-bit division    | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
+| A loop of 32 steps            | square root, hypotenuse                                                                | about 580      |
+| Wide products                 | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
+| Wide products and divisions   | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
+| Four 64-bit multiplications   | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
+| A bit-by-bit 128-bit division | the quotients of the 64-bit types                                                      | 1,200 to 4,300 |
 
 Three points follow for the choice of a format and of an operation.
 
-- **Decimal arithmetic divides where binary arithmetic shifts.** A decimal
-  product scales by \\( 10^D \\). The divisor is a compile-time constant, but on
-  a 32-bit target the compiler does not turn a 64-bit division by a constant
-  into a multiplication: the product calls the software division, and costs
-  about ten times the binary product. The same holds for the conversion from
-  decimal to binary. Keep a computation in binary and cross once at each end.
-- **The 64-bit types cost far more than twice the 32-bit ones** wherever they
-  divide: a 128-bit division is done one bit at a time. Their sums and the
-  binary product stay cheap.
+- **Decimal arithmetic multiplies where binary arithmetic shifts.** A decimal
+  product scales by \\( 10^D \\), a compile-time constant. The library divides
+  by it with a multiplier prepared at compile time
+  ([Rounded division](../math/division.md)), since on a 32-bit target the
+  compiler would call its software division. The decimal product then costs
+  about six times the binary one, with a worst case close to its mean. The same
+  holds for the conversion from decimal to binary. Keep a computation in binary
+  and cross once at each end.
+- **A quotient of two values costs far more in the 64-bit types.** Their divisor
+  is known only when the program runs, and the 128-bit division is done one bit
+  at a time. Their sums, products and conversions stay within a few times the
+  32-bit ones.
 - **A mathematical function costs the same at every format.** Its kernel works
   at one precision, whatever `F` or `D` is.

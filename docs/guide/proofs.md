@@ -1,9 +1,9 @@
 # Proofs and their limits
 
-The library carries ninety-seven proof harnesses, run by the Kani model checker
-in CI on every change that can affect them. This page says what such a proof is,
-what it rests on, and where each one stops. The previous page places the proofs
-among the other means of checking.
+The library carries one hundred and six proof harnesses, run by the Kani model
+checker in CI on every change that can affect them. This page says what such a
+proof is, what it rests on, and where each one stops. The previous page places
+the proofs among the other means of checking.
 
 ## What a Kani proof is
 
@@ -42,6 +42,17 @@ A successful run establishes the property under these assumptions:
 - **Loop bounds are given by hand.** Harnesses over loops carry an `unwind`
   bound. Kani checks that the bound is sufficient: a bound that is too small
   fails the run, it does not hide a path.
+- **A division by a power of ten is proved as a division.** The compiled code
+  divides by \\( 10^k \\) with a multiplier
+  ([Rounded division](../math/division.md)). A proof that carried this
+  multiplication through an operation would not finish, so under Kani the
+  kernels `div_round_by` and `div_round_wide_by` are the plain division they
+  stand for. This is the one place where the proved code is not the compiled
+  code. That the two agree is proved separately on the compiled kernels (the
+  `divisor_` and `div_round_` `_by_` harnesses below): for every 64-bit dividend
+  by 1 and by \\( 10^{18} \\), and on bounded dividends otherwise. Beyond those
+  domains it rests on the theorem and on the unit tests, which compare the two
+  for every power of ten.
 - **The harness says what it should.** A proof is only as strong as its
   assertions. They were reviewed against the text, and the mutation tests show
   that the test suite, which states the same properties, detects every change to
@@ -67,17 +78,24 @@ that takes a mode.
 
 ### Kernels
 
-| Harness                    | Inputs                                       | Property                                                               |
-| -------------------------- | -------------------------------------------- | ---------------------------------------------------------------------- |
-| `div_round_total`          | all `i64` pairs                              | no panic; `None` exactly for a zero divisor and `MIN / -1`             |
-| `div_round_spec_8`         | all `i8` pairs, non-zero divisor             | the result meets the definition of each mode                           |
-| `shr_round_is_div_round`   | all `i64`, shifts 0 to 62                    | the shift kernel equals `div_round` by the power of two                |
-| `div_nz_total`             | all `u64` pairs                              | no panic; zero for a zero divisor, at most the dividend otherwise      |
-| `div_nz_value_small`       | `u16` dividend, non-zero `u8` divisor        | the quotient                                                           |
-| `sat_i32_correct`          | all `i64`                                    | clamps, identity inside the range                                      |
-| `isqrt_rem_definition`     | radicands below \\( 2^{16} \\)               | \\( q^2 + \rho = n \\) and \\( \rho \le 2q \\)                         |
-| `isqrt_rem_high_radicands` | \\( n = k \cdot 2^{45} \\), `k: u16`         | the same, on radicands up to \\( 2^{61} \\)                            |
-| `interp_round_spec_8`      | `i8` ends, weight `num / den`, `den` up to 8 | the result meets the definition of each mode and lies between the ends |
+| Harness                         | Inputs                                                   | Property                                                               |
+| ------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `div_round_total`               | all `i64` pairs                                          | no panic; `None` exactly for a zero divisor and `MIN / -1`             |
+| `div_round_spec_8`              | all `i8` pairs, non-zero divisor                         | the result meets the definition of each mode                           |
+| `shr_round_is_div_round`        | all `i64`, shifts 0 to 62                                | the shift kernel equals `div_round` by the power of two                |
+| `div_nz_total`                  | all `u64` pairs                                          | no panic; zero for a zero divisor, at most the dividend otherwise      |
+| `div_nz_value_small`            | `u16` dividend, non-zero `u8` divisor                    | the quotient                                                           |
+| `divisor_div_rem_one`           | all `u64`, divisor 1                                     | the multiplied quotient and remainder are those of the division        |
+| `divisor_div_rem_e18`           | all `u64`, divisor \\( 10^{18} \\)                       | the same                                                               |
+| `divisor_div_rem_e9_small`      | dividends below \\( 2^{40} \\), divisor \\( 10^9 \\)     | the same                                                               |
+| `div_round_by_e18`              | all `i64`, divisor \\( 10^{18} \\)                       | `div_round_by` equals `div_round_pos`                                  |
+| `divisor_div_rem_wide_e18`      | dividends below \\( 2^{70} \\), divisor \\( 10^{18} \\)  | the 128-bit quotient and remainder are those of the division           |
+| `divisor_div_rem_wide_e4_small` | dividends below \\( 2^{24} \\), divisor \\( 10^4 \\)     | the same                                                               |
+| `div_round_wide_by_e18`         | magnitudes below \\( 2^{70} \\), divisor \\( 10^{18} \\) | `div_round_wide_by` equals `div_round_wide`                            |
+| `sat_i32_correct`               | all `i64`                                                | clamps, identity inside the range                                      |
+| `isqrt_rem_definition`          | radicands below \\( 2^{16} \\)                           | \\( q^2 + \rho = n \\) and \\( \rho \le 2q \\)                         |
+| `isqrt_rem_high_radicands`      | \\( n = k \cdot 2^{45} \\), `k: u16`                     | the same, on radicands up to \\( 2^{61} \\)                            |
+| `interp_round_spec_8`           | `i8` ends, weight `num / den`, `den` up to 8             | the result meets the definition of each mode and lies between the ends |
 
 ### Decimal type
 

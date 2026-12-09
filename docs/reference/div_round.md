@@ -50,9 +50,26 @@ Not public. Every rounding operation of the crate goes through `div_round`
 kernels.
 
 - `div_round_pos(n, d, mode)`: `div_round` for a divisor known to be positive.
-  Called directly with the compile-time constant `10^D`, which the compiler
-  turns into a multiplication, and by `div_round` for a positive run-time
-  divisor.
+  Called by `div_round` for a positive run-time divisor, and directly with the
+  compile-time constant `10^k` where the dividend fits 32 bits (`Dec32`
+  `round_to_int` and `checked_rescale`), which the compiler turns into a 32-bit
+  multiplication.
+- `div_round_by(n, by, mode)` and `div_round_wide_by(n, by, mode)`: the same
+  result as `div_round_pos` and as `div_round_wide` (`src/int128.rs`) for a
+  divisor prepared at compile time as a `Divisor`, by multiplications in place
+  of the division. Used for `10^k` with a 64-bit dividend (`Dec32` product and
+  conversion to binary, `Dec64` `round_to_int` and `checked_rescale`) and with a
+  128-bit one (`Dec64` product and conversion to binary). Derivation in
+  [Rounded division](../math/division.md). Harnesses `divisor_div_rem_one`,
+  `divisor_div_rem_e18`, `divisor_div_rem_e9_small`, `div_round_by_e18`,
+  `divisor_div_rem_wide_e18`, `divisor_div_rem_wide_e4_small`,
+  `div_round_wide_by_e18`; unit tests `divisor_constants`,
+  `divisor_div_rem_matches_division`, `div_round_by_matches_div_round_pos`,
+  `div_round_by_values` (one column per mode),
+  `divisor_div_rem_wide_matches_division`,
+  `div_round_wide_by_matches_div_round_wide`, `div_round_wide_by_values` (one
+  column per mode). Limit: for a divisor other than 1 and `10^18` the value on
+  full-width dividends is established by the tests, not proved.
 - `div_round_neg(n, d, mode)`: the negative-divisor branch of `div_round`, on
   unsigned magnitudes.
 - `sqrt_round(n, mode)`: the square root of an unsigned integer rounded per
