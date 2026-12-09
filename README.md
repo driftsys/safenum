@@ -97,6 +97,10 @@ gives the instructions each operation executes on a 32-bit target, as built
 
 ## Verification
 
+The crate builds and passes its tests with Rust 1.88 and later (`just msrv`, run
+in CI), and builds for two bare-metal targets without a floating-point unit,
+`thumbv7em-none-eabi` and `armv7r-none-eabi` (`just no-std`).
+
 | Level      | Where                 | Covers                                                                                                                                                                                                       |
 | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Unit       | `src/*.rs`            | values worked out by hand, every tie and sign, every edge of the `i32` and `i64` ranges                                                                                                                      |
