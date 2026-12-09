@@ -7,6 +7,10 @@ set windows-shell := ["sh", "-eu", "-c"]
 
 # The bare-metal target used to prove the crate builds without std.
 no_std_target := "thumbv7em-none-eabi"
+# A second bare-metal target, with software floating point: ARMv7-R.
+no_std_target_r := "armv7r-none-eabi"
+# The oldest supported compiler: the `rust-version` of Cargo.toml.
+msrv := "1.88.0"
 
 # List recipes.
 [private]
@@ -45,11 +49,27 @@ compile:
 test:
     cargo test --all --locked --all-features
 
-# Build for a bare-metal target: fails if anything pulls in std.
+# Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
+# floating-point unit): fails if anything pulls in std.
 no-std:
-    rustup target add {{ no_std_target }}
+    rustup target add {{ no_std_target }} {{ no_std_target_r }}
     cargo build --locked --target {{ no_std_target }}
     cargo build --locked --all-features --target {{ no_std_target }}
+    cargo build --locked --target {{ no_std_target_r }}
+    cargo build --locked --all-features --target {{ no_std_target_r }}
+
+# Build and test with the oldest supported compiler, which must be the
+# `rust-version` that Cargo.toml declares.
+msrv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    declared="$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml)"
+    if [ "{{ msrv }}" != "$declared.0" ]; then
+        echo "msrv: the justfile tests {{ msrv }}, Cargo.toml declares '$declared'" >&2
+        exit 1
+    fi
+    rustup toolchain install {{ msrv }} --profile minimal
+    cargo +{{ msrv }} test --all --locked --all-features
 
 # Panic-freedom: checks/no-panic calls every public operation and links for
 # the bare-metal target only if no panic path is left in them, at the default
