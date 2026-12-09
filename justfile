@@ -182,26 +182,6 @@ kani-shard k n:
     [ "${#args[@]}" -gt 0 ] || exit 0
     cargo kani --exact "${args[@]}"
 
-# One part of the proofs: part `k` (from 0) of `n`. The harnesses are taken in
-# the order of their names and dealt out in turn, so the parts together are
-# `just kani`. CI runs them side by side: one slow harness then holds up its
-# own part only (needs cargo-kani and jq).
-kani-shard k n:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # `cargo kani list` writes kani-list.json in the current directory.
-    trap 'rm -f kani-list.json' EXIT
-    cargo kani list --format json >/dev/null
-    mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
-    [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
-    args=()
-    for i in "${!all[@]}"; do
-        if [ $((i % {{ n }})) -eq {{ k }} ]; then args+=(--harness "${all[$i]}"); fi
-    done
-    echo "kani-shard: part {{ k }} of {{ n }}: $((${#args[@]} / 2)) of ${#all[@]} harnesses"
-    [ "${#args[@]}" -gt 0 ] || exit 0
-    cargo kani --exact "${args[@]}"
-
 # Mutation testing: every mutant of src/ must be caught by the tests
 # (needs cargo-mutants).
 mutants:
