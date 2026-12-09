@@ -177,8 +177,10 @@ pub(crate) const fn exp2_round(
     mode: Rounding,
 ) -> Option<i32> {
     match exp2_magnitude(k, frac, scale, exact, mode) {
-        Some(r) if r <= i32::MAX as u64 => to_i32(r.cast_signed()),
-        _ => None,
+        // The magnitude is below 2^32 times the scale, itself below 2^31:
+        // it keeps its value as an i64, and to_i32 tests the range.
+        Some(r) => to_i32(r.cast_signed()),
+        None => None,
     }
 }
 
