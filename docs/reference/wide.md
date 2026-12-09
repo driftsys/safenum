@@ -101,23 +101,24 @@ and interpolation exist for the 32-bit types only.
   (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
   to four bytes: no panic, and the value or the error of `Dec32`).
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
-  root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (sixteen free
-  bits at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic:
-  every `u128`), `wide_round_magnitude_definition` (the rounding of a quotient
-  given by its magnitudes: 8-bit quotient, remainder and divisor, against the
-  definition of each mode), `wide_round_magnitude_total` (its whole domain: no
-  panic, the quotient or the next integer), `wide_sqrt_correctly_rounded`
-  (`Fx64<8>` and `Dec64<2>`: every 16-bit raw value, by squaring),
-  `wide_sqrt_total` (`Fx64<62>` and `Dec64<18>`: every `i64`, no panic, `None`
-  exactly for a negative value), `wide_recip_small` (8-bit raw values, against
-  the definition), `wide_hypot_correctly_rounded_8` (every pair of 8-bit legs,
-  by squaring), `wide_hypot_total` (no panic at the top of the range: one leg a
-  multiple of 2^48, the other among six values), `wide_mul_to_small` and
-  `wide_div_to_small` (8-bit raw values, scaled up and down, against the
-  definition), `fx64_mul_to_total` (every pair of `i64`: no panic, checked and
-  saturating forms agree), `dec64_mul_to_two_divisions_small` (a step of 10^19:
-  the two divisions against the definition), `fx64_div_to_range` (the widest
-  factor, every `i64` dividend: where the numerator leaves 128 bits).
+  root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
+  at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic: every
+  `u128`), `wide_round_magnitude_definition` (the rounding of a quotient given
+  by its magnitudes: 8-bit quotient, 4-bit divisor, against the definition of
+  each mode), `wide_round_magnitude_total` (its whole domain: no panic, the
+  quotient or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and
+  `Dec64<2>`: every 12-bit raw value, by squaring), `wide_sqrt_total` (every
+  `i64` in `Fx64<62>`, every 16-bit multiple of 2^48 in `Dec64<18>`: no panic,
+  `None` exactly for a negative value), `wide_recip_small` (8-bit raw values,
+  against the definition), `wide_hypot_correctly_rounded_8` (every pair of 8-bit
+  legs, by squaring), `wide_hypot_total` (no panic at the top of the range: one
+  leg a multiple of 2^56, the other among six values), `wide_mul_to_small` and
+  `wide_div_to_small` (8-bit raw values, the divisors of a quotient from -8 to
+  7, scaled up and down, against the definition), `fx64_mul_to_total` (every
+  pair of `i64`: no panic, checked and saturating forms agree),
+  `dec64_mul_to_two_divisions_small` (a step of 10^19: the two divisions against
+  the definition), `fx64_div_to_range` (the widest factor, every `i64` dividend:
+  where the numerator leaves 128 bits).
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit

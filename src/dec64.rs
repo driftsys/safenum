@@ -207,12 +207,13 @@ impl<const D: u32> Dec64<D> {
         let () = Dec64::<OUT>::SCALE_OK;
         // |a * b| <= 2^126, with D + D2 <= 36 decimal digits.
         let prod = (self.0 as i128) * (rhs.0 as i128);
-        if OUT > D + D2 {
+        // With as many digits as the product has, or more, it is exact.
+        if OUT >= D + D2 {
             return if fit_i64(prod).is_some() {
                 // |prod| <= 2^63 and the factor is at most 10^18: within 2^123.
                 prod * const { 10i128.pow(OUT.saturating_sub(D + D2)) }
             } else {
-                // Scaling up by at least 10 only moves further out.
+                // Scaling up only moves further out.
                 prod
             };
         }
@@ -331,10 +332,11 @@ impl<const D: u32> Dec64<D> {
         // raw_out = a * 10^(OUT + D2 - D) / b, with the exponent in -18..=36.
         if OUT + D2 >= D {
             let up = const { 10u128.pow((OUT + D2).saturating_sub(D)) };
-            // Beyond this limit a * 10^e is at least 2^127, and the quotient
-            // by d <= 2^63 at least 2^64: out of range whatever the rounding.
+            // From this limit on a * 10^e is above 2^127 - 10^e, which is
+            // above 2^126 since e <= 36, and the quotient by d <= 2^63 is
+            // above 2^63: out of range whatever the rounding.
             let limit = const { (i128::MAX as u128) / 10u128.pow((OUT + D2).saturating_sub(D)) };
-            if a as u128 > limit {
+            if a as u128 >= limit {
                 return Some(if negative { i128::MIN } else { i128::MAX });
             }
             let num = (a as u128 * up).cast_signed();

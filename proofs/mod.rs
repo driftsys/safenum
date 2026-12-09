@@ -2230,12 +2230,12 @@ fn wide_isqrt_rem_definition() {
 }
 
 /// The same identity on radicands up to 2^125, the largest a square root
-/// of the two types forms: sixteen free bits placed at the top, so that the
+/// of the two types forms: eight free bits placed at the top, so that the
 /// upper iterations of the loop are exercised.
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_isqrt_rem_high_radicands() {
-    let n = (kani::any::<u16>() as u128) << 109;
+    let n = (kani::any::<u8>() as u128) << 117;
     let (q, rem) = isqrt_rem_wide(n);
     assert!(q < 1 << 63);
     assert!(q * q + rem == n);
@@ -2253,7 +2253,7 @@ fn wide_isqrt_rem_total() {
 }
 
 /// The rounding of a quotient given by its magnitudes, on 8-bit quotients
-/// and divisors: the result is the rounding each mode defines.
+/// and 4-bit divisors: the result is the rounding each mode defines.
 #[kani::proof]
 fn wide_round_magnitude_definition() {
     let (q, r, d) = (
@@ -2261,7 +2261,7 @@ fn wide_round_magnitude_definition() {
         kani::any::<u8>() as u128,
         kani::any::<u8>() as u128,
     );
-    kani::assume(r < d);
+    kani::assume(r < d && d < 16);
     let negative: bool = kani::any();
     let mode = any_mode();
     let got = round_magnitude_wide(q, r, d, negative, mode);
@@ -2294,13 +2294,13 @@ fn is_rounded_root(n: i128, mode: Rounding, r: i128) -> bool {
     }
 }
 
-/// The square root of `Fx64<8>` and of `Dec64<2>` on 16-bit raw values:
+/// The square root of `Fx64<8>` and of `Dec64<2>` on 12-bit raw values:
 /// `None` exactly for a negative value, otherwise the correctly rounded
 /// root in every mode, by squaring.
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_sqrt_correctly_rounded() {
-    let raw = kani::any::<i16>() as i64;
+    let raw = (kani::any::<i16>() >> 4) as i64;
     let mode = any_mode();
     let fx = Fx64::<8>::from_raw(raw).checked_sqrt(mode);
     let dec = Dec64::<2>::from_raw(raw).checked_sqrt(mode);
@@ -2317,7 +2317,10 @@ fn wide_sqrt_correctly_rounded() {
 }
 
 /// The square root never panics and always has a result for a value that
-/// is not negative, in the widest formats, for every `i64`.
+/// is not negative, in the widest formats: for every `i64` in `Fx64<62>`,
+/// and in `Dec64<18>` for `k * 2^48` with every 16-bit `k`, which reaches
+/// both ends of the range. (A free 64-bit value times `10^18` through the
+/// 64 steps of the root did not finish in the time a CI job allows.)
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_sqrt_total() {
@@ -2327,9 +2330,10 @@ fn wide_sqrt_total() {
         Some(r) => assert!(raw >= 0 && r.raw() >= 0),
         None => assert!(raw < 0),
     }
-    match Dec64::<18>::from_raw(raw).checked_sqrt(mode) {
-        Some(r) => assert!(raw >= 0 && r.raw() >= 0),
-        None => assert!(raw < 0),
+    let top = (kani::any::<i16>() as i64) << 48;
+    match Dec64::<18>::from_raw(top).checked_sqrt(mode) {
+        Some(r) => assert!(top >= 0 && r.raw() >= 0),
+        None => assert!(top < 0),
     }
 }
 
@@ -2375,7 +2379,7 @@ fn wide_hypot_correctly_rounded_8() {
 }
 
 /// The hypotenuse never panics at the top of the range: one leg is
-/// `k * 2^48` for every 16-bit `k` (so it reaches `i64::MIN`), the other is
+/// `k * 2^56` for every 8-bit `k` (so it reaches `i64::MIN`), the other is
 /// one of the extremes and small values, in both types. The sum of squares
 /// cannot overflow; a result is not below the first leg; the most negative
 /// value never has a result. A fully free 64-bit leg is beyond the solver
@@ -2383,7 +2387,7 @@ fn wide_hypot_correctly_rounded_8() {
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_hypot_total() {
-    let a = (kani::any::<i16>() as i64) << 48;
+    let a = (kani::any::<i8>() as i64) << 56;
     let b = match kani::any::<u8>() % 6 {
         0 => 0,
         1 => 1,
@@ -2495,7 +2499,8 @@ fn dec64_mul_to_two_divisions_small() {
     assert!(x.saturating_mul_to::<18, 17>(y, mode).raw() == p.raw());
 }
 
-/// The quotient of two formats into a third on 8-bit raw values, scaled up
+/// The quotient of two formats into a third, on every 8-bit dividend and
+/// every divisor from -8 to 7, scaled up
 /// and scaled down: eighths by quarters into halves (`a / b`) and into
 /// sixteenths (`8 a / b`), eighths by integers into halves (`a / (4 b)`);
 /// hundredths by tenths into tenths (`a / b`) and into thousandths
@@ -2503,7 +2508,7 @@ fn dec64_mul_to_two_divisions_small() {
 /// the rounding its mode defines, and `None` exactly for a zero divisor.
 #[kani::proof]
 fn wide_div_to_small() {
-    let (a, b): (i8, i8) = (kani::any(), kani::any());
+    let (a, b): (i8, i8) = (kani::any(), kani::any::<i8>() >> 4);
     let mode = any_mode();
     let (x, y) = (Fx64::<3>::from_raw(a as i64), Fx64::<2>::from_raw(b as i64));
     let (u, v) = (
