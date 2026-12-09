@@ -166,12 +166,99 @@ pub(crate) struct Divisor {
     low: u64,
     /// `l`.
     bits: u32,
-    /// `d` shifted left until its top bit is set, for a 128-bit dividend.
+    /// The same divisor for a 128-bit dividend.
+    wide: Reciprocal,
+}
+
+/// A divisor of a 128-bit dividend, with the reciprocal that replaces the
+/// division by it: known when the program is compiled ([`Reciprocal::exact`],
+/// inside a [`Divisor`]) or only when it runs ([`Reciprocal::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reciprocal {
+    /// The divisor.
+    d: u64,
+    /// `d` shifted left until its top bit is set.
     norm: u64,
     /// The shift that gives `norm`: the leading zeros of `d`.
     shift: u32,
     /// `floor((2^128 - 1) / norm) - 2^64`: the reciprocal of `norm`.
     recip: u64,
+}
+
+/// First approximations of a reciprocal, by the top nine bits of the
+/// divisor: `floor((2^19 - 3 * 2^8) / d9)` for `d9` from 256 to 511.
+// A constant: an index out of range would stop the build.
+#[allow(clippy::indexing_slicing)]
+const RECIP_SEED: [u16; 256] = {
+    let mut t = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (((1u32 << 19) - (3 << 8)) / (256 + i as u32)) as u16;
+        i += 1;
+    }
+    t
+};
+
+impl Reciprocal {
+    /// For a divisor known when the program is compiled, by one 128-bit
+    /// division. Precondition: `d >= 1`, checked by [`Divisor::new`].
+    pub(crate) const fn exact(d: u64) -> Self {
+        let shift = d.leading_zeros();
+        let norm = d << shift;
+        // norm >= 2^63: the quotient is in [2^64, 2^65), and its low half
+        // is the reciprocal.
+        let recip = (u128::MAX / norm as u128) as u64;
+        Self {
+            d,
+            norm,
+            shift,
+            recip,
+        }
+    }
+
+    /// For a divisor known only when the program runs, without a division:
+    /// a table gives eleven bits of the reciprocal and three steps of
+    /// Newton's iteration the rest (Möller and Granlund, 2011, algorithm 3).
+    /// `None` for zero.
+    ///
+    /// Every step is arithmetic modulo `2^64` by design; the result is the
+    /// same value as [`Reciprocal::exact`] gives, which the tests compare
+    /// over every interval of the table.
+    #[inline]
+    pub(crate) const fn of(d: u64) -> Option<Self> {
+        if d == 0 {
+            return None;
+        }
+        let shift = d.leading_zeros();
+        let norm = d << shift;
+        // The top nine bits of norm are in 256..=511.
+        let Some(v0) = at(&RECIP_SEED, ((norm >> 55) as usize).wrapping_sub(256)) else {
+            return None;
+        };
+        let v0 = v0 as u64;
+        let d40 = (norm >> 24) + 1;
+        // 21 bits, then 34.
+        let v1 = (v0 << 11)
+            .wrapping_sub(v0.wrapping_mul(v0).wrapping_mul(d40) >> 40)
+            .wrapping_sub(1);
+        let rest = (1u64 << 60).wrapping_sub(v1.wrapping_mul(d40));
+        let v2 = (v1 << 13).wrapping_add(v1.wrapping_mul(rest) >> 47);
+        // The error of v2 against the full divisor, taken on its half.
+        let d0 = norm & 1;
+        let d63 = (norm >> 1) + d0;
+        let e = ((v2 >> 1) & d0.wrapping_neg()).wrapping_sub(v2.wrapping_mul(d63));
+        let v3 = (U128::mul(v2, e).hi >> 1).wrapping_add(v2 << 31);
+        // The last correction: v3 - floor((v3 + 2^64 + 1) * norm / 2^64).
+        let p = U128::mul(v3, norm);
+        let (_, carry) = p.lo.overflowing_add(norm);
+        let recip = v3.wrapping_sub(p.hi.wrapping_add(norm).wrapping_add(carry as u64));
+        Some(Self {
+            d,
+            norm,
+            shift,
+            recip,
+        })
+    }
 }
 
 impl Divisor {
@@ -185,18 +272,11 @@ impl Divisor {
         let power = 1u128 << (64 + bits);
         let m = power.div_ceil(d as u128);
         // m is in [2^64, 2^65): its low half is m - 2^64.
-        let shift = d.leading_zeros();
-        let norm = d << shift;
-        // norm >= 2^63: the quotient is in [2^64, 2^65), and its low half
-        // is the reciprocal.
-        let recip = (u128::MAX / norm as u128) as u64;
         Self {
             d,
             low: m as u64,
             bits,
-            norm,
-            shift,
-            recip,
+            wide: Reciprocal::exact(d),
         }
     }
 
@@ -222,7 +302,16 @@ impl Divisor {
     }
 }
 
+#[cfg(any(test, kani))]
 impl Divisor {
+    /// `(floor(n / d), n mod d)` for a 128-bit `n`.
+    #[inline]
+    pub(crate) const fn div_rem_wide(self, n: u128) -> (u128, u64) {
+        self.wide.div_rem_wide(n)
+    }
+}
+
+impl Reciprocal {
     /// One digit of the long division by `norm`: the quotient and the
     /// remainder of `u1 * 2^64 + u0`, for `u1 < norm`.
     ///
@@ -231,7 +320,7 @@ impl Divisor {
     /// reciprocal, is right or one off in either direction, and the two
     /// tests on the remainder settle it. The arithmetic is modulo `2^64`
     /// by design.
-    #[inline]
+    #[inline(always)]
     const fn digit(self, u1: u64, u0: u64) -> (u64, u64) {
         let p = U128::mul(self.recip, u1);
         let (q0, carry) = p.lo.overflowing_add(u0);
@@ -253,7 +342,7 @@ impl Divisor {
 
     /// `(floor(n / d), n mod d)` for a 128-bit `n`, by two digits of long
     /// division, for every `n`.
-    #[inline]
+    #[inline(always)]
     pub(crate) const fn div_rem_wide(self, n: u128) -> (u128, u64) {
         let (hi, lo) = ((n >> 64) as u64, n as u64);
         // n * 2^shift, on three limbs. The complement of the shift is
@@ -291,6 +380,43 @@ pub(crate) const fn div_round_wide_by(n: i128, by: Divisor, mode: Rounding) -> i
 /// [`div_round_wide_by`] as compiled: two digits of long division.
 #[inline]
 pub(crate) const fn div_round_wide_by_mul(n: i128, by: Divisor, mode: Rounding) -> i128 {
+    div_round_wide_recip(n, by.wide, mode)
+}
+
+/// [`div_round_wide`](crate::int128::div_round_wide) by a divisor known
+/// only when the program runs, `0 < d <= 2^63`: the same result, by a
+/// reciprocal computed without a division and two digits of long division,
+/// in place of a loop of one step per bit on a 32-bit processor. Zero for
+/// `d = 0`, which the callers exclude.
+///
+/// Under the model checker this is the division itself, as for
+/// [`div_round_by`].
+#[inline]
+pub(crate) const fn div_round_wide_run(n: i128, d: u64, mode: Rounding) -> i128 {
+    #[cfg(kani)]
+    {
+        crate::int128::div_round_wide(n, d as i128, mode)
+    }
+    #[cfg(not(kani))]
+    {
+        div_round_wide_run_mul(n, d, mode)
+    }
+}
+
+/// [`div_round_wide_run`] as compiled.
+#[inline]
+pub(crate) const fn div_round_wide_run_mul(n: i128, d: u64, mode: Rounding) -> i128 {
+    match Reciprocal::of(d) {
+        Some(by) => div_round_wide_recip(n, by, mode),
+        None => 0,
+    }
+}
+
+/// The rounded quotient of a 128-bit value by a divisor with its
+/// reciprocal. Always inlined: with a compile-time reciprocal its shifts
+/// and its multiplier are then constants.
+#[inline(always)]
+const fn div_round_wide_recip(n: i128, by: Reciprocal, mode: Rounding) -> i128 {
     let negative = n.is_negative();
     let (q, r) = by.div_rem_wide(n.unsigned_abs());
     // q <= 2^127, and q + 1 only for d >= 2, where q <= 2^126.
@@ -882,21 +1008,27 @@ mod tests {
         // d = 1: the multiplier is 2^64 itself.
         let one = Divisor::new(1);
         assert_eq!((one.low, one.bits), (0, 0));
-        assert_eq!((one.norm, one.shift, one.recip), (1 << 63, 63, u64::MAX));
+        assert_eq!(
+            (one.wide.norm, one.wide.shift, one.wide.recip),
+            (1 << 63, 63, u64::MAX)
+        );
         // d = 10: ceil(2^68 / 10) - 2^64, and floor((2^128 - 1) / (10 * 2^60)) - 2^64.
         let ten = Divisor::new(10);
         assert_eq!((ten.d, ten.low, ten.bits), (10, 0x9999_9999_9999_999A, 4));
         assert_eq!(
-            (ten.norm, ten.shift, ten.recip),
+            (ten.wide.norm, ten.wide.shift, ten.wide.recip),
             (10 << 60, 60, 0x9999_9999_9999_9999)
         );
         // A power of two: the multiplier is again 2^64.
         let p = Divisor::new(1 << 20);
-        assert_eq!((p.low, p.bits, p.shift), (0, 20, 43));
+        assert_eq!((p.low, p.bits, p.wide.shift), (0, 20, 43));
         // The largest divisor.
         let top = Divisor::new(1 << 63);
         assert_eq!((top.low, top.bits), (0, 63));
-        assert_eq!((top.norm, top.shift, top.recip), (1 << 63, 0, u64::MAX));
+        assert_eq!(
+            (top.wide.norm, top.wide.shift, top.wide.recip),
+            (1 << 63, 0, u64::MAX)
+        );
     }
 
     #[test]
@@ -1017,6 +1149,122 @@ mod tests {
                         assert_eq!(div_round_wide_by(n, by, mode), want, "{n} / {d} {mode:?}");
                     }
                 }
+            }
+        }
+    }
+
+    /// Normalised divisors at both ends of each interval of the seed
+    /// table, where the first approximation is worst, and in between.
+    fn normalised() -> Vec<u64> {
+        let mut ds = Vec::new();
+        for d9 in 256u64..512 {
+            let lo = d9 << 55;
+            let hi = lo | ((1 << 55) - 1);
+            ds.extend([
+                lo,
+                lo + 1,
+                lo + 2,
+                hi - 1,
+                hi,
+                lo | (1 << 54),
+                lo | 0x2A_AAAA_AAAA_AAAA,
+            ]);
+            ds.extend([lo | (1 << 24), lo | ((1 << 24) - 1), lo | ((1 << 24) + 1)]);
+        }
+        ds.extend(sequence(20_000).iter().map(|x| x | (1 << 63)));
+        ds
+    }
+
+    #[test]
+    fn reciprocal_of_is_exact() {
+        // Every divisor, normalised or not, gets the reciprocal that the
+        // 128-bit division gives.
+        for norm in normalised() {
+            for shift in [0, 1, 7, 31, 32, 33, 62, 63] {
+                let d = norm >> shift;
+                assert_eq!(Reciprocal::of(d), Some(Reciprocal::exact(d)), "{d:#x}");
+            }
+        }
+        for d in divisors() {
+            assert_eq!(Reciprocal::of(d), Some(Reciprocal::exact(d)), "{d}");
+        }
+        for d in 1..=70_000u64 {
+            assert_eq!(Reciprocal::of(d), Some(Reciprocal::exact(d)), "{d}");
+        }
+        assert_eq!(Reciprocal::of(u64::MAX), Some(Reciprocal::exact(u64::MAX)));
+        assert_eq!(Reciprocal::of(0), None);
+    }
+
+    #[test]
+    fn reciprocal_values() {
+        let made = |d, norm, shift, recip| {
+            Some(Reciprocal {
+                d,
+                norm,
+                shift,
+                recip,
+            })
+        };
+        // floor((2^128 - 1) / 2^63) - 2^64 = 2^64 - 1, for every power of two.
+        for k in 0..64 {
+            let want = made(1 << k, 1 << 63, 63 - k, u64::MAX);
+            assert_eq!(Reciprocal::of(1 << k), want);
+        }
+        // The largest divisor: floor((2^128 - 1) / (2^64 - 1)) - 2^64 = 1.
+        assert_eq!(Reciprocal::of(u64::MAX), made(u64::MAX, u64::MAX, 0, 1));
+        // 3 * 2^62: floor((2^128 - 1) / (3 * 2^62)) - 2^64 = floor(2^66 / 3) - 2^64.
+        let third = made(3, 3 << 62, 62, 0x5555_5555_5555_5555);
+        assert_eq!(Reciprocal::of(3), third);
+        assert_eq!(RECIP_SEED.first(), Some(&2045));
+        assert_eq!(RECIP_SEED.last(), Some(&1024));
+    }
+
+    #[test]
+    fn div_round_wide_run_matches_div_round_wide() {
+        use crate::int128::div_round_wide;
+        let seq = sequence(400);
+        let mut ds = divisors();
+        ds.extend(seq.iter().take(60).map(|x| (x >> 1).max(1)));
+        ds.extend(seq.iter().take(60).map(|x| (x >> 40).max(1)));
+        for d in ds {
+            let mut ns = vec![0i128, 1, -1, i128::MAX, i128::MIN, i128::MIN + 1];
+            for k in [1i128, 3, 1 << 62, (1 << 63) - 1] {
+                let m = d as i128 * k;
+                ns.extend([m - 1, m, m + 1, m + d as i128 / 2, m + d as i128 / 2 + 1]);
+            }
+            ns.extend(
+                pairs(&seq)
+                    .take(60)
+                    .map(|(a, b)| (((a as u128) << 64) | b as u128) as i128),
+            );
+            ns.extend(seq.iter().take(60).map(|&x| x as i128 - (1 << 63)));
+            for n in ns {
+                for n in [n, n.wrapping_neg()] {
+                    for mode in MODES {
+                        let want = div_round_wide(n, d as i128, mode);
+                        assert_eq!(div_round_wide_run(n, d, mode), want, "{n} / {d} {mode:?}");
+                    }
+                }
+            }
+        }
+        // Outside the precondition: zero, not a panic.
+        assert_eq!(div_round_wide_run(7, 0, Floor), 0);
+    }
+
+    #[test]
+    fn div_round_wide_run_values() {
+        let big = 1i128 << 100;
+        //                  Floor Ceil Trunc Away Even Up
+        let rows: [(i128, u64, [i128; 6]); 5] = [
+            (250, 100, [2, 3, 2, 3, 2, 3]),
+            (-250, 100, [-3, -2, -2, -3, -2, -2]),
+            (-350, 100, [-4, -3, -3, -4, -4, -3]),
+            (big * 6 + 3, 6, [big, big + 1, big, big + 1, big, big + 1]),
+            (-7, 1 << 63, [-1, 0, 0, 0, 0, 0]),
+        ];
+        for (n, d, want) in rows {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(div_round_wide_run(n, d, mode), w, "{n} / {d} {mode:?}");
             }
         }
     }

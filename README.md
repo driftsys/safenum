@@ -90,11 +90,10 @@ processor that is its software 64-bit division, as in the decimal
 `checked_exp2`, `checked_exp10` and `checked_log2`, which divide the raw
 argument by the scale once, the arctangent (four divisions for the ratio of its
 arguments) and `checked_pow` (two in its reduction). The quotients of the 64-bit
-types make one 128-bit division: a library routine on a 64-bit processor, a loop
-of one step per bit on a 32-bit one.
-[What an operation costs](docs/guide/cost.md) gives the instructions each
-operation executes on a 32-bit target, as built (checked on
-`thumbv7em-none-eabi`, version 0.2.0).
+types divide 128 bits by a run-time value with a reciprocal computed by
+multiplications, on every target. [What an operation costs](docs/guide/cost.md)
+gives the instructions each operation executes on a 32-bit target, as built
+(checked on `thumbv7em-none-eabi`, version 0.2.0).
 
 ## Verification
 

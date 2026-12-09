@@ -1,7 +1,7 @@
 use crate::{
     Dec64, Fx32, Rounding,
-    convert::{div_round, shr_round},
-    int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide},
+    convert::{div_round, div_round_wide_run, shr_round},
+    int128::{fit_i64, sat_i64, shr_round_wide},
 };
 
 /// Binary fixed-point on 64 bits: `value = raw * 2^-F`, stored in an `i64`.
@@ -158,7 +158,8 @@ impl<const F: u32> Fx64<F> {
         } else {
             (num, den)
         };
-        Some(div_round_wide(num, den, mode))
+        // 0 < den <= 2^63: it fits a u64.
+        Some(div_round_wide_run(num, den as u64, mode))
     }
 
     /// Quotient rounded once per `mode`; `None` for a zero divisor or a

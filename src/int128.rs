@@ -1,8 +1,10 @@
 //! The 128-bit rounding kernels of the 64-bit types.
 //!
 //! [`Fx64`](crate::Fx64) and [`Dec64`](crate::Dec64) need products and scaled
-//! numerators of a magnitude up to 2^126. They are held in the native `i128`; the
-//! three functions below are the only places where such a value is rounded.
+//! numerators of a magnitude up to 2^126. They are held in the native `i128`.
+//! A shift is rounded here; a division is rounded by the reciprocal kernels
+//! of `src/convert.rs`, and [`div_round_wide`] is the plain division they
+//! are tested and proved against.
 
 use crate::Rounding;
 
@@ -39,6 +41,7 @@ const fn round_quotient(q: i128, r: i128, d: i128, negative: bool, mode: Roundin
 
 /// `n / d` rounded per `mode`, for `d > 0`. The result is at most `|n|` in
 /// magnitude, so it cannot overflow.
+#[cfg(any(test, kani))]
 #[inline]
 pub(crate) const fn div_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
     // d > 0, so neither can fail: the early return is unreachable. The

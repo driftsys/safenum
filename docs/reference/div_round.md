@@ -70,6 +70,14 @@ kernels.
   `div_round_wide_by_matches_div_round_wide`, `div_round_wide_by_values` (one
   column per mode). Limit: for a divisor other than 1 and `10^18` the value on
   full-width dividends is established by the tests, not proved.
+- `div_round_wide_run(n, d, mode)`: the same result as `div_round_wide` for a
+  divisor `0 < d <= 2^63` known only at run time, with a reciprocal computed
+  without a division (`Reciprocal::of`). Used by the quotients of `Fx64` and
+  `Dec64`. Harnesses `reciprocal_of_small` and `div_round_wide_run_small`; unit
+  tests `reciprocal_of_is_exact`, `reciprocal_values`,
+  `div_round_wide_run_matches_div_round_wide`, `div_round_wide_run_values` (one
+  column per mode). Limit: the value on operands wider than 8 bits is
+  established by the tests, not proved.
 - `div_round_neg(n, d, mode)`: the negative-divisor branch of `div_round`, on
   unsigned magnitudes.
 - `sqrt_round(n, mode)`: the square root of an unsigned integer rounded per
