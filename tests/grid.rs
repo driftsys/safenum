@@ -783,6 +783,114 @@ fn signal_chk<const D: u32>() {
         }
     }
 }
+/// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
+/// has `f` decimal digits, found one at a time. Written here a second
+/// time, apart from the oracle's.
+fn binary_text(raw: i128, f: u32) -> String {
+    let (mag, mut text) = (raw.unsigned_abs(), String::new());
+    if raw < 0 {
+        text.push('-');
+    }
+    text.push_str(&(mag >> f).to_string());
+    let mut rem = mag & ((1u128 << f) - 1);
+    for i in 0..f {
+        if i == 0 {
+            text.push('.');
+        }
+        rem *= 10;
+        text.push_str(&(rem >> f).to_string());
+        rem &= (1u128 << f) - 1;
+    }
+    text
+}
+
+/// Decimal text into `Fx32<F>`: the exact text of a value is read back in
+/// every mode; the text of a decimal with `D` digits gives the rounded
+/// quotient of the definition; a tie written out exactly goes where the
+/// mode sends a half.
+fn fx_parse_chk<const F: u32>() {
+    let s = singles(F as u64 * 131 + 7);
+    for (k, &r) in s.iter().enumerate() {
+        let x = Fx32::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        // A decimal with D digits, as Dec32 writes it.
+        let d = (k % 10) as u32;
+        let text = disp(r, d);
+        for m in MODES {
+            assert_eq!(Fx32::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx32::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            let want = rnd(r as i128 * p2(F), p10(d), m);
+            assert_eq!(
+                Fx32::<F>::parse(&text, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} D={d} {text} {m:?}"
+            );
+        }
+    }
+}
+#[test]
+fn grid_fx_parse() {
+    each!(
+        fx_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// The same for `Fx64<F>`, with the decimal written by `Dec64`.
+fn fx64_parse_chk<const F: u32>() {
+    let g = grid64(0x64A0 + F as u64);
+    for (k, &r) in g.iter().enumerate() {
+        let x = Fx64::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        let d = (k % 19) as u32;
+        let text = Dec64::<18>::from_raw(r).to_string();
+        // Keep D digits of the 18: the same digits read as a shorter decimal.
+        let text = &text[..text.len() - (18 - d as usize) - usize::from(d == 0)];
+        let digits: String = text.chars().filter(|c| *c != '.').collect();
+        let num: i128 = digits.parse().expect("an integer");
+        for m in MODES {
+            assert_eq!(Fx64::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx64::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits64(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            // |num| < 10^(1 + d) here and F <= 62: the product fits i128.
+            let want = rnd(num << F, p10(d), m);
+            let negative_zero = num == 0 && text.starts_with('-');
+            if !negative_zero {
+                assert_eq!(
+                    Fx64::<F>::parse(text, m).ok().map(|v| v.raw() as i128),
+                    fits64(want).then_some(want),
+                    "F={F} D={d} {text} {m:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn grid_fx64_parse() {
+    each!(
+        fx64_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+}
+
 #[test]
 fn grid_signal() {
     each!(signal_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
