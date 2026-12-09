@@ -11,7 +11,7 @@ arithmetic operator.
 
 | Item                                                                   | Notes                                                                            |
 | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `ZERO`, `ONE`, `MIN`, `MAX`                                            | constants (`ONE` exists only if 1 fits the format)                               |
+| `ZERO`, `ONE`, `MIN`, `MAX`                                            | constants                                                                        |
 | `from_raw(i32) -> Self`, `raw() -> i32`                                | the scaled integer; `i64` for the 64-bit types                                   |
 | `checked_from_int(i32) -> Option<Self>`                                | the value equal to an integer                                                    |
 | `checked_add`, `checked_sub`, `checked_neg`, `checked_abs`             | `Option<Self>`, exact                                                            |
@@ -19,7 +19,7 @@ arithmetic operator.
 | `checked_mul_int(i32)`                                                 | `Option<Self>`, exact                                                            |
 | `checked_div_int(i32, m)`                                              | `Option<Self>`; `None` for a zero divisor                                        |
 | `checked_div(rhs, m)`                                                  | same format in and out                                                           |
-| `checked_mul_to::<G, OUT>(rhs, m)`, `checked_div_to::<G, OUT>(rhs, m)` | operand in format `G`, result in `OUT`; both are usually inferred from the types |
+| `checked_mul_to::<G, OUT>(rhs, m)`, `checked_div_to::<G, OUT>(rhs, m)` | 32-bit types only: operand in format `G`, result in `OUT`, both usually inferred |
 | `checked_rescale::<N>(m)`                                              | to another scale of the same base                                                |
 | `round_to_int(m) -> i32`                                               | the nearest integer per `m`                                                      |
 
@@ -34,8 +34,10 @@ tell them apart.
 | `Dec32` | `checked_to_fx::<F>(m)`, `saturating_to_fx`   | `Fx32<F>`  |
 | `Fx32`  | `checked_to_dec::<D>(m)`, `saturating_to_dec` | `Dec32<D>` |
 
-The 64-bit types have the same pair between `Dec64` and `Fx64`. Nothing converts
-between widths implicitly.
+The 64-bit types have the same pair between `Dec64` and `Fx64`. Between widths,
+at the same scale: `to_dec64()` and `to_fx64()` widen exactly;
+`checked_to_dec32()` and `checked_to_fx32()` narrow, `None` if the value does
+not fit.
 
 ## Text
 
