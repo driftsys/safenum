@@ -120,6 +120,10 @@ errors add up through a computation. Its [reference part](docs/reference/) gives
 the contract of each operation and names the tests and Kani harnesses behind it.
 Build it with `just book`; every example in it is run by `cargo test`.
 
+[When to choose SafeNum](docs/guide/comparison.md) compares the crate, property
+by property, with floats, `fixed`, `cordic` and `rust_decimal`, and says when
+another choice is better.
+
 [What a version promises](docs/guide/stability.md) says which changes are
 breaking for this crate, values and domains included, and what a 1.0 requires.
 
