@@ -31,22 +31,25 @@ fmt-check:
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
 
-# Clippy with warnings denied.
+# Clippy with warnings denied, without and with the optional features.
 lint:
     cargo clippy --all-targets --locked -- -D warnings
+    cargo clippy --all-targets --locked --all-features -- -D warnings
 
 # Compile; --locked refuses to rewrite a stale Cargo.lock.
 compile:
     cargo build --locked
+    cargo build --locked --all-features
 
 # Run the test suite (proptest oracle, exhaustive small-range checks, doctests).
 test:
-    cargo test --all --locked
+    cargo test --all --locked --all-features
 
 # Build for a bare-metal target: fails if anything pulls in std.
 no-std:
     rustup target add {{ no_std_target }}
     cargo build --locked --target {{ no_std_target }}
+    cargo build --locked --all-features --target {{ no_std_target }}
 
 # Panic-freedom: checks/no-panic calls every public operation and links for
 # the bare-metal target only if no panic path is left in them, at the default
@@ -63,7 +66,16 @@ no-panic:
         echo "no-panic: the build with a deliberate panic linked: the check cannot fail" >&2
         exit 1
     fi
-    echo "no-panic: no panic path in the public operations."
+    # The float conversions are built from the bits: no routine of the
+    # soft-float library may be linked, even with the `float` feature on.
+    soft="$(readelf -Ws "target/{{ no_std_target }}/release/no-panic" \
+        | grep -E '__aeabi_[fd]|__aeabi_u?[il]2[fd]|__(add|sub|mul|div|fix|float|extend|trunc)[a-z]*[sd]f' || true)"
+    if [ -n "$soft" ]; then
+        echo "no-panic: floating-point routines are linked:" >&2
+        echo "$soft" >&2
+        exit 1
+    fi
+    echo "no-panic: no panic path in the public operations, and no floating-point routine."
 
 # Instruction counts: checks/insn-count runs each operation on 64 fixed
 # inputs for the bare-metal target, under qemu-arm, which logs every
@@ -93,7 +105,7 @@ insn-count-check:
 
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
-    cargo kani
+    cargo kani --all-features
 
 # Mutation testing: every mutant of src/ must be caught by the tests
 # (needs cargo-mutants).

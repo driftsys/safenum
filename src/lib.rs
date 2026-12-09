@@ -72,6 +72,8 @@ mod dec;
 mod dec64;
 mod exp;
 mod filter;
+#[cfg(feature = "float")]
+mod float;
 mod fx;
 mod fx64;
 mod int128;
