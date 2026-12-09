@@ -227,9 +227,14 @@ const fn interval(
 
 /// `sin(x)` or `cos(x)` in steps of the format, with the arguments of
 /// [`interval`].
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a sine or a cosine in steps of the format is at most the scale, itself below 2^31"
+)]
 const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: Rounding) -> i32 {
     if raw == 0 {
-        return if cosine { scale as i32 } else { 0 };
+        // The scale is at most 2^30 or 10^9.
+        return if cosine { scale.cast_signed() } else { 0 };
     }
     let (negative, (low, mid, high)) = interval(raw, shift, c, scale, cosine);
     // The magnitude, rounded the other way for a negative result.
@@ -265,7 +270,10 @@ pub(crate) const fn dec_sin_cos(raw: i32, d: usize, cosine: bool, mode: Rounding
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 mod tests {
     use super::*;
     use crate::big::{Big, FRAC, pi, recip_real, round_at, sin_cos_ref};

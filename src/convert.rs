@@ -3,6 +3,10 @@ use crate::wide::U128;
 
 /// Saturate an `i64` into the `i32` range.
 #[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the cast is in the branch where x is within the range of i32"
+)]
 pub(crate) const fn sat_i32(x: i64) -> i32 {
     if x > i32::MAX as i64 {
         i32::MAX
@@ -17,6 +21,17 @@ pub(crate) const fn sat_i32(x: i64) -> i32 {
 #[inline]
 pub(crate) const fn fits_i32(x: i64) -> bool {
     x >= i32::MIN as i64 && x <= i32::MAX as i64
+}
+
+/// `x` as an `i32`, or `None` if it does not fit: the one place where an
+/// `i64` is narrowed.
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the cast follows the test that x fits"
+)]
+pub(crate) const fn to_i32(x: i64) -> Option<i32> {
+    if fits_i32(x) { Some(x as i32) } else { None }
 }
 
 /// Divide `num` by `den`, rounding the exact quotient according to `mode`.
@@ -187,8 +202,14 @@ pub(crate) struct Reciprocal {
 
 /// First approximations of a reciprocal, by the top nine bits of the
 /// divisor: `floor((2^19 - 3 * 2^8) / d9)` for `d9` from 256 to 511.
-// A constant: an index out of range would stop the build.
-#[allow(clippy::indexing_slicing)]
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a constant: an index out of range would stop the build"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "i < 256, and the quotient is at most (2^19 - 768) / 256 < 2^11"
+)]
 const RECIP_SEED: [u16; 256] = {
     let mut t = [0u16; 256];
     let mut i = 0;
@@ -202,6 +223,10 @@ const RECIP_SEED: [u16; 256] = {
 impl Reciprocal {
     /// For a divisor known when the program is compiled, by one 128-bit
     /// division. Precondition: `d >= 1`, checked by [`Divisor::new`].
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the quotient is in [2^64, 2^65): its low half is the reciprocal, by definition"
+    )]
     pub(crate) const fn exact(d: u64) -> Self {
         let shift = d.leading_zeros();
         let norm = d << shift;
@@ -264,6 +289,10 @@ impl Reciprocal {
 impl Divisor {
     /// The multiplier for `d`. Precondition: `1 <= d <= 2^63`; evaluated in
     /// a constant, where a `d` out of that range stops the build.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "m is in [2^64, 2^65): its low half is m - 2^64, the part that is kept"
+    )]
     pub(crate) const fn new(d: u64) -> Self {
         assert!(d >= 1 && d <= 1 << 63, "Divisor: out of range");
         // The bits of d - 1: zero for d = 1.
@@ -343,6 +372,10 @@ impl Reciprocal {
     /// `(floor(n / d), n mod d)` for a 128-bit `n`, by two digits of long
     /// division, for every `n`.
     #[inline(always)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the two casts take the high and the low limb of n"
+    )]
     pub(crate) const fn div_rem_wide(self, n: u128) -> (u128, u64) {
         let (hi, lo) = ((n >> 64) as u64, n as u64);
         // n * 2^shift, on three limbs. The complement of the shift is
@@ -426,9 +459,10 @@ const fn div_round_wide_recip(n: i128, by: Reciprocal, mode: Rounding) -> i128 {
         q
     };
     if negative {
-        (mag as i128).wrapping_neg()
+        // mag <= 2^127: the bits of -mag, with 2^127 for i128::MIN.
+        mag.cast_signed().wrapping_neg()
     } else {
-        mag as i128
+        mag.cast_signed()
     }
 }
 
@@ -460,9 +494,10 @@ pub(crate) const fn div_round_by_mul(n: i64, by: Divisor, mode: Rounding) -> i64
     // q <= 2^63, reached only for i64::MIN by one, which no rounding moves.
     let mag = round_magnitude(q, r, by.d, negative, mode);
     if negative {
-        (mag as i64).wrapping_neg()
+        // mag <= 2^63: the bits of -mag, with 2^63 for i64::MIN.
+        mag.cast_signed().wrapping_neg()
     } else {
-        mag as i64
+        mag.cast_signed()
     }
 }
 
@@ -509,7 +544,7 @@ const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
         // mag <= 2^63: 0 - mag is representable.
         0i64.checked_sub_unsigned(mag)
     } else if mag <= i64::MAX as u64 {
-        Some(mag as i64)
+        Some(mag.cast_signed())
     } else {
         None // i64::MIN / -1
     }
@@ -620,6 +655,10 @@ pub(crate) const fn at<T: Copy>(xs: &[T], i: usize) -> Option<T> {
 /// `y1`, so it always fits.
 ///
 /// The product `|y1 - y0| * num` is below `2^64` and is held unsigned.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the result lies between y0 and y1, two i32"
+)]
 pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rounding) -> i32 {
     let dy = y1 as i64 - y0 as i64;
     let den = den as u64;
@@ -631,9 +670,11 @@ pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rou
     // The exact value is base + rem / den with 0 <= rem < den: for a falling
     // slope the floor of -m / den is -q - 1 when r != 0, and rem = den - r.
     let (base, rem) = if dy >= 0 || r == 0 {
-        (y0 as i64 + if dy >= 0 { q as i64 } else { -(q as i64) }, r)
+        // q <= |dy| < 2^32: it keeps its value as an i64.
+        let step = q.cast_signed();
+        (y0 as i64 + if dy >= 0 { step } else { -step }, r)
     } else {
-        (y0 as i64 - q as i64 - 1, den - r)
+        (y0 as i64 - q.cast_signed() - 1, den - r)
     };
     if rem == 0 {
         return base as i32;

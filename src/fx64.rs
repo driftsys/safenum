@@ -152,14 +152,10 @@ impl<const F: u32> Fx64<F> {
         }
         // |a * 2^F| <= 2^125. A negative divisor negates both terms: the
         // same rational, over a positive integer.
-        let (num, den) = ((self.0 as i128) << F, rhs.0 as i128);
-        let (num, den) = if den.is_negative() {
-            (-num, -den)
-        } else {
-            (num, den)
-        };
-        // 0 < den <= 2^63: it fits a u64.
-        Some(div_round_wide_run(num, den as u64, mode))
+        let num = (self.0 as i128) << F;
+        let num = if rhs.0.is_negative() { -num } else { num };
+        // The divisor is |rhs|, at most 2^63: the magnitude of the i64.
+        Some(div_round_wide_run(num, rhs.0.unsigned_abs(), mode))
     }
 
     /// Quotient rounded once per `mode`; `None` for a zero divisor or a
@@ -236,11 +232,7 @@ impl<const F: u32> Fx64<F> {
     /// ```
     #[inline]
     pub const fn checked_to_fx32(self) -> Option<Fx32<F>> {
-        if self.0 >= i32::MIN as i64 && self.0 <= i32::MAX as i64 {
-            Some(Fx32::from_raw(self.0 as i32))
-        } else {
-            None
-        }
+        Fx32::from_wide(self.0)
     }
 
     /// The exact numerator of the decimal conversion, rounded per `mode`,

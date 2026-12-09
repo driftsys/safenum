@@ -4,7 +4,7 @@
 //! division. See `docs/math/atan.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, fits_i32};
+use crate::convert::{at, div_nz, to_i32};
 use crate::pow::{Scale, dec_scale, fx_scale};
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
@@ -204,9 +204,9 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         }
     };
     // At most pi * 2^30 steps.
-    let r = picked.shr_round(62, mode).lo as i64;
+    let r = picked.shr_round(62, mode).lo.cast_signed();
     let r = if negative { -r } else { r };
-    if fits_i32(r) { Some(r as i32) } else { None }
+    to_i32(r)
 }
 
 /// `atan2(y, x)` for two raw values of `Fx32<F>`, as a raw value of the
@@ -224,7 +224,10 @@ pub(crate) const fn dec_atan2(y: i32, x: i32, d: usize, mode: Rounding) -> Optio
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 mod tests {
     use super::*;
     use crate::big::{Big, FRAC, atan_ratio, atan2_ref, pi, round_at};

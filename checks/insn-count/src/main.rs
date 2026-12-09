@@ -79,7 +79,11 @@ fn inputs() -> [(i32, i32); INPUTS] {
 macro_rules! operations {
     ($($name:ident: |$a:ident, $b:ident| $body:expr;)*) => {
         $(
+            // Its own section: two operations that compile to the same
+            // code are then not merged into one function, which would lose
+            // a row of the table.
             #[unsafe(no_mangle)]
+            #[unsafe(link_section = concat!(".text.op.", stringify!($name)))]
             #[inline(never)]
             pub extern "C" fn $name(pairs: &[(i32, i32); INPUTS]) {
                 for &($a, $b) in pairs {
