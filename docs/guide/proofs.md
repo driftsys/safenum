@@ -230,6 +230,25 @@ that takes a mode.
 | `dec64_lerp_small`             | `Dec64<4>` with a `Dec64<2>` weight                                                                     | 16-bit ends, all `i64` weights                                                        | the same                                                                                                                                                                                                                                   |
 | `interp64_total`               | `Fx64<8>` to `Fx64<40>`                                                                                 | all tables of up to 4 entries of 8-bit values, sorted or not, and all 8-bit abscissas | no panic, no out-of-bounds access; a result is a table value or lies between two adjacent ones that bracket the abscissa                                                                                                                   |
 
+### Floating point (feature `float`)
+
+The conversions of [the reference page](../reference/float.md). Kani reasons on
+the bits of a float exactly, so the harnesses compare with the processor's own
+operations where those are correctly rounded.
+
+| Harness                  | Inputs                         | Property                                                                           |
+| ------------------------ | ------------------------------ | ---------------------------------------------------------------------------------- |
+| `fx24_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `fx24_from_f32_total`    | all `f32` bits                 | the same                                                                           |
+| `fx24_from_f64_value`    | all `f64` between -128 and 127 | `Floor` and `Ceil` bracket the float scaled by \\( 2^{24} \\); each mode gives one |
+| `fx24_f64_round_trip`    | all `i32`                      | `Fx32<24>` to `f64` and back returns the value, in every mode                      |
+| `fx0_to_f32_is_the_cast` | all `i32`                      | nearest-even equals the processor's conversion; directed modes bracket it          |
+| `dec2_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `dec2_to_f64_small`      | all `i16`                      | finite, of the sign of the value, every mode between `Floor` and `Ceil`            |
+
+The decimal conversion to a float divides 128 bits by the scale: its value is
+proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
+
 ## Where the proofs stop
 
 | Not proved                                                                                                                                                                                                                                        | Established by                                                                                                                                                                                                   |
