@@ -263,3 +263,10 @@ just kani
 ```
 
 A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
+
+CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
+`just kani-shard 3 4`: the harnesses are taken in the order of their names and
+dealt out in turn, so the four parts together are `just kani`. The time of a
+proof is not stable: the same harness on the same code has taken from seven
+minutes to over an hour on different runners. A part that is cut by its time
+limit on a harness the change did not touch is run again.
