@@ -147,6 +147,15 @@ jobs:
       - run: just no-std
       # The same target: no panic path in the public operations.
       - run: just no-panic
+      # The same target again: the instructions each operation executes,
+      # compared with the recorded table.
+      - name: install qemu-arm
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+          qemu-arm --version
+      - run: just insn-count-check
 
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:

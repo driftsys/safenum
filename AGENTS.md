@@ -50,6 +50,8 @@ just            # list recipes
 just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
 just no-panic   # link check: no panic path in the public operations (part of `just build`)
+just insn-count # instructions each operation executes on the target (needs qemu-arm)
+just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)
