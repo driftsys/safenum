@@ -125,6 +125,10 @@ impl<const D: u32> Dec64<D> {
 
     /// The exact product rounded to `D` digits, before the range check.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both factors are i64 values: |a * b| <= 2^126, exact in i128"
+    )]
     const fn mul_wide(self, rhs: Self, mode: Rounding) -> i128 {
         // |a * b| <= 2^126: exact in i128.
         div_round_wide_by((self.0 as i128) * (rhs.0 as i128), Self::BY_SCALE, mode)
@@ -147,6 +151,10 @@ impl<const D: u32> Dec64<D> {
 
     /// The rounded quotient before the range check; `None` for a zero
     /// divisor.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a| <= 2^63 and SCALE <= 10^18: the product is below 2^123, and so is its opposite"
+    )]
     const fn div_wide(self, rhs: Self, mode: Rounding) -> Option<i128> {
         if rhs.0 == 0 {
             return None;
@@ -275,6 +283,10 @@ impl<const D: u32> Dec64<D> {
     /// assert_eq!(Dec64::<3>::parse("0.0001"), Err(ParseDecError::TooManyDigits));
     /// assert_eq!(Dec64::<0>::parse("9223372036854775808"), Err(ParseDecError::OutOfRange));
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "mag <= 2^63 + 1 before each digit, a value in 0..=9, is added: below 2^67; frac_digits <= D <= 18 after the test above, so the padded value is below 2^124"
+    )]
     pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
         let () = Self::SCALE_OK;
         // Magnitudes above 2^63 never fit; the accumulator stops there so
@@ -354,6 +366,10 @@ impl<const D: u32> core::str::FromStr for Dec64<D> {
 /// digits. Formatter flags are ignored. [`Dec64::parse`] reads it back to
 /// the same value.
 impl<const D: u32> fmt::Display for Dec64<D> {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the scale is 10^D, at least 1: not zero, and the operands are unsigned"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs();
         let scale = Self::SCALE.cast_unsigned();

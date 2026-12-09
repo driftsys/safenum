@@ -122,6 +122,10 @@ impl<const F: u32> Fx64<F> {
     /// The exact product rounded to `F` fractional bits, before the range
     /// check.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both factors are i64 values: |a * b| <= 2^126, exact in i128"
+    )]
     const fn mul_wide(self, rhs: Self, mode: Rounding) -> i128 {
         let () = Self::SCALE_OK;
         // |a * b| <= 2^126: exact in i128.
@@ -145,6 +149,10 @@ impl<const F: u32> Fx64<F> {
 
     /// The rounded quotient before the range check; `None` for a zero
     /// divisor.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|num| <= 2^63 * 2^62 = 2^125: its opposite fits"
+    )]
     const fn div_wide(self, rhs: Self, mode: Rounding) -> Option<i128> {
         let () = Self::SCALE_OK;
         if rhs.0 == 0 {
@@ -207,6 +215,10 @@ impl<const F: u32> Fx64<F> {
 
     /// The same value with `F2` fractional bits: exact towards more bits,
     /// rounded per `mode` towards fewer. `None` if it does not fit.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "each difference is taken in the branch where it is not negative"
+    )]
     pub const fn checked_rescale<const F2: u32>(self, mode: Rounding) -> Option<Fx64<F2>> {
         let () = Self::SCALE_OK;
         let () = Fx64::<F2>::SCALE_OK;
@@ -238,6 +250,10 @@ impl<const F: u32> Fx64<F> {
     /// The exact numerator of the decimal conversion, rounded per `mode`,
     /// before the range check.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|raw| <= 2^63 and the scale 10^D is at most 10^18: the product is below 2^123"
+    )]
     const fn to_dec_wide<const D: u32>(self, mode: Rounding) -> i128 {
         let () = Self::SCALE_OK;
         // |raw| * 10^D <= 2^63 * 10^18 < 2^123.

@@ -38,6 +38,12 @@ Rules that hold for every change:
   right, put `#[expect(clippy::..., reason = "...")]` on the statement, with the
   bound that makes it lossless. An `allow` or `expect` without a `reason` is
   itself denied.
+- No operator that can overflow without its reason, in library code: clippy
+  denies `arithmetic_side_effects`. A function whose `+`, `-`, `*`, `/`, `%` or
+  negation is flagged carries one
+  `#[expect(clippy::arithmetic_side_effects, reason = "...")]` that states the
+  bound of every flagged operation in it, or uses the `checked_`, `saturating_`
+  or `wrapping_` form. A reason that rests on what the callers pass says so.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests

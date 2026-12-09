@@ -135,6 +135,10 @@ impl<const F: u32> Fx32<F> {
     /// The exact product, rounded back to `F` fractional bits per `mode`,
     /// as a wide integer.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a|, |b| <= 2^31: the product is within 2^62"
+    )]
     const fn mul_wide(self, rhs: Self, mode: Rounding) -> i64 {
         let () = Self::SCALE_OK;
         // |a * b| <= 2^62: fits in i64. The exact product has 2F bits.
@@ -176,6 +180,10 @@ impl<const F: u32> Fx32<F> {
     /// `mode`, before the range check. A result outside the `i32` range has
     /// the right sign but not necessarily the right magnitude.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a|, |b| <= 2^31: the product is within 2^62; F and G are at most 30; each difference is taken in the branch where it is not negative"
+    )]
     const fn mul_to_wide<const G: u32, const OUT: u32>(self, rhs: Fx32<G>, mode: Rounding) -> i64 {
         let () = Self::SCALE_OK;
         let () = Fx32::<G>::SCALE_OK;
@@ -240,6 +248,10 @@ impl<const F: u32> Fx32<F> {
     /// `i64::MAX` or `i64::MIN`, by its sign: it is far outside `i32`
     /// either way. Such a value is a marker to range-check or clamp, not a
     /// number to compute with.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "OUT, G and F are at most 30; each difference is taken in the branch where it is not negative"
+    )]
     const fn div_to_wide<const G: u32, const OUT: u32>(
         self,
         rhs: Fx32<G>,
@@ -406,6 +418,10 @@ impl<const F: u32> Fx32<F> {
     /// assert_eq!(three.checked_recip(Rounding::Ceil).unwrap().raw(), 21_846);
     /// assert_eq!(Fx32::<16>::ZERO.checked_recip(Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "SCALE <= 2^30, a constant: its square is at most 2^60"
+    )]
     pub const fn checked_recip(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         // The raw result is 2^(2F) / raw, and 2^(2F) <= 2^60.
@@ -430,6 +446,10 @@ impl<const F: u32> Fx32<F> {
     /// assert_eq!(q(1).checked_hypot(q(1), Rounding::Floor).unwrap().raw(), 92_681);
     /// assert_eq!(Fx32::<16>::MAX.checked_hypot(Fx32::MAX, Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both magnitudes are at most 2^31: each square is at most 2^62 and the sum at most 2^63, in a u64"
+    )]
     pub const fn checked_hypot(self, rhs: Self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         // Each square is at most 2^62: the sum is at most 2^63 and fits u64.
@@ -808,6 +828,10 @@ impl<const F: u32> Fx32<F> {
     /// assert_eq!(y.raw(), 3 << 15); // 1.5
     /// assert_eq!(X::from_raw(1025).checked_interp(&xs, &ys, Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n >= 1 after the test above; lo + bit < 2^(k + 1) with 2^k <= n, a slice length, below half the range of usize; lo is an index below n"
+    )]
     pub const fn checked_interp<const G: u32>(
         self,
         xs: &[Self],
@@ -879,6 +903,10 @@ impl<const F: u32> Fx32<F> {
     /// use safenum::{Fx32, Rounding};
     /// let _ = Fx32::<16>::ONE.checked_rescale::<31>(Rounding::Floor);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "each difference is taken in the branch where it is not negative"
+    )]
     pub const fn checked_rescale<const F2: u32>(self, mode: Rounding) -> Option<Fx32<F2>> {
         let () = Self::SCALE_OK;
         let () = Fx32::<F2>::SCALE_OK;
@@ -894,6 +922,10 @@ impl<const F: u32> Fx32<F> {
     /// The value as a `D`-digit decimal, before the range check:
     /// `round(raw * 10^D / 2^F)`.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|raw| <= 2^31 and the scale 10^D is at most 10^9: the product is below 2^61"
+    )]
     const fn to_dec_wide<const D: u32>(self, mode: Rounding) -> i64 {
         let () = Self::SCALE_OK;
         // |raw| * 10^D <= 2^31 * 10^9 < 2^61.
@@ -959,6 +991,10 @@ impl<const F: u32> Fx32<F> {
     /// use safenum::{Fx32, Rounding};
     /// let _ = Fx32::<16>::ONE.display::<10>(Rounding::Floor);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|raw| <= 2^31 and the scale 10^DIGITS is at most 10^9: the product is below 2^61"
+    )]
     pub const fn display<const DIGITS: u32>(self, mode: Rounding) -> FxDisplay<DIGITS> {
         let () = Self::SCALE_OK;
         // |raw * 10^DIGITS| <= 2^31 * 10^9 < 2^61.
@@ -991,6 +1027,10 @@ impl<const DIGITS: u32> FxDisplay<DIGITS> {
 }
 
 impl<const DIGITS: u32> core::fmt::Display for FxDisplay<DIGITS> {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the scale is 10^DIGITS, at least 1: not zero, and the operands are unsigned"
+    )]
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mag = self.0.unsigned_abs();
         let scale = Self::SCALE.cast_unsigned();

@@ -68,6 +68,10 @@ impl<const F: u32> LowPass<F> {
     }
 
     /// Take one sample and return the new output.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|state| <= 2^31 * 2^shift <= 2^61, shift being at most 30, and the two other terms are i32 values"
+    )]
     pub const fn update(&mut self, x: Fx32<F>) -> Fx32<F> {
         // state <- state - y + x, with y the rounded output: exactly
         // state * (1 - 2^-shift) + x, up to the rounding of y, which is
@@ -166,6 +170,10 @@ impl<const F: u32, const N: usize> MovingAverage<F, N> {
     }
 
     /// Take one sample; the oldest leaves the window once it is full.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "N is in 1..=2^30, checked when the window is built: |sum| <= N * 2^31 <= 2^61 with two i32 terms; len <= N and next < N; N is not zero"
+    )]
     pub fn update(&mut self, x: Fx32<F>) {
         if let Some(slot) = self.window.get_mut(self.next) {
             // Until the window is full no sample leaves it: what the slot
@@ -265,6 +273,10 @@ impl<const F: u32> Integrator<F> {
     }
 
     /// Take one sample: add it to the sum, which stops at the limits.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|sum| <= 2^61, since it stays within the limits, and |x| <= 2^31"
+    )]
     pub fn saturating_update(&mut self, x: Fx32<F>) {
         // |sum| <= 2^61 and |x| <= 2^31: no overflow.
         self.sum = (self.sum + x.raw() as i64).min(self.hi).max(self.lo);
@@ -272,6 +284,10 @@ impl<const F: u32> Integrator<F> {
 
     /// The integral, `sum * dt`, rounded per `mode`. Always within the
     /// limits.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "sum is within lo..=hi, so |sum * step| <= |limit << G| <= 2^61"
+    )]
     pub const fn value(&self, mode: Rounding) -> Fx32<F> {
         // |sum * step| <= |limit << G| <= 2^61, and the quotient is
         // between the limits.

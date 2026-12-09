@@ -75,6 +75,10 @@ impl<const D: u32> Linear<D> {
     /// (nearest modes); beside the ends of the format that value may
     /// itself not fit, and [`Self::checked_decode`] then returns `None`. With a negative factor the raw integer decreases as the
     /// value increases; `mode` still applies to the quotient.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the difference of two i32 is below 2^32 in magnitude; its opposite and that of the factor, an i32, fit"
+    )]
     pub const fn encode(self, value: Dec32<D>, mode: Rounding) -> i64 {
         // |value - offset| < 2^32, exact in i64.
         let num = value.raw() as i64 - self.offset.raw() as i64;

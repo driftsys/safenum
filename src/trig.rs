@@ -97,6 +97,10 @@ pub(crate) const fn sat_sub(a: U128, b: U128) -> U128 {
 
 /// `c[0] - z (c[1] - z (c[2] - ...))` in the units of the coefficients,
 /// for `z` in units of 2^-64. The coefficients must decrease.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "n > 0 in the loop; the coefficients decrease by the precondition, so h <= q and the high half of h * z is below h"
+)]
 pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
     let mut h = 0u64;
     let mut n = c.len();
@@ -115,6 +119,10 @@ pub(crate) const fn poly(c: &[u64], z: u64) -> u64 {
 /// `m * c / 2^160` split into its nearest integer `q` and the rest `g`,
 /// with `|g| <= 1/2`: the integer, whether `g` is negative, and `|g|` in
 /// units of 2^-128.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the high half of a product is at most 2^64 - 2; the parts of each word of g have no bit in common; q < 2^32"
+)]
 pub(crate) const fn reduce(m: u64, c: U128) -> (u64, bool, U128) {
     // The product on three words: t2, t1, t0.
     let high = U128::mul(m, c.hi);
@@ -137,6 +145,10 @@ pub(crate) const fn reduce(m: u64, c: U128) -> (u64, bool, U128) {
 /// interval in units of 2^-62 of a step: its lower end, its best value and
 /// its upper end. `g` is in units of 2^-128, at most 2^127. With `exact`,
 /// the leading term of the sine is `exact` steps, known exactly.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "gs counts the leading zeros of a u64, at most 64; b < 2^96 and delta < 2^98, so the shifted values are below 2^42"
+)]
 pub(crate) const fn magnitude(
     g: U128,
     scale: u32,
@@ -207,6 +219,10 @@ pub(crate) const fn magnitude(
 /// `sin(x)` or `cos(x)` for a non-zero `x = raw / scale`, with `|x| = (a *
 /// 2^shift) * c / 2^160` quarter turns: whether it is negative, and the
 /// interval of its magnitude as [`magnitude`] gives it.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q is below 2^32, as reduce returns it"
+)]
 const fn interval(
     raw: i32,
     shift: u32,
@@ -230,6 +246,10 @@ const fn interval(
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a sine or a cosine in steps of the format is at most the scale, itself below 2^31"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "0 <= r <= scale < 2^31: its opposite fits"
 )]
 const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: Rounding) -> i32 {
     if raw == 0 {
@@ -257,6 +277,10 @@ const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: 
 
 /// `sin(x)` or `cos(x)` for `x = raw / 2^f`, as a raw value of the same
 /// format.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, at most 30"
+)]
 pub(crate) const fn fx_sin_cos(raw: i32, f: u32, cosine: bool, mode: Rounding) -> i32 {
     sin_cos(raw, 32 - f, TWO_OVER_PI, 1 << f, cosine, mode)
 }
