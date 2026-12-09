@@ -4,7 +4,7 @@
 //! the result. See `docs/math/log.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, fits_i32};
+use crate::convert::{at, to_i32};
 use crate::wide::U128;
 
 /// `round(2^32 / (1 + (2i + 1) / 64))` for `i` in `0..32`.
@@ -138,7 +138,10 @@ const LOG_ERR: u64 = 5;
 /// `a * b / 2^62`, truncated towards zero.
 const fn mul62(a: i64, b: i64) -> i64 {
     // |a| < 2^63 and |b| <= 2^56 at every call: the quotient fits.
-    let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs()).shr(62).lo as i64;
+    let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs())
+        .shr(62)
+        .lo
+        .cast_signed();
     // The sign of the product, as 0 or -1: negate by (mag ^ s) - s.
     let s = (a ^ b) >> 63;
     (mag ^ s) - s
@@ -160,7 +163,8 @@ pub(crate) const fn log2_int(a: u32) -> u64 {
         return 0;
     };
     // m * inv = 1 + r exactly, with |r| < 1/64: r * 2^62.
-    let r = (m as u64 * inv as u64) as i64 - (1 << 62);
+    // The product is (1 + r) * 2^62, below 2^63.
+    let r = (m as u64 * inv as u64).cast_signed() - (1 << 62);
     // log2(1 + r) = r * (q1 + r * (q2 + ...)), by Horner's rule.
     let mut h = 0i64;
     let mut n = LOG2_POLY.len();
@@ -173,7 +177,8 @@ pub(crate) const fn log2_int(a: u32) -> u64 {
     }
     // log2(m) = -log2(inv) + log2(1 + r), in (0, 1): never negative, since
     // m >= 1 + 2^-30 here.
-    let frac = (table as i64 + mul62(h, r)) as u64;
+    // The table entry is below 2^62 and the sum is positive.
+    let frac = (table.cast_signed() + mul62(h, r)).cast_unsigned();
     ((e as u64) << 59) + (frac >> 3)
 }
 
@@ -267,7 +272,8 @@ pub(crate) const fn log_round(
         _ => (neg, wide.shr_round(n, mode)),
     };
     // The shift is at least 92 bits: the magnitude is below 2^36.
-    exact(if neg { -(mag.lo as i64) } else { mag.lo as i64 })
+    let mag = mag.lo.cast_signed();
+    exact(if neg { -mag } else { mag })
 }
 
 /// `k` when `v = 10^k`, for `v` positive.
@@ -280,7 +286,7 @@ const fn power_of_ten(v: u32) -> Option<u32> {
 
 /// An exact result, when it fits.
 const fn exact(v: i64) -> Option<i32> {
-    if fits_i32(v) { Some(v as i32) } else { None }
+    to_i32(v)
 }
 
 /// `log2(x)` for `x = raw / 2^f`, as a raw value of the same format.
@@ -288,7 +294,7 @@ pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw <= 0 {
         return None;
     }
-    let a = raw as u32;
+    let a = raw.unsigned_abs();
     if a.is_power_of_two() {
         // 2^(e - f): the integer e - f.
         // The exponent of a power of two is its count of trailing zeros.
@@ -307,7 +313,7 @@ pub(crate) const fn fx_ln(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
         return Some(0);
     }
     let (mant, shift) = LN_2_POW10[0];
-    log_scaled(raw as u32, (f as u64) << 59, mant, shift - f, mode)
+    log_scaled(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode)
 }
 
 /// `log10(x)` for `x = raw / 2^f`.
@@ -317,12 +323,12 @@ pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     }
     if raw & ((1 << f) - 1) == 0 {
         // An integer: exact when it is a power of ten.
-        if let Some(k) = power_of_ten((raw >> f) as u32) {
+        if let Some(k) = power_of_ten((raw >> f).unsigned_abs()) {
             return exact((k as i64) << f);
         }
     }
     let (mant, shift) = LOG10_2_POW10[0];
-    log_scaled(raw as u32, (f as u64) << 59, mant, shift - f, mode)
+    log_scaled(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode)
 }
 
 /// `log2(x)` for `x = raw / 10^d`.
@@ -335,7 +341,7 @@ pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
     if raw <= 0 {
         return None;
     }
-    let a = raw as u32;
+    let a = raw.unsigned_abs();
     // x = 2^k: exact. Upward, raw = 2^k * 10^d; downward, raw * 2^k =
     // 10^d (then k <= d, since 2^k divides 10^d).
     if a >= scale {
@@ -365,10 +371,10 @@ pub(crate) const fn dec_ln(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     if raw <= 0 {
         return None;
     }
-    if raw as u32 == scale {
+    if raw.unsigned_abs() == scale {
         return Some(0);
     }
-    log_scaled(raw as u32, off, mant, shift, mode)
+    log_scaled(raw.unsigned_abs(), off, mant, shift, mode)
 }
 
 /// `log10(x)` for `x = raw / 10^d`.
@@ -382,14 +388,18 @@ pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
         return None;
     }
     // raw = 10^k: the integer k - d.
-    if let Some(k) = power_of_ten(raw as u32) {
-        return exact((k as i64 - d as i64) * scale as i64);
+    if let Some(k) = power_of_ten(raw.unsigned_abs()) {
+        // k and d are at most 9.
+        return exact((k.cast_signed() as i64 - d.cast_signed() as i64) * scale as i64);
     }
-    log_scaled(raw as u32, off, mant, shift, mode)
+    log_scaled(raw.unsigned_abs(), off, mant, shift, mode)
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 mod tests {
     use super::*;
     use crate::big::{Base, Big, FRAC, inv_ln, ln_int, ln2, ln10, round_at};

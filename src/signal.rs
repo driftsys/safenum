@@ -1,10 +1,7 @@
 //! Signals carried as raw integers: the linear coding `value = raw * factor
 //! + offset`, and the validity of what was received.
 
-use crate::{
-    Dec32, Rounding,
-    convert::{div_round_pos, fits_i32},
-};
+use crate::{Dec32, Rounding, convert::div_round_pos};
 
 /// A linear coding between a raw integer and a decimal value:
 /// `value = raw * factor + offset`.
@@ -65,11 +62,7 @@ impl<const D: u32> Linear<D> {
         let Some(value) = scaled.checked_add(self.offset.raw() as i64) else {
             return None;
         };
-        if fits_i32(value) {
-            Some(Dec32::from_raw(value as i32))
-        } else {
-            None
-        }
+        Dec32::from_wide(value)
     }
 
     /// The raw integer whose value is nearest to `value` in the sense of

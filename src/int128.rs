@@ -61,6 +61,10 @@ pub(crate) const fn shr_round_wide(n: i128, k: u32, mode: Rounding) -> i128 {
 
 /// `x` as an `i64`, or `None` if it does not fit.
 #[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the cast follows the test that x fits"
+)]
 pub(crate) const fn fit_i64(x: i128) -> Option<i64> {
     if x >= i64::MIN as i128 && x <= i64::MAX as i128 {
         Some(x as i64)

@@ -4,7 +4,7 @@
 //! `docs/math/pow.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, div_round_pos, fits_i32};
+use crate::convert::{at, div_nz, div_round_pos, to_i32};
 use crate::exp::{exp2_magnitude, exp2_round};
 use crate::log::LOG2_INV;
 use crate::wide::U128;
@@ -633,7 +633,14 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
     // of 2^-62.
     let p1 = m as u64 * inv1 as u64;
     // Second reduction, by j = round(r1 * 2^11) in -32..=32.
-    let j = (((p1 as i64 - (1 << 62) + (1 << 50)) >> 51) + 32) as usize;
+    // p1 is (1 + r1) * 2^62, below 2^63.
+    let j = ((p1.cast_signed() - (1 << 62) + (1 << 50)) >> 51) + 32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "|r1| < 2^56 gives a rounded quotient in -32..=32: j is in 0..=64"
+    )]
+    let j = j as usize;
     let (Some(inv2), Some(t2)) = (at(&WIDE_INV2, j), at(&WIDE_TABLE2, j)) else {
         return int;
     };
@@ -732,10 +739,15 @@ pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
     ) else {
         return None;
     };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "d has just indexed tables of ten entries"
+    )]
+    let digits = d as u32;
     Some(Scale {
         value,
-        twos: d as u32,
-        fives: d as u32,
+        twos: digits,
+        fives: digits,
         log,
         bits,
         recip,
@@ -774,7 +786,8 @@ pub(crate) const fn exponent(l: U128, m: u64, negate: bool) -> (i64, u64) {
     let (int, frac) = if top >> 30 != 0 {
         (256, 0)
     } else {
-        ((top >> 22) as i64, (top << 42) + (mid >> 22))
+        // top < 2^30 in this branch.
+        ((top >> 22).cast_signed(), (top << 42) + (mid >> 22))
     };
     if negate {
         // -(int + frac) = -(int + 1) + (1 - frac), with 1 - frac taken one
@@ -824,7 +837,15 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     // |y| = e / b in lowest terms.
     let ya = exp.unsigned_abs() as u64;
     let g = common(ya, scale);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a quotient of the scale, a u32, by g >= 1"
+    )]
     let b = div_nz(scale.value as u64, g) as u32;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a quotient of |exp| <= 2^31 by g >= 1"
+    )]
     let e = div_nz(ya, g) as u32;
     if b == 1 {
         // An integer exponent, zero included: |exp| = e * scale.
@@ -833,7 +854,11 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         } else {
             e as i64
         };
-        return powi(raw, n as i32, scale, mode);
+        // |n| <= |exp|, an i32: the conversion cannot fail.
+        let Some(n) = to_i32(n) else {
+            return None;
+        };
+        return powi(raw, n, scale, mode);
     }
     let positive = exp.is_positive();
     if raw == 0 {
@@ -845,7 +870,7 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     }
     // x = p / q in lowest terms. x^y is rational only when p and q are
     // b-th powers, and is then (s / t)^(+-e).
-    let a = raw as u32;
+    let a = raw.unsigned_abs();
     let g = common(a as u64, scale);
     let (p, q) = (div_nz(a as u64, g), div_nz(scale.value as u64, g));
     if let (Some(s), Some(t)) = (root(p, b), root(q, b)) {
@@ -868,7 +893,8 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
 const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     if n == 0 {
         // x^0 = 1, for zero too.
-        return Some(scale.value as i32);
+        // The scale is at most 10^9.
+        return Some(scale.value.cast_signed());
     }
     let positive = n.is_positive();
     if raw == 0 {
@@ -901,12 +927,8 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let Some(magnitude) = exp2_magnitude(k, frac, scale.value, false, mode) else {
         return None;
     };
-    let r = if negative {
-        -(magnitude as i64)
-    } else {
-        magnitude as i64
-    };
-    if fits_i32(r) { Some(r as i32) } else { None }
+    let magnitude = magnitude.cast_signed();
+    to_i32(if negative { -magnitude } else { magnitude })
 }
 
 /// `scale * (u / v)^e` rounded per `mode`, when it is a fraction of two
@@ -937,9 +959,12 @@ pub(crate) const fn powi_exact(
     if (num | den) >> 63 != 0 {
         return None;
     }
-    let num = if negative { -(num as i64) } else { num as i64 };
-    let r = div_round_pos(num, den as i64, mode);
-    Some(if fits_i32(r) { Some(r as i32) } else { None })
+    let num = if negative {
+        -num.cast_signed()
+    } else {
+        num.cast_signed()
+    };
+    Some(to_i32(div_round_pos(num, den.cast_signed(), mode)))
 }
 
 /// `x^n` for `x = raw / 2^f`, as a raw value of the same format.
@@ -969,7 +994,10 @@ pub(crate) const fn dec_pow(raw: i32, exp: i32, d: usize, mode: Rounding) -> Opt
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 mod tests {
     use super::*;
     use crate::big::{Base, Big, FRAC, inv_ln, ln_int, ln10, round_at};

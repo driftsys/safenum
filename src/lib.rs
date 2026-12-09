@@ -49,7 +49,18 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::allow_attributes_without_reason
+)]
+// A cast that can lose value needs its reason, in the library. The tests
+// and the proof harnesses build their values with plain casts.
+#![cfg_attr(
+    not(any(test, kani)),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap
+    )
 )]
 
 mod atan;
@@ -87,7 +98,10 @@ extern crate std;
 /// The high-precision reference of the integration tests, shared with the
 /// unit tests of the kernels.
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 #[path = "../tests/common/big.rs"]
 mod big;
 

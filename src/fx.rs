@@ -1,7 +1,7 @@
 use crate::{
     Dec32, Rounding,
     atan::fx_atan2,
-    convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round},
+    convert::{at, div_round, fits_i32, interp_round, sat_i32, shr_round, sqrt_round, to_i32},
     exp::{fx_exp, fx_exp2, fx_exp10},
     log::{fx_ln, fx_log2, fx_log10},
     pow::{fx_pow, fx_powi},
@@ -37,7 +37,21 @@ impl<const F: u32> Fx32<F> {
     /// The value 0.
     pub const ZERO: Self = Self::from_raw(0);
     /// The value 1 (`2^F` always fits in an `i32` for `F <= 30`).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "SCALE is 2^F <= 2^30, for F <= 30"
+    )]
     pub const ONE: Self = Self::from_raw(Self::SCALE as i32);
+
+    /// The value of raw integer `wide`, or `None` if it does not fit 32 bits.
+    #[inline]
+    pub(crate) const fn from_wide(wide: i64) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match to_i32(wide) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
     /// The smallest value, `-2^(31-F)`.
     pub const MIN: Self = Self::from_raw(i32::MIN);
     /// The largest value, `2^(31-F) - 2^-F`.
@@ -67,11 +81,7 @@ impl<const F: u32> Fx32<F> {
         let () = Self::SCALE_OK;
         // |int| <= 2^31 and F <= 30: the shift stays within 2^61.
         let wide = (int as i64) << F;
-        if fits_i32(wide) {
-            Some(Self(wide as i32))
-        } else {
-            None
-        }
+        Self::from_wide(wide)
     }
 
     /// Exact sum, or `None` on overflow.
@@ -141,11 +151,7 @@ impl<const F: u32> Fx32<F> {
     #[inline]
     pub const fn checked_mul(self, rhs: Self, mode: Rounding) -> Option<Self> {
         let wide = self.mul_wide(rhs, mode);
-        if fits_i32(wide) {
-            Some(Self(wide as i32))
-        } else {
-            None
-        }
+        Self::from_wide(wide)
     }
 
     /// Exact product with an integer, or `None` on overflow.
@@ -161,7 +167,7 @@ impl<const F: u32> Fx32<F> {
     /// the result does not fit (only `MIN / -1`).
     pub const fn checked_div_int(self, k: i32, mode: Rounding) -> Option<Self> {
         match div_round(self.0 as i64, k as i64, mode) {
-            Some(v) if fits_i32(v) => Some(Self(v as i32)),
+            Some(v) => Self::from_wide(v),
             _ => None,
         }
     }
@@ -225,11 +231,7 @@ impl<const F: u32> Fx32<F> {
         mode: Rounding,
     ) -> Option<Fx32<OUT>> {
         let wide = self.mul_to_wide::<G, OUT>(rhs, mode);
-        if fits_i32(wide) {
-            Some(Fx32(wide as i32))
-        } else {
-            None
-        }
+        Fx32::<OUT>::from_wide(wide)
     }
 
     /// The quotient `Fx32<F> / Fx32<G>` rounded per `mode` to `OUT`
@@ -302,7 +304,7 @@ impl<const F: u32> Fx32<F> {
         mode: Rounding,
     ) -> Option<Fx32<OUT>> {
         match self.div_to_wide::<G, OUT>(rhs, mode) {
-            Some(v) if fits_i32(v) => Some(Fx32(v as i32)),
+            Some(v) => Fx32::<OUT>::from_wide(v),
             _ => None,
         }
     }
@@ -387,8 +389,9 @@ impl<const F: u32> Fx32<F> {
             return None;
         }
         // raw < 2^31 and F <= 30: the radicand is below 2^61, its root below
-        // 2^31 even when rounded up.
-        Some(Self(sqrt_round((self.0 as u64) << F, mode) as i32))
+        // 2^31 even when rounded up, so the result always fits.
+        let radicand = (self.0.unsigned_abs() as u64) << F;
+        Self::from_wide(sqrt_round(radicand, mode).cast_signed())
     }
 
     /// The reciprocal `1 / self`, correctly rounded per `mode`. `None` for
@@ -407,7 +410,7 @@ impl<const F: u32> Fx32<F> {
         let () = Self::SCALE_OK;
         // The raw result is 2^(2F) / raw, and 2^(2F) <= 2^60.
         match div_round(Self::SCALE * Self::SCALE, self.0 as i64, mode) {
-            Some(v) if fits_i32(v) => Some(Self(v as i32)),
+            Some(v) => Self::from_wide(v),
             _ => None,
         }
     }
@@ -436,11 +439,8 @@ impl<const F: u32> Fx32<F> {
             (rhs.0 as i64).unsigned_abs(),
         );
         let r = sqrt_round(a * a + b * b, mode);
-        if r <= i32::MAX as u64 {
-            Some(Self(r as i32))
-        } else {
-            None
-        }
+        // r < 2^32: it keeps its value as an i64.
+        Self::from_wide(r.cast_signed())
     }
 
     /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
@@ -771,8 +771,15 @@ impl<const F: u32> Fx32<F> {
         if t.0 < 0 || t.0 as i64 > Fx32::<T>::SCALE {
             return None;
         }
-        let den = Fx32::<T>::SCALE as u32;
-        Some(Self(interp_round(self.0, to.0, t.0 as u32, den, mode)))
+        // 0 <= t <= 1: both are their own magnitude.
+        let den = Fx32::<T>::ONE.0.unsigned_abs();
+        Some(Self(interp_round(
+            self.0,
+            to.0,
+            t.0.unsigned_abs(),
+            den,
+            mode,
+        )))
     }
 
     /// Piecewise-linear table lookup: the value at `self` of the function
@@ -847,8 +854,9 @@ impl<const F: u32> Fx32<F> {
         let (Some(x1), Some(y1)) = (at(xs, lo + 1), at(ys, lo + 1)) else {
             return None;
         };
-        let den = (x1.0 as i64 - x0.0 as i64) as u32;
-        let num = (self.0 as i64 - x0.0 as i64) as u32;
+        // x0 <= self < x1: both differences are distances, below 2^32.
+        let den = x1.0.abs_diff(x0.0);
+        let num = self.0.abs_diff(x0.0);
         Some(Fx32(interp_round(y0.0, y1.0, num, den, mode)))
     }
 
@@ -880,11 +888,7 @@ impl<const F: u32> Fx32<F> {
         } else {
             shr_round(self.0 as i64, F - F2, mode)
         };
-        if fits_i32(wide) {
-            Some(Fx32(wide as i32))
-        } else {
-            None
-        }
+        Fx32::<F2>::from_wide(wide)
     }
 
     /// The value as a `D`-digit decimal, before the range check:
@@ -927,11 +931,7 @@ impl<const F: u32> Fx32<F> {
     /// ```
     pub const fn checked_to_dec<const D: u32>(self, mode: Rounding) -> Option<Dec32<D>> {
         let wide = self.to_dec_wide::<D>(mode);
-        if fits_i32(wide) {
-            Some(Dec32(wide as i32))
-        } else {
-            None
-        }
+        Dec32::<D>::from_wide(wide)
     }
 
     /// The value rounded per `mode` to `DIGITS` decimal digits, ready to
@@ -993,7 +993,7 @@ impl<const DIGITS: u32> FxDisplay<DIGITS> {
 impl<const DIGITS: u32> core::fmt::Display for FxDisplay<DIGITS> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mag = self.0.unsigned_abs();
-        let scale = Self::SCALE as u64;
+        let scale = Self::SCALE.cast_unsigned();
         let (int, frac) = (mag / scale, mag % scale);
         let sign = if self.0 < 0 { "-" } else { "" };
         if DIGITS == 0 {

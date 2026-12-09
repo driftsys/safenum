@@ -30,6 +30,14 @@ Rules that hold for every change:
   no-panic` fails on a `/`, `%`, `ilog` or index whose operand the
   compiler cannot see is valid. Use the checked form, `div_nz` or `at` from
   `src/convert.rs`, and add a new public operation to `checks/no-panic`.
+- No cast that can lose value without its reason, in library code: clippy denies
+  `cast_possible_truncation`, `cast_sign_loss` and `cast_possible_wrap`. Narrow
+  with `to_i32` (`src/convert.rs`) or a type's `from_wide`, which test the
+  range; reinterpret a sign with `cast_signed` or `cast_unsigned`, or take
+  `unsigned_abs` of a value known not to be negative; where a plain `as` is
+  right, put `#[expect(clippy::..., reason = "...")]` on the statement, with the
+  bound that makes it lossless. An `allow` or `expect` without a `reason` is
+  itself denied.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests
@@ -52,6 +60,7 @@ just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
 just test-32    # the test suite on 32-bit x86, natively (needs gcc-multilib)
 just test-be    # the test suite on big-endian s390x, under qemu (needs the s390x cross toolchain)
+just msrv       # build and test with the oldest supported compiler (Cargo.toml rust-version)
 just no-panic   # link check: no panic path in the public operations (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
