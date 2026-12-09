@@ -75,6 +75,7 @@ just no-panic   # link check: no panic path in the public operations (part of `j
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)
+just kani-shard 0 4  # one part of them, as CI runs them side by side (needs jq)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)
 just book       # build the book into target/book (needs mdbook)
@@ -84,9 +85,10 @@ just release    # git-std bump (changelog + tag) on a clean, CI-green main
 
 CI (`.github/workflows/ci.yml`) runs only `just` recipes. On a pull request the
 mutation job tests the mutants of the changed lines only; the full run happens
-on `main`, cut into twelve parallel parts (`just mutants-shard`). CI skips what
-a change cannot affect (`just ci-scope`): add a new file there only if no build,
-test or proof reads it.
+on `main`, cut into twelve parallel parts (`just mutants-shard`). The Kani
+harnesses run in four parallel parts (`just kani-shard`). CI skips what a change
+cannot affect (`just ci-scope`): add a new file there only if no build, test or
+proof reads it.
 
 ## Workflow
 
