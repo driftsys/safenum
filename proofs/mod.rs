@@ -1375,6 +1375,15 @@ log_kernel_total! {
     log_kernel_total_28 28, log_kernel_total_29 29, log_kernel_total_30 30, log_kernel_total_31 31,
 }
 
+#[kani::proof]
+#[kani::unwind(12)]
+#[kani::solver(kissat)]
+fn tmp_log_kissat() {
+    let a: u32 = kani::any();
+    kani::assume(a >= 1 && a <= i32::MAX as u32);
+    assert!(log2_int(a) < 31 << 59);
+}
+
 /// The scaling and the rounding of the logarithms never panic, for every
 /// kernel result below 31, every offset below 31, every normalised
 /// constant, every shift the formats use (33 to 65) and every mode. With
