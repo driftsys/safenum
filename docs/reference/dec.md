@@ -3,8 +3,13 @@
 `value = raw * 10^-D`, `raw: i32`, `D <= 9`. A larger `D` is a build error as
 soon as a value is constructed (`from_raw`, a constant, `default`, `parse`, or a
 conversion); the check runs when code is generated, so `cargo check` alone does
-not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
-prints the raw integer (`Dec32(1234)`).
+not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time.
+
+`Debug` names the type with its digits and writes the exact value:
+`Dec32<2>(12.34)`. It has the form of a tuple struct: `{:#?}` spreads it over
+three lines, and the flags reach the value as they reach a field. A failed
+assertion then shows the number, not an integer to divide. (Up to 0.2 the
+derived form was `Dec32(1234)`.)
 
 | Operation                          | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -171,6 +176,17 @@ more digits are exact: there is no rounding inside them.
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
   `parse_reads_display_back`).
+- `Debug`: harness `type_name_total` (the name written before the value, for
+  every `u64` parameter: the name, `<`, the digits, `>`, inside its buffer);
+  unit tests `type_name_is_the_name_and_its_parameters`,
+  `debug_of_a_decimal_is_the_type_and_the_exact_value`,
+  `debug_passes_the_flags_to_the_value` and `debug_of_a_signal_shows_its_values`
+  in `src/text.rs`; oracle tests `debug` of the `Dec32`/`Fx32` pairs (an
+  independent reader gets the raw integer back from the plain and the pretty
+  text); grid tests `grid_dec_ops`, `grid_fx_ops` and `grid_fx_display` (every
+  `D`, every `F`, every `DIGITS`). The panic-freedom check links `{:?}` and
+  `{:#?}` of every type. Limit: the harness proves the name, not the text of the
+  value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
   `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts

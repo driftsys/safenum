@@ -14,6 +14,7 @@ use crate::exp::exp2_magnitude;
 use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
 use crate::log::{log_round, log2_int};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::text::TypeName;
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{
@@ -811,6 +812,30 @@ fn dec_mul_to_0_0_2_exact() {
         Some(p) => assert!(p.raw() as i64 == wide),
         None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
     }
+}
+
+/// The name that `Debug` writes before a value, every `u64` parameter: no
+/// panic and no write outside the buffer; the text is the name, `<`, the
+/// decimal digits of the parameter and `>`, and nothing else. (The bytes
+/// are read before `core::str::from_utf8` checks them: they are ASCII.)
+#[kani::proof]
+#[kani::unwind(21)]
+fn type_name_total() {
+    let param: u64 = kani::any();
+    let name = TypeName::new("Fx32", &[param]);
+    let text = name.as_bytes();
+    let mut digits = 1;
+    let mut rest = param;
+    while rest >= 10 {
+        rest /= 10;
+        digits += 1;
+    }
+    assert!(text.len() == 6 + digits);
+    assert!(text[0] == b'F' && text[3] == b'2' && text[4] == b'<');
+    assert!(text[text.len() - 1] == b'>');
+    // The last digit, and the first one, which is never a zero padding.
+    assert!(text[text.len() - 2] == b'0' + (param % 10) as u8);
+    assert!(text[5] == b'0' + rest as u8);
 }
 
 /// Parsing never panics and never reads out of bounds, for every text of

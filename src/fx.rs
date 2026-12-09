@@ -24,7 +24,7 @@ use crate::{
 /// // F = 31 is out of range.
 /// let _ = safenum::Fx32::<31>::from_raw(1);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Fx32<const F: u32>(pub(crate) i32);
 
 impl<const F: u32> Fx32<F> {

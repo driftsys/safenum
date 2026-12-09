@@ -90,6 +90,35 @@ macro_rules! conversions {
                     prop_assert_eq!(Dec32::<$d>::parse(&x.to_string()), Ok(x));
                 }
 
+                /// `Debug` names the digits and holds the exact value: an
+                /// independent reader gets the raw integer back from it.
+                #[test]
+                fn debug(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    let text = format!("{x:?}");
+                    let value = text
+                        .strip_prefix(concat!("Dec32<", $d, ">("))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(|v| parse_ref(v, $d)), Some(Ok(r as i128)), "{}", text);
+                    let pretty = format!("{x:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Dec32<", $d, ">(\n    "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(|v| parse_ref(v, $d)), Some(Ok(r as i128)), "{}", pretty);
+                    // The raw integer of a binary value, with its format.
+                    let y = Fx32::<$f>::from_raw(r);
+                    let text = format!("{y:?}");
+                    let value = text
+                        .strip_prefix(concat!("Fx32<", $f, ">(raw "))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(str::parse::<i32>), Some(Ok(r)), "{}", text);
+                    let pretty = format!("{y:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Fx32<", $f, ">(\n    raw "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(str::parse::<i32>), Some(Ok(r)), "{}", pretty);
+                }
+
                 #[test]
                 fn to_fx_monotonic(a in raw(), b in raw(), m in mode()) {
                     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };

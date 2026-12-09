@@ -34,7 +34,7 @@ use crate::{
 /// // D = 10 is out of range: 10^10 does not fit the conversions' i64 budget.
 /// let _ = safenum::Dec32::<10>::from_raw(1);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Dec32<const D: u32>(pub(crate) i32);
 
 impl<const D: u32> Dec32<D> {
