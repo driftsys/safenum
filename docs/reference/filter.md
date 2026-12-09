@@ -70,6 +70,18 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 - **Cost**: one addition and two comparisons per sample; one multiplication and
   one shift per reading; two 64-bit divisions in `new`.
 
+## Debug
+
+`Debug` of a filter names the type with its format and shows the state as raw
+integers, in the form of a struct:
+`LowPass<16> { state: 72, shift: 3, mode:
+Floor }`,
+`MovingAverage<24, 3> { window: [-7, 0, 0], sum: -7, len: 1, next: 1
+}`,
+`Integrator<16> { sum: 0, lo: .., hi: .., step: .., step_bits: 30 }`. The fields
+are those of the internal state, which is exact; their names and their number
+are not part of the interface.
+
 ## Checked by
 
 - Harnesses `low_pass_stays_between_its_inputs` (every shift, state, sample and
@@ -87,6 +99,8 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
   samples, are established by the proofs of the book and by the tests, not by
   Kani. The tests check the bound over the whole range for shifts up to 8, and
   for small distances up to a shift of 16.
+- `Debug`: unit test `debug_names_the_format_and_shows_the_state`; the
+  panic-freedom check links `{:?}` and `{:#?}` of the three filters.
 - Unit tests in `src/filter.rs`: `low_pass_shift_range`,
   `low_pass_step_response` (one row per mode, both directions),
   `low_pass_reaches_a_constant_input_and_stays`,

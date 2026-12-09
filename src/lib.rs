@@ -38,7 +38,8 @@
 //! arithmetic and conversions are `checked_*` (return `None`) or
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
-//! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
+//! `Debug` names the format and is exact: `Dec32<2>(12.34)` for a decimal,
+//! `Fx32<24>(raw 8388608)` for a binary value. `Display` on [`Dec32`]
 //! prints the value (`12.34`). A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
@@ -68,6 +69,7 @@
 
 mod atan;
 mod convert;
+mod debug;
 mod dec;
 mod dec64;
 mod exp;

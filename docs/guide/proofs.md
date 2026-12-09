@@ -102,19 +102,20 @@ that takes a mode.
 
 ### Decimal type
 
-| Harness                       | Format                          | Inputs                  | Property                                                                        |
-| ----------------------------- | ------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
-| `dec_add_sub_total`           | `Dec32<2>`                      | all `i32` pairs         | no panic; checked and saturating forms agree                                    |
-| `dec2_from_int_exact`         | `Dec32<2>`                      | all `i32`               | `Some` exactly when it fits, then exact                                         |
-| `dec2_mul_int_exact`          | `Dec32<2>`                      | all `i32` pairs         | `Some` exactly when the product fits                                            |
-| `dec2_div_int_total`          | `Dec32<2>`                      | all `i32` pairs         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound                  |
-| `dec2_round_to_int_bounded`   | `Dec32<2>`                      | all `i32`               | no panic; magnitude at most that of the raw value                               |
-| `dec_rescale_2_4`             | `Dec32<2>`, `<4>`               | all `i32`               | exact when widening; error bound of the mode when narrowing                     |
-| `dec2_mul_to_bound`           | `Dec32<2>`                      | all `i32` pairs         | within one step on the side of the mode; `None` only out of range               |
-| `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>`             | `i32` by `i16`          | `Some` exactly when it fits, then exact                                         |
-| `dec_div_to_total`            | `<0>`/`<9>`, `<9>`/`<0>`, `<2>` | all `i32` pairs         | no panic on either scaling path; `None` on a zero divisor. **Value not proved** |
-| `dec2_parse_total`            | `Dec32<2>`                      | all texts up to 4 bytes | no panic, no out-of-bounds read                                                 |
-| `dec2_sqrt_correctly_rounded` | `Dec32<2>`                      | all `i16` raw values    | `None` for negatives; correctly rounded root otherwise                          |
+| Harness                       | Format                             | Inputs                  | Property                                                                                                                                |
+| ----------------------------- | ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `dec_add_sub_total`           | `Dec32<2>`                         | all `i32` pairs         | no panic; checked and saturating forms agree                                                                                            |
+| `dec2_from_int_exact`         | `Dec32<2>`                         | all `i32`               | `Some` exactly when it fits, then exact                                                                                                 |
+| `dec2_mul_int_exact`          | `Dec32<2>`                         | all `i32` pairs         | `Some` exactly when the product fits                                                                                                    |
+| `dec2_div_int_total`          | `Dec32<2>`                         | all `i32` pairs         | no panic; `None` exactly for 0 and `MIN / -1`; magnitude bound                                                                          |
+| `dec2_round_to_int_bounded`   | `Dec32<2>`                         | all `i32`               | no panic; magnitude at most that of the raw value                                                                                       |
+| `dec_rescale_2_4`             | `Dec32<2>`, `<4>`                  | all `i32`               | exact when widening; error bound of the mode when narrowing                                                                             |
+| `dec2_mul_to_bound`           | `Dec32<2>`                         | all `i32` pairs         | within one step on the side of the mode; `None` only out of range                                                                       |
+| `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>`                | `i32` by `i16`          | `Some` exactly when it fits, then exact                                                                                                 |
+| `dec_div_to_total`            | `<0>`/`<9>`, `<9>`/`<0>`, `<2>`    | all `i32` pairs         | no panic on either scaling path; `None` on a zero divisor. **Value not proved**                                                         |
+| `dec2_parse_total`            | `Dec32<2>`                         | all texts up to 4 bytes | no panic, no out-of-bounds read                                                                                                         |
+| `type_name_total`             | the name `Debug` writes, `Fx32<F>` | every `u64` parameter   | no panic, no write outside the buffer; the text is the name, `<`, the digits of the parameter and `>`. **Text of the value not proved** |
+| `dec2_sqrt_correctly_rounded` | `Dec32<2>`                         | all `i16` raw values    | `None` for negatives; correctly rounded root otherwise                                                                                  |
 
 ### Binary type
 

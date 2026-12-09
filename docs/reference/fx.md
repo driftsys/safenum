@@ -2,10 +2,13 @@
 
 `value = raw * 2^-F`, `raw: i32`, `F <= 30`. A larger `F` is a build error as
 soon as a value is constructed. The sign bit counts in the integer part:
-`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` prints the raw
-integer. There is no `Display` on the type: a binary fraction is printed through
-`display::<DIGITS>(mode)`, or by converting to `Dec32`, with an explicit
-rounding mode either way.
+`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` names the type with
+its fractional bits and writes the raw integer, which is exact:
+`Fx32<24>(raw 8388608)`, in the form of a tuple struct (`{:#?}` spreads it over
+three lines, `{:x?}` writes the integer in hexadecimal). `FxDisplay<DIGITS>`
+shows its rounded value, `FxDisplay<4>(0.3333)`. There is no `Display` on the
+type: a binary fraction is printed through `display::<DIGITS>(mode)`, or by
+converting to `Dec32`, with an explicit rounding mode either way.
 
 | Operation                             | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -196,6 +199,9 @@ rounding mode either way.
   shape of the text, and reading it back as a `Dec32`), grid test
   `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
   `compile_fail` doctest for `DIGITS = 10`.
+- `Debug`: unit test `debug_of_a_binary_value_is_the_type_and_the_raw_integer`
+  in `src/debug.rs`, and the harness, oracle and grid tests listed for
+  [`Dec32`](dec.md).
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
   `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.
