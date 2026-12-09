@@ -8,7 +8,7 @@ use common::faithful::{
     exp_window, log_eta,
 };
 use common::{
-    MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
+    MODES, exact_round, exact_round_wide, fit, fit64, interp_ref_wide, is_rounded_quotient,
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
 };
 use proptest::prelude::*;
@@ -1920,3 +1920,200 @@ roundtrip64!(roundtrip64_9_30, 9u32, 30u32, false);
 roundtrip64!(roundtrip64_18_62, 18u32, 62u32, true);
 roundtrip64!(roundtrip64_18_60, 18u32, 60u32, false);
 roundtrip64!(roundtrip64_0_0, 0u32, 0u32, true);
+
+// ---- Interpolation on the 64-bit types ----
+
+/// A weight in `[0, scale]`, biased to the ends and the middle.
+fn weight64(scale: i64) -> impl Strategy<Value = i64> {
+    prop_oneof![
+        0..=scale,
+        Just(0),
+        Just(scale),
+        Just(scale / 2),
+        (0..=3i64).prop_map(move |k| (scale - k).max(0)),
+        (0..=3i64).prop_map(move |k| (scale / 2 + k - 1).clamp(0, scale)),
+    ]
+}
+
+macro_rules! lerp64 {
+    ($name:ident, $d:literal, $f:literal, $td:literal, $tf:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn fx(a in raw64(), b in raw64(), t in weight64(1 << $tf), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(a)
+                        .checked_lerp(Fx64::from_raw(b), Fx64::<$tf>::from_raw(t), m)
+                        .expect("weight in range");
+                    let want = interp_ref_wide(a, b, t as u64, 1 << $tf, m);
+                    prop_assert_eq!(got.raw() as i128, want);
+                    prop_assert!(a.min(b) <= got.raw() && got.raw() <= a.max(b));
+                }
+
+                #[test]
+                fn dec(a in raw64(), b in raw64(), t in weight64(10i64.pow($td)), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(a)
+                        .checked_lerp(Dec64::from_raw(b), Dec64::<$td>::from_raw(t), m)
+                        .expect("weight in range");
+                    let want = interp_ref_wide(a, b, t as u64, 10u64.pow($td), m);
+                    prop_assert_eq!(got.raw() as i128, want);
+                    prop_assert!(a.min(b) <= got.raw() && got.raw() <= a.max(b));
+                }
+
+                #[test]
+                fn outside(a in raw64(), b in raw64(), t in raw64(), m in mode()) {
+                    let fx = Fx64::<$f>::from_raw(a).checked_lerp(Fx64::from_raw(b), Fx64::<$tf>::from_raw(t), m);
+                    prop_assert_eq!(fx.is_some(), (0..=1i64 << $tf).contains(&t));
+                    let dec = Dec64::<$d>::from_raw(a).checked_lerp(Dec64::from_raw(b), Dec64::<$td>::from_raw(t), m);
+                    prop_assert_eq!(dec.is_some(), (0..=10i64.pow($td)).contains(&t));
+                }
+
+                /// A value that fits 32 bits gives the same result through
+                /// the 64-bit type, whenever the weight format exists on 32
+                /// bits.
+                #[test]
+                fn same_as_32_bits(a in raw(), b in raw(), t in raw(), m in mode()) {
+                    if $tf <= 30 {
+                        let t = t.rem_euclid((1 << ($tf as u32).min(30)) + 2) - 1;
+                        let narrow = Fx32::<{ if $f <= 30 { $f } else { 30 } }>::from_raw(a)
+                            .checked_lerp(Fx32::from_raw(b), Fx32::<{ if $tf <= 30 { $tf } else { 30 } }>::from_raw(t), m);
+                        let wide = Fx64::<$f>::from_raw(a as i64)
+                            .checked_lerp(Fx64::from_raw(b as i64), Fx64::<$tf>::from_raw(t as i64), m);
+                        prop_assert_eq!(narrow.map(|v| v.raw() as i64), wide.map(|v| v.raw()));
+                    }
+                    if $td <= 9 {
+                        let t = t.rem_euclid(10i32.pow(($td as u32).min(9)) + 2) - 1;
+                        let narrow = Dec32::<{ if $d <= 9 { $d } else { 9 } }>::from_raw(a)
+                            .checked_lerp(Dec32::from_raw(b), Dec32::<{ if $td <= 9 { $td } else { 9 } }>::from_raw(t), m);
+                        let wide = Dec64::<$d>::from_raw(a as i64)
+                            .checked_lerp(Dec64::from_raw(b as i64), Dec64::<$td>::from_raw(t as i64), m);
+                        prop_assert_eq!(narrow.map(|v| v.raw() as i64), wide.map(|v| v.raw()));
+                    }
+                }
+            }
+        }
+    };
+}
+lerp64!(lerp64_dec2_fx24, 2, 24, 2, 24);
+lerp64!(lerp64_dec0_fx0, 0, 0, 0, 0);
+lerp64!(lerp64_dec18_fx62, 18, 62, 18, 62);
+lerp64!(lerp64_dec4_fx32, 4, 32, 1, 8);
+lerp64!(lerp64_dec1_fx8, 1, 8, 18, 62);
+lerp64!(lerp64_dec12_fx48, 12, 48, 9, 30);
+
+/// [`table`] for the 64-bit types: up to eight strictly increasing points
+/// over the whole `i64` range, and an abscissa.
+fn table64() -> impl Strategy<Value = (Vec<i64>, Vec<i64>, i64)> {
+    (
+        proptest::collection::btree_set(raw64(), 1..=8),
+        raw64(),
+        any::<bool>(),
+    )
+        .prop_flat_map(|(set, any_x, small)| {
+            let xs: Vec<i64> = set.into_iter().collect();
+            let n = xs.len();
+            let (lo, hi) = (xs[0], xs[n - 1]);
+            let mid = |i: usize| ((xs[i] as i128 + xs[(i + 1).min(n - 1)] as i128) / 2) as i64;
+            let near: Vec<i64> = (0..n)
+                .flat_map(|i| [xs[i].saturating_sub(1), xs[i].saturating_add(1), mid(i)])
+                .collect();
+            // proptest overflows on the range MIN..=MIN: a table of one
+            // entry is its own range.
+            let inside = if lo == hi {
+                Just(lo).boxed()
+            } else {
+                (lo..=hi).boxed()
+            };
+            let pick = prop_oneof![
+                3 => inside,
+                2 => proptest::sample::select(xs.clone()),
+                3 => proptest::sample::select(near),
+                1 => Just(any_x),
+            ];
+            let y = if small {
+                (-3..=3i64).boxed()
+            } else {
+                raw64().boxed()
+            };
+            (Just(xs), proptest::collection::vec(y, n), pick)
+        })
+}
+
+/// The reference for a 64-bit table: scan for the segment, then the exact
+/// value.
+fn interp_ref64(xs: &[i64], ys: &[i64], x: i64, m: Rounding) -> Option<i128> {
+    if x < xs[0] || x > xs[xs.len() - 1] {
+        return None;
+    }
+    for i in 0..xs.len() {
+        if xs[i] == x {
+            return Some(ys[i] as i128);
+        }
+        if i + 1 < xs.len() && xs[i] < x && x < xs[i + 1] {
+            let (num, den) = (x.abs_diff(xs[i]), xs[i + 1].abs_diff(xs[i]));
+            return Some(interp_ref_wide(ys[i], ys[i + 1], num, den, m));
+        }
+    }
+    unreachable!("x is inside a sorted table")
+}
+
+proptest! {
+    #[test]
+    fn fx64_interp((xs, ys, x) in table64(), m in mode()) {
+        let fx: Vec<Fx64<12>> = xs.iter().map(|&r| Fx64::from_raw(r)).collect();
+        let fy: Vec<Fx64<40>> = ys.iter().map(|&r| Fx64::from_raw(r)).collect();
+        let got = Fx64::<12>::from_raw(x).checked_interp(&fx, &fy, m);
+        prop_assert_eq!(got.map(|v| v.raw() as i128), interp_ref64(&xs, &ys, x, m));
+    }
+
+    #[test]
+    fn dec64_interp((xs, ys, x) in table64(), m in mode()) {
+        let dx: Vec<Dec64<1>> = xs.iter().map(|&r| Dec64::from_raw(r)).collect();
+        let dy: Vec<Dec64<12>> = ys.iter().map(|&r| Dec64::from_raw(r)).collect();
+        let got = Dec64::<1>::from_raw(x).checked_interp(&dx, &dy, m);
+        prop_assert_eq!(got.map(|v| v.raw() as i128), interp_ref64(&xs, &ys, x, m));
+    }
+
+    /// Any slices at all, sorted or not, equal lengths or not: no panic, and
+    /// a result comes from entries that hold or bracket the abscissa.
+    #[test]
+    fn interp64_never_panics(xs in proptest::collection::vec(raw64(), 0..6), ys in proptest::collection::vec(raw64(), 0..6), x in raw64(), m in mode()) {
+        let fx: Vec<Fx64<12>> = xs.iter().map(|&r| Fx64::from_raw(r)).collect();
+        let fy: Vec<Fx64<40>> = ys.iter().map(|&r| Fx64::from_raw(r)).collect();
+        let got = Fx64::<12>::from_raw(x).checked_interp(&fx, &fy, m);
+        if xs.is_empty() || xs.len() != ys.len() {
+            prop_assert_eq!(got, None);
+        } else if let Some(v) = got {
+            let r = v.raw();
+            let at_point = (0..xs.len()).any(|i| xs[i] == x && ys[i] == r);
+            let bracketed = (0..xs.len() - 1).any(|i| {
+                xs[i] <= x && x <= xs[i + 1] && ys[i].min(ys[i + 1]) <= r && r <= ys[i].max(ys[i + 1])
+            });
+            prop_assert!(at_point || bracketed);
+        }
+        let dx: Vec<Dec64<1>> = xs.iter().map(|&r| Dec64::from_raw(r)).collect();
+        let dy: Vec<Dec64<12>> = ys.iter().map(|&r| Dec64::from_raw(r)).collect();
+        let got_dec = Dec64::<1>::from_raw(x).checked_interp(&dx, &dy, m);
+        prop_assert_eq!(got_dec.map(|v| v.raw()), got.map(|v| v.raw()));
+    }
+
+    /// A table that fits 32 bits gives the same value through the 64-bit
+    /// types as through the 32-bit ones.
+    #[test]
+    fn interp64_same_as_32_bits((xs, ys, x) in table(), m in mode()) {
+        let narrow_x: Vec<Fx32<12>> = xs.iter().map(|&r| Fx32::from_raw(r)).collect();
+        let narrow_y: Vec<Fx32<20>> = ys.iter().map(|&r| Fx32::from_raw(r)).collect();
+        let wide_x: Vec<Fx64<12>> = xs.iter().map(|&r| Fx64::from_raw(r as i64)).collect();
+        let wide_y: Vec<Fx64<20>> = ys.iter().map(|&r| Fx64::from_raw(r as i64)).collect();
+        let narrow = Fx32::<12>::from_raw(x).checked_interp(&narrow_x, &narrow_y, m);
+        let wide = Fx64::<12>::from_raw(x as i64).checked_interp(&wide_x, &wide_y, m);
+        prop_assert_eq!(narrow.map(|v| v.raw() as i64), wide.map(|v| v.raw()));
+        let narrow_x: Vec<Dec32<1>> = xs.iter().map(|&r| Dec32::from_raw(r)).collect();
+        let narrow_y: Vec<Dec32<3>> = ys.iter().map(|&r| Dec32::from_raw(r)).collect();
+        let wide_x: Vec<Dec64<1>> = xs.iter().map(|&r| Dec64::from_raw(r as i64)).collect();
+        let wide_y: Vec<Dec64<3>> = ys.iter().map(|&r| Dec64::from_raw(r as i64)).collect();
+        let narrow = Dec32::<1>::from_raw(x).checked_interp(&narrow_x, &narrow_y, m);
+        let wide = Dec64::<1>::from_raw(x as i64).checked_interp(&wide_x, &wide_y, m);
+        prop_assert_eq!(narrow.map(|v| v.raw() as i64), wide.map(|v| v.raw()));
+    }
+}

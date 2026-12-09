@@ -179,3 +179,43 @@ pub fn exact_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
     }
     unreachable!("no rounded quotient beside the floor")
 }
+
+/// The reference of the 64-bit interpolation: `y0 + (y1 - y0) * num / den`
+/// rounded per `mode`, for `num <= den` and `den > 0`.
+///
+/// The value is formed as the weighted mean of the two ends, each moved up
+/// by 2^63 so that every term is positive: `(y0' * (den - num) + y1' * num)
+/// / den`, on a number of unbounded size. Its floor and its remainder give
+/// the rounding, and the offset is taken back at the end. Nothing is shared
+/// with the library, which adds a rounded step to `y0`.
+pub fn interp_ref_wide(y0: i64, y1: i64, num: u64, den: u64, mode: Rounding) -> i128 {
+    use big::Big;
+    use std::cmp::Ordering;
+    let up = |y: i64| Big::from_u64((y as i128 + (1 << 63)) as u64);
+    let n = up(y0).mul_u64(den - num).add(&up(y1).mul_u64(num));
+    let q = n.div_u64(den);
+    let rem = n.sub(&q.mul_u64(den));
+    // The floor of the true value, which the offset left even or odd as it
+    // was.
+    let floor = q.low_u128() as i128 - (1 << 63);
+    if rem.is_zero() {
+        return floor;
+    }
+    let twice = rem.mul_u64(2).cmp(&Big::from_u64(den));
+    let negative = floor < 0;
+    let round_up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil => true,
+        Rounding::Trunc => negative,
+        _ => match twice {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => match mode {
+                Rounding::NearestTiesAway => !negative,
+                Rounding::NearestTiesEven => floor & 1 != 0,
+                _ => true,
+            },
+        },
+    };
+    floor + round_up as i128
+}

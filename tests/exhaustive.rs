@@ -1112,3 +1112,118 @@ fn dec64_parses_as_dec32() {
         }
     }
 }
+
+/// Interpolation on the 64-bit types, on three small windows in full: the
+/// ends within nine steps of zero, of the largest value and of the smallest,
+/// every weight of four weight formats (denominators 8, 64, 10 and 100),
+/// every mode.
+#[test]
+fn lerp64_small_windows() {
+    fn chk(a: i64, b: i64, t: i64, den: i64, got: Option<i64>, mode: safenum::Rounding) {
+        let n = a as i128 * den as i128 + (b as i128 - a as i128) * t as i128;
+        let got = got.expect("weight in range") as i128;
+        assert!(
+            is_rounded_quotient_wide(n, den as i128, mode, got),
+            "{a}->{b} {t}/{den} {mode:?} = {got}"
+        );
+    }
+    let window = |centre: i64| (0..=18i64).map(move |k| centre.saturating_add(k - 9));
+    for centre in [0, i64::MAX - 9, i64::MIN + 9] {
+        for a in window(centre) {
+            for b in window(centre) {
+                for mode in MODES {
+                    let (xa, xb) = (Fx64::<3>::from_raw(a), Fx64::<3>::from_raw(b));
+                    for t in 0..=64 {
+                        let got = xa.checked_lerp(xb, Fx64::<6>::from_raw(t), mode);
+                        chk(a, b, t, 64, got.map(|x| x.raw()), mode);
+                    }
+                    for t in 0..=8 {
+                        let got = xa.checked_lerp(xb, Fx64::<3>::from_raw(t), mode);
+                        chk(a, b, t, 8, got.map(|x| x.raw()), mode);
+                    }
+                    let (da, db) = (Dec64::<1>::from_raw(a), Dec64::<1>::from_raw(b));
+                    for t in 0..=100 {
+                        let got = da.checked_lerp(db, Dec64::<2>::from_raw(t), mode);
+                        chk(a, b, t, 100, got.map(|x| x.raw()), mode);
+                    }
+                    for t in 0..=10 {
+                        let got = da.checked_lerp(db, Dec64::<1>::from_raw(t), mode);
+                        chk(a, b, t, 10, got.map(|x| x.raw()), mode);
+                    }
+                }
+            }
+        }
+    }
+    // The two ends of the range against each other, the same weights.
+    for (a, b) in [(i64::MIN, i64::MAX), (i64::MAX, i64::MIN)] {
+        for mode in MODES {
+            for t in 0..=64 {
+                let got = Fx64::<3>::from_raw(a).checked_lerp(
+                    Fx64::from_raw(b),
+                    Fx64::<6>::from_raw(t),
+                    mode,
+                );
+                chk(a, b, t, 64, got.map(|x| x.raw()), mode);
+            }
+            for t in 0..=100 {
+                let got = Dec64::<1>::from_raw(a).checked_lerp(
+                    Dec64::from_raw(b),
+                    Dec64::<2>::from_raw(t),
+                    mode,
+                );
+                chk(a, b, t, 100, got.map(|x| x.raw()), mode);
+            }
+        }
+    }
+}
+
+/// Every three-point table of the 64-bit types with the first point at 0,
+/// the others in 1..=6 and values in -3..=3, read at every abscissa from -1
+/// to 7, every mode; and the same tables moved to the top of the range.
+#[test]
+fn interp64_small_tables() {
+    for shift in [0i64, i64::MAX - 6] {
+        for x1 in 1..=5i64 {
+            for x2 in x1 + 1..=6 {
+                for y0 in -3..=3i64 {
+                    for y1 in -3..=3 {
+                        for y2 in -3..=3 {
+                            let (px, py) = ([0, x1, x2].map(|x| x + shift), [y0, y1, y2]);
+                            let xs = px.map(Fx64::<4>::from_raw);
+                            let ys = py.map(Fx64::<9>::from_raw);
+                            let dxs = px.map(Dec64::<0>::from_raw);
+                            let dys = py.map(Dec64::<5>::from_raw);
+                            for x in -1..=7i64 {
+                                let Some(x) = x.checked_add(shift) else {
+                                    continue;
+                                };
+                                for mode in MODES {
+                                    let got = Fx64::<4>::from_raw(x)
+                                        .checked_interp(&xs, &ys, mode)
+                                        .map(|v| v.raw());
+                                    let dgot = Dec64::<0>::from_raw(x)
+                                        .checked_interp(&dxs, &dys, mode)
+                                        .map(|v| v.raw());
+                                    assert_eq!(got, dgot);
+                                    if x < px[0] || x > px[2] {
+                                        assert_eq!(got, None);
+                                        continue;
+                                    }
+                                    let i = if x < px[1] { 0 } else { 1 };
+                                    let den = (px[i + 1] - px[i]) as i128;
+                                    let n = py[i] as i128 * den
+                                        + (py[i + 1] - py[i]) as i128 * (x - px[i]) as i128;
+                                    let got = got.expect("inside the table") as i128;
+                                    assert!(
+                                        is_rounded_quotient_wide(n, den, mode, got),
+                                        "{px:?} {py:?} x={x} {mode:?} = {got}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

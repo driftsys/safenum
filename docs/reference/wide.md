@@ -59,11 +59,33 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 `Dec32<D>::to_dec64()` and `Fx32<F>::to_fx64()`: the same value on 64 bits,
 exact, never fails.
 
+## Interpolation
+
+On both types, with the contract of the 32-bit functions
+([Linear interpolation](../math/interpolation.md)):
+
+| Function                         | Result                                                                                | Fails                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `checked_lerp(to, t, mode)`      | `round(a + (b - a) * t / S_T, mode)`, `t` a value of the same type with its own scale | `None` if `t` is outside `[0, 1]`                             |
+| `checked_interp(&xs, &ys, mode)` | piecewise-linear table value at `self`, rounded once                                  | `None` outside the table, or for an empty or mismatched table |
+
+- The result is the exact interpolated value rounded once
+  ([W10](../math/wide.md#interpolation)). It lies between the two ends, or
+  between the two values of the segment, so it always fits, whatever the
+  distance between them.
+- `xs` must be strictly increasing; a table that is not cannot cause a panic, as
+  on 32 bits. The values `ys` have their own format.
+- A value that fits 32 bits gives the same result as the 32-bit function.
+- **Cost**: `Fx64::checked_lerp` shifts a 128-bit product. `Dec64::checked_lerp`
+  divides it by a constant, with a reciprocal prepared at compile time.
+  `checked_interp` divides it by the length of the segment, with a reciprocal
+  computed when the program runs, after a bisection of the table.
+
 ## Not provided
 
 Mixed-format products and quotients, the reciprocal, the decimal text of a
-binary value (`display`), the mathematical functions and interpolation exist for
-the 32-bit types only.
+binary value (`display`) and the mathematical functions exist for the 32-bit
+types only.
 
 ## Checked by
 
@@ -108,3 +130,18 @@ the 32-bit types only.
 - Exhaustive tests `wide_types_small_values`, `dec64_parses_as_dec32`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built;
   `Fx64::<40>` and `Dec64::<12>` cannot be narrowed.
+- `checked_lerp`, `checked_interp`: harnesses `wide_interp_round_spec_8` (the
+  kernel against the definition of each mode: 8-bit ends, denominators up to 8),
+  `wide_interp_round_full_slope` (from one end of the range to the other),
+  `fx64_lerp_total` (every `i64` triple: no panic, `None` exactly outside the
+  interval, result between the ends), `dec64_lerp_small` (16-bit ends, every
+  `i64` weight), `interp64_total` (every table of up to four 8-bit entries,
+  sorted or not: no panic, no out-of-bounds access); unit tests
+  `interp_round_run_table` and `interp_product_reaches_the_top`
+  (`src/int128.rs`), `lerp_known_values`, `interp_known_values`,
+  `lerp_beyond_32_bits`, `interp_beyond_32_bits` (`src/fx64.rs`,
+  `src/dec64.rs`); oracle tests `lerp64_*` (six format combinations per type,
+  with `same_as_32_bits`), `fx64_interp`, `dec64_interp`,
+  `interp64_never_panics`, `interp64_same_as_32_bits`; grid tests `grid_lerp64`
+  (every weight format of both types) and `grid_interp64`; exhaustive tests
+  `lerp64_small_windows` and `interp64_small_tables`.

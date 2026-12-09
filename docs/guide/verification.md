@@ -81,7 +81,10 @@ Proved for all inputs:
   operands; the value of the exact operations (sums, negation, integers,
   rescaling to more bits or digits, narrowing) for every 64-bit operand; the
   absence of panic of the binary product, of the integer factors and of
-  `round_to_int` for every pair of 64-bit values.
+  `round_to_int` for every pair of 64-bit values. Their interpolation: the
+  kernel against the definition of each mode on 8-bit ends; the absence of panic
+  of the binary `checked_lerp` for every 64-bit input, and of a table lookup for
+  every table of up to four 8-bit entries.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.

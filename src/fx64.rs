@@ -1,7 +1,9 @@
 use crate::{
     Dec64, Fx32, Rounding,
-    convert::{div_round, div_round_wide_run, shr_round},
-    int128::{fit_i64, sat_i64, shr_round_wide},
+    convert::{at, div_round, div_round_wide_run, shr_round},
+    int128::{
+        fit_i64, interp_product, interp_round_run, interp_round_wide, sat_i64, shr_round_wide,
+    },
 };
 
 /// Binary fixed-point on 64 bits: `value = raw * 2^-F`, stored in an `i64`.
@@ -272,6 +274,136 @@ impl<const F: u32> Fx64<F> {
     /// The nearest decimal per `mode`, clamped to the range of `Dec64<D>`.
     pub const fn saturating_to_dec<const D: u32>(self, mode: Rounding) -> Dec64<D> {
         Dec64(sat_i64(self.to_dec_wide::<D>(mode)))
+    }
+}
+
+/// Interpolation.
+impl<const F: u32> Fx64<F> {
+    /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):
+    /// `self + (to - self) * t`, rounded once per `mode`. `None` if `t` is
+    /// outside `[0, 1]`.
+    ///
+    /// The result is the exact interpolated value rounded once. It lies
+    /// between the two ends, so it always fits, and it does not decrease
+    /// when `t` moves towards the larger end. The weight has its own format.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let a = Fx64::<32>::checked_from_int(10).unwrap();
+    /// let b = Fx64::<32>::checked_from_int(20).unwrap();
+    /// let quarter = Fx64::<40>::from_raw(1 << 38); // 0.25
+    /// let x = a.checked_lerp(b, quarter, Rounding::NearestTiesEven).unwrap();
+    /// assert_eq!(x.raw(), 12 << 32 | 1 << 31); // 12.5
+    /// let two = Fx64::<40>::checked_from_int(2).unwrap();
+    /// assert_eq!(a.checked_lerp(b, two, Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the product is masked to its T low bits, and T <= 62"
+    )]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "T <= 62: 2^T - 1 does not underflow"
+    )]
+    pub const fn checked_lerp<const T: u32>(
+        self,
+        to: Self,
+        t: Fx64<T>,
+        mode: Rounding,
+    ) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        let () = Fx64::<T>::SCALE_OK;
+        if t.0 < 0 || t.0 > Fx64::<T>::SCALE {
+            return None;
+        }
+        // 0 <= t <= 1: both are their own magnitude. The division by 2^T is
+        // a shift, and its remainder the bits shifted out.
+        let den = Fx64::<T>::SCALE.unsigned_abs();
+        let m = interp_product(self.0, to.0, t.0.unsigned_abs());
+        let (q, r) = (m >> T, (m & (den as u128 - 1)) as u64);
+        Some(Self(interp_round_wide(self.0, to.0, q, r, den, mode)))
+    }
+
+    /// Piecewise-linear table lookup: the value at `self` of the function
+    /// that takes the values `ys` at the points `xs`, rounded once per
+    /// `mode`.
+    ///
+    /// `xs` must be strictly increasing. Returns `None` if the table is
+    /// empty, if the two slices differ in length, or if `self` is outside
+    /// `[xs[0], xs[last]]`: there is no extrapolation. To hold the end values
+    /// instead, clamp the input to the table's range first.
+    ///
+    /// The result is the exact value on the segment, rounded once; at a
+    /// point of the table it is the table's value. The segment is found by
+    /// bisection. If `xs` is not increasing the call still cannot panic, and
+    /// returns an interpolation between two adjacent entries whose points
+    /// bracket `self`. In a non-decreasing table with repeated points, the
+    /// last of the equal points gives the value at that abscissa.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// type X = Fx64<8>;
+    /// type Y = Fx64<40>;
+    /// let xs = [X::from_raw(0), X::from_raw(256), X::from_raw(1024)]; // 0, 1, 4
+    /// let ys = [Y::from_raw(0), Y::from_raw(1 << 40), Y::from_raw(2 << 40)]; // 0, 1, 2
+    /// let y = X::from_raw(640).checked_interp(&xs, &ys, Rounding::Floor).unwrap(); // x = 2.5
+    /// assert_eq!(y.raw(), 3 << 39); // 1.5
+    /// assert_eq!(X::from_raw(1025).checked_interp(&xs, &ys, Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n >= 1 after the test above; lo + bit < 2^(k + 1) with 2^k <= n, a slice length, below half the range of usize; lo is an index below n"
+    )]
+    pub const fn checked_interp<const G: u32>(
+        self,
+        xs: &[Self],
+        ys: &[Fx64<G>],
+        mode: Rounding,
+    ) -> Option<Fx64<G>> {
+        let () = Self::SCALE_OK;
+        let () = Fx64::<G>::SCALE_OK;
+        let n = xs.len();
+        if n == 0 || ys.len() != n {
+            return None;
+        }
+        let (Some(first), Some(last)) = (at(xs, 0), at(xs, n - 1)) else {
+            return None;
+        };
+        if self.0 < first.0 || self.0 > last.0 {
+            return None;
+        }
+        // The last index whose point is not above `self`, built one binary
+        // digit at a time from the top: a fixed number of steps for a given
+        // table length. `xs[lo] <= self` holds throughout.
+        let mut lo = 0;
+        let mut bit = match n.checked_ilog2() {
+            Some(k) => 1usize << k,
+            None => 0,
+        };
+        while bit != 0 {
+            if let Some(p) = at(xs, lo + bit)
+                && p.0 <= self.0
+            {
+                lo += bit;
+            }
+            bit >>= 1;
+        }
+        let (Some(x0), Some(y0)) = (at(xs, lo), at(ys, lo)) else {
+            return None;
+        };
+        if self.0 == x0.0 {
+            return Some(y0);
+        }
+        // `self` is above xs[lo], so lo is not the last index. Index lo + 1
+        // is the candidate the search rejected at the lowest zero bit of lo:
+        // xs[lo + 1] > self, whatever the order of the table, and den > 0.
+        let (Some(x1), Some(y1)) = (at(xs, lo + 1), at(ys, lo + 1)) else {
+            return None;
+        };
+        // x0 <= self < x1: both differences are distances, below 2^64.
+        let den = x1.0.abs_diff(x0.0);
+        let num = self.0.abs_diff(x0.0);
+        Some(Fx64(interp_round_run(y0.0, y1.0, num, den, mode)))
     }
 }
 
@@ -633,6 +765,271 @@ mod tests {
                 Fx64::<62>::MIN.checked_to_dec::<18>(mode),
                 Some(Dec64::from_raw(-2_000_000_000_000_000_000))
             );
+        }
+    }
+
+    #[test]
+    fn lerp_known_values() {
+        // Q16.16 ends 10 and 20; weight in Q.8.
+        let (a, b) = (
+            Fx64::<16>::from_raw(10 << 16),
+            Fx64::<16>::from_raw(20 << 16),
+        );
+        let w = |raw| Fx64::<8>::from_raw(raw);
+        for mode in MODES {
+            assert_eq!(a.checked_lerp(b, w(0), mode), Some(a));
+            assert_eq!(a.checked_lerp(b, w(256), mode), Some(b));
+            assert_eq!(
+                a.checked_lerp(b, w(128), mode),
+                Some(Fx64::<16>::from_raw(15 << 16))
+            );
+            assert_eq!(
+                b.checked_lerp(a, w(64), mode),
+                Some(Fx64::<16>::from_raw(35 << 15))
+            );
+            assert_eq!(a.checked_lerp(a, w(77), mode), Some(a));
+            // The weight must be in [0, 1].
+            assert_eq!(a.checked_lerp(b, w(-1), mode), None);
+            assert_eq!(a.checked_lerp(b, w(257), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i64::MIN), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i64::MAX), mode), None);
+            // The widest pair of ends never overflows.
+            let (lo, hi) = (
+                Fx64::<16>::from_raw(i64::MIN),
+                Fx64::<16>::from_raw(i64::MAX),
+            );
+            assert_eq!(lo.checked_lerp(hi, w(256), mode), Some(hi));
+            assert_eq!(hi.checked_lerp(lo, w(256), mode), Some(lo));
+        }
+        // Raw ends 0 and 1, weight 1/4, 1/2, 3/4: 0.25, 0.5, 0.75 of a step.
+        // Columns follow MODES.
+        let (z, one) = (Fx64::<16>::from_raw(0), Fx64::<16>::from_raw(1));
+        for (t, want) in [
+            (64, [0, 1, 0, 0, 0, 0]),
+            (128, [0, 1, 0, 1, 0, 1]),
+            (192, [0, 1, 0, 1, 1, 1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    z.checked_lerp(one, w(t), mode),
+                    Some(Fx64::<16>::from_raw(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // Raw ends 0 and -1: -0.25, -0.5, -0.75 of a step.
+        for (t, want) in [
+            (64, [-1, 0, 0, 0, 0, 0]),
+            (128, [-1, 0, 0, -1, 0, 0]),
+            (192, [-1, 0, 0, -1, -1, -1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    z.checked_lerp(Fx64::<16>::from_raw(-1), w(t), mode),
+                    Some(Fx64::<16>::from_raw(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // A weight format with no fractional bit only has 0 and 1.
+        let w0 = |raw| Fx64::<0>::from_raw(raw);
+        assert_eq!(a.checked_lerp(b, w0(0), Floor), Some(a));
+        assert_eq!(a.checked_lerp(b, w0(1), Floor), Some(b));
+        assert_eq!(a.checked_lerp(b, w0(2), Floor), None);
+    }
+
+    #[test]
+    fn interp_known_values() {
+        // x in Q.8 at 0, 1, 4; y in Q16.16 at 0, 3, -3 (raw values).
+        let xs = [
+            Fx64::<8>::from_raw(0),
+            Fx64::from_raw(256),
+            Fx64::from_raw(1024),
+        ];
+        let ys = [
+            Fx64::<16>::from_raw(0),
+            Fx64::<16>::from_raw(3),
+            Fx64::<16>::from_raw(-3),
+        ];
+        let at = |x: i64, mode| Fx64::<8>::from_raw(x).checked_interp(&xs, &ys, mode);
+        for mode in MODES {
+            // The points of the table.
+            assert_eq!(at(0, mode), Some(Fx64::<16>::from_raw(0)));
+            assert_eq!(at(256, mode), Some(Fx64::<16>::from_raw(3)));
+            assert_eq!(at(1024, mode), Some(Fx64::<16>::from_raw(-3)));
+            // An exact interior point: the middle of the second segment.
+            assert_eq!(at(640, mode), Some(Fx64::<16>::from_raw(0)));
+            // Outside: no extrapolation.
+            assert_eq!(at(-1, mode), None);
+            assert_eq!(at(1025, mode), None);
+            assert_eq!(at(i64::MIN, mode), None);
+            assert_eq!(at(i64::MAX, mode), None);
+            // Malformed tables.
+            assert_eq!(
+                Fx64::<8>::from_raw(0).checked_interp(&xs[..0], &ys[..0], mode),
+                None
+            );
+            assert_eq!(
+                Fx64::<8>::from_raw(0).checked_interp(&xs, &ys[..2], mode),
+                None
+            );
+            assert_eq!(
+                Fx64::<8>::from_raw(0).checked_interp(&xs[..2], &ys, mode),
+                None
+            );
+            // One point: only that point is inside.
+            assert_eq!(
+                Fx64::<8>::from_raw(0).checked_interp(&xs[..1], &ys[..1], mode),
+                Some(Fx64::<16>::from_raw(0))
+            );
+            assert_eq!(
+                Fx64::<8>::from_raw(1).checked_interp(&xs[..1], &ys[..1], mode),
+                None
+            );
+        }
+        // First segment at x = 0.5: 1.5 steps. Second at x = 1 + 1/256:
+        // 3 - 6/768 steps = 2.992, and at x = 4 - 1/256: -2.992. Columns
+        // follow MODES.
+        for (x, want) in [
+            (128, [1, 2, 1, 2, 2, 2]),
+            (257, [2, 3, 2, 3, 3, 3]),
+            (1023, [-3, -2, -2, -3, -3, -3]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    at(x, mode),
+                    Some(Fx64::<16>::from_raw(want)),
+                    "{x} {mode:?}"
+                );
+            }
+        }
+        // The last segment is used for its right end, and the first for its
+        // left end, with full-range points.
+        let xs = [Fx64::<8>::from_raw(i64::MIN), Fx64::from_raw(i64::MAX)];
+        let ys = [
+            Fx64::<16>::from_raw(i64::MAX),
+            Fx64::<16>::from_raw(i64::MIN),
+        ];
+        assert_eq!(xs[0].checked_interp(&xs, &ys, Floor), Some(ys[0]));
+        assert_eq!(xs[1].checked_interp(&xs, &ys, Floor), Some(ys[1]));
+        assert_eq!(
+            Fx64::<8>::from_raw(i64::MAX - 1).checked_interp(&xs, &ys, Floor),
+            Some(Fx64::<16>::from_raw(i64::MIN + 1))
+        );
+        // Repeated points: no panic, and a table value comes back.
+        let xs = [Fx64::<8>::from_raw(5), Fx64::from_raw(5)];
+        let ys = [Fx64::<16>::from_raw(1), Fx64::<16>::from_raw(9)];
+        assert_eq!(
+            xs[0].checked_interp(&xs, &ys, Floor),
+            Some(Fx64::<16>::from_raw(9))
+        );
+        // Points out of order: two adjacent entries that bracket the abscissa.
+        let xs = [
+            Fx64::<8>::from_raw(0),
+            Fx64::from_raw(9),
+            Fx64::from_raw(4),
+            Fx64::from_raw(10),
+        ];
+        let ys = [
+            Fx64::<16>::from_raw(0),
+            Fx64::<16>::from_raw(90),
+            Fx64::<16>::from_raw(40),
+            Fx64::<16>::from_raw(100),
+        ];
+        assert_eq!(
+            Fx64::<8>::from_raw(6).checked_interp(&xs, &ys, Floor),
+            Some(Fx64::<16>::from_raw(60))
+        );
+        assert_eq!(
+            Fx64::<8>::from_raw(2).checked_interp(&xs, &ys, Floor),
+            Some(Fx64::<16>::from_raw(20))
+        );
+    }
+
+    #[test]
+    fn lerp_beyond_32_bits() {
+        // Ends beyond 32 bits and the finest weight format, where the
+        // product needs 128 bits. Columns as MODES.
+        let w = |raw| Fx64::<62>::from_raw(raw);
+        let x = |raw| Fx64::<32>::from_raw(raw);
+        let big = 1i64 << 50;
+        for (a, b, t, want) in [
+            (0, 1, 1i64 << 61, [0, 1, 0, 1, 0, 1]),
+            (0, 1, (1 << 61) + 1, [0, 1, 0, 1, 1, 1]),
+            (0, 1, (1 << 61) - 1, [0, 1, 0, 0, 0, 0]),
+            (0, -1, 1 << 61, [-1, 0, 0, -1, 0, 0]),
+            (
+                big,
+                big + 3,
+                1 << 61,
+                [big + 1, big + 2, big + 1, big + 2, big + 2, big + 2],
+            ),
+            (
+                -big,
+                -big - 3,
+                1 << 61,
+                [-big - 2, -big - 1, -big - 1, -big - 2, -big - 2, -big - 1],
+            ),
+            (i64::MIN, i64::MAX, 1 << 61, [-1, 0, 0, -1, 0, 0]),
+            (i64::MAX, i64::MIN, 1 << 61, [-1, 0, 0, -1, 0, 0]),
+            (i64::MIN, i64::MAX, 1 << 62, [i64::MAX; 6]),
+            (i64::MAX, i64::MIN, 1 << 62, [i64::MIN; 6]),
+            (i64::MIN, i64::MAX, 0, [i64::MIN; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    x(a).checked_lerp(x(b), w(t), mode),
+                    Some(x(want)),
+                    "{a} {b} {t} {mode:?}"
+                );
+            }
+        }
+        assert_eq!(x(0).checked_lerp(x(1), w((1 << 62) + 1), Floor), None);
+        assert_eq!(x(0).checked_lerp(x(1), w(i64::MAX), Floor), None);
+    }
+
+    #[test]
+    fn interp_beyond_32_bits() {
+        // A segment whose length does not fit an i64, on both axes: the
+        // table is the line y = -x - 1 (the complement of x), so every point
+        // is exact.
+        let xs = [Fx64::<8>::from_raw(i64::MIN), Fx64::from_raw(i64::MAX)];
+        let ys = [Fx64::<40>::from_raw(i64::MAX), Fx64::from_raw(i64::MIN)];
+        for mode in MODES {
+            for x in [
+                i64::MIN,
+                i64::MIN + 1,
+                -(1 << 40),
+                -1,
+                0,
+                1,
+                1 << 40,
+                i64::MAX - 1,
+                i64::MAX,
+            ] {
+                assert_eq!(
+                    Fx64::<8>::from_raw(x).checked_interp(&xs, &ys, mode),
+                    Some(Fx64::from_raw(!x)),
+                    "{x} {mode:?}"
+                );
+            }
+        }
+        // A third of a step on a segment of 3 * 2^40 points. Columns as
+        // MODES.
+        let xs = [Fx64::<8>::from_raw(0), Fx64::from_raw(3 << 40)];
+        let ys = [Fx64::<40>::from_raw(0), Fx64::from_raw(1)];
+        for (x, want) in [
+            (1i64 << 40, [0, 1, 0, 0, 0, 0]),
+            (2 << 40, [0, 1, 0, 1, 1, 1]),
+            (3 << 39, [0, 1, 0, 1, 0, 1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    Fx64::<8>::from_raw(x).checked_interp(&xs, &ys, mode),
+                    Some(Fx64::from_raw(want)),
+                    "{x} {mode:?}"
+                );
+            }
         }
     }
 }

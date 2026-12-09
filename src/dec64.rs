@@ -2,8 +2,10 @@ use core::fmt;
 
 use crate::{
     Dec32, Fx64, ParseDecError, Rounding,
-    convert::{Divisor, div_round, div_round_by, div_round_wide_by, div_round_wide_run},
-    int128::{fit_i64, sat_i64},
+    convert::{
+        Divisor, Reciprocal, at, div_round, div_round_by, div_round_wide_by, div_round_wide_run,
+    },
+    int128::{fit_i64, interp_product, interp_round_run, interp_round_wide, sat_i64},
 };
 
 /// Exact decimal on 64 bits: `value = raw * 10^-D`, stored in an `i64`.
@@ -344,6 +346,129 @@ impl<const D: u32> Dec64<D> {
             Some(raw) => Ok(Self(raw)),
             None => Err(ParseDecError::OutOfRange),
         }
+    }
+}
+
+/// Interpolation.
+impl<const D: u32> Dec64<D> {
+    /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):
+    /// `self + (to - self) * t`, rounded once per `mode`. `None` if `t` is
+    /// outside `[0, 1]`.
+    ///
+    /// The result is the exact interpolated value rounded once. It lies
+    /// between the two ends, so it always fits, and it does not decrease
+    /// when `t` moves towards the larger end. The weight has its own format.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let a: Dec64<1> = "10.0".parse().unwrap();
+    /// let b: Dec64<1> = "20.0".parse().unwrap();
+    /// let t: Dec64<12> = "0.125".parse().unwrap();
+    /// let x = a.checked_lerp(b, t, Rounding::NearestTiesEven).unwrap();
+    /// assert_eq!(x.to_string(), "11.2"); // 11.25, tie to even
+    /// let t: Dec64<12> = "1.000000000001".parse().unwrap();
+    /// assert_eq!(a.checked_lerp(b, t, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_lerp<const T: u32>(
+        self,
+        to: Self,
+        t: Dec64<T>,
+        mode: Rounding,
+    ) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        let () = Dec64::<T>::SCALE_OK;
+        if t.0 < 0 || t.0 > Dec64::<T>::SCALE {
+            return None;
+        }
+        // 0 <= t <= 1: both are their own magnitude. The division by 10^T
+        // is done with the reciprocal prepared at compile time.
+        let den = Dec64::<T>::SCALE.unsigned_abs();
+        let m = interp_product(self.0, to.0, t.0.unsigned_abs());
+        let (q, r) = const { Reciprocal::exact(10u64.pow(T)) }.div_rem_wide(m);
+        Some(Self(interp_round_wide(self.0, to.0, q, r, den, mode)))
+    }
+
+    /// Piecewise-linear table lookup: the value at `self` of the function
+    /// that takes the values `ys` at the points `xs`, rounded once per
+    /// `mode`.
+    ///
+    /// `xs` must be strictly increasing. Returns `None` if the table is
+    /// empty, if the two slices differ in length, or if `self` is outside
+    /// `[xs[0], xs[last]]`: there is no extrapolation. To hold the end values
+    /// instead, clamp the input to the table's range first.
+    ///
+    /// The result is the exact value on the segment, rounded once; at a
+    /// point of the table it is the table's value. The segment is found by
+    /// bisection. If `xs` is not increasing the call still cannot panic, and
+    /// returns an interpolation between two adjacent entries whose points
+    /// bracket `self`. In a non-decreasing table with repeated points, the
+    /// last of the equal points gives the value at that abscissa.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// type X = Dec64<1>;
+    /// type Y = Dec64<12>;
+    /// let p = |s: &str| s.parse::<Y>().unwrap();
+    /// let xs = [X::from_raw(0), X::from_raw(10), X::from_raw(40)]; // 0, 1, 4
+    /// let ys = [p("0"), p("1"), p("2")];
+    /// let y = X::from_raw(25).checked_interp(&xs, &ys, Rounding::Floor).unwrap(); // x = 2.5
+    /// assert_eq!(y, p("1.5"));
+    /// assert_eq!(X::from_raw(41).checked_interp(&xs, &ys, Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n >= 1 after the test above; lo + bit < 2^(k + 1) with 2^k <= n, a slice length, below half the range of usize; lo is an index below n"
+    )]
+    pub const fn checked_interp<const D2: u32>(
+        self,
+        xs: &[Self],
+        ys: &[Dec64<D2>],
+        mode: Rounding,
+    ) -> Option<Dec64<D2>> {
+        let () = Self::SCALE_OK;
+        let () = Dec64::<D2>::SCALE_OK;
+        let n = xs.len();
+        if n == 0 || ys.len() != n {
+            return None;
+        }
+        let (Some(first), Some(last)) = (at(xs, 0), at(xs, n - 1)) else {
+            return None;
+        };
+        if self.0 < first.0 || self.0 > last.0 {
+            return None;
+        }
+        // The last index whose point is not above `self`, built one binary
+        // digit at a time from the top: a fixed number of steps for a given
+        // table length. `xs[lo] <= self` holds throughout.
+        let mut lo = 0;
+        let mut bit = match n.checked_ilog2() {
+            Some(k) => 1usize << k,
+            None => 0,
+        };
+        while bit != 0 {
+            if let Some(p) = at(xs, lo + bit)
+                && p.0 <= self.0
+            {
+                lo += bit;
+            }
+            bit >>= 1;
+        }
+        let (Some(x0), Some(y0)) = (at(xs, lo), at(ys, lo)) else {
+            return None;
+        };
+        if self.0 == x0.0 {
+            return Some(y0);
+        }
+        // `self` is above xs[lo], so lo is not the last index. Index lo + 1
+        // is the candidate the search rejected at the lowest zero bit of lo:
+        // xs[lo + 1] > self, whatever the order of the table, and den > 0.
+        let (Some(x1), Some(y1)) = (at(xs, lo + 1), at(ys, lo + 1)) else {
+            return None;
+        };
+        // x0 <= self < x1: both differences are distances, below 2^64.
+        let den = x1.0.abs_diff(x0.0);
+        let num = self.0.abs_diff(x0.0);
+        Some(Dec64(interp_round_run(y0.0, y1.0, num, den, mode)))
     }
 }
 
@@ -837,5 +962,273 @@ mod tests {
             Err(_) => D2::ZERO,
         };
         assert_eq!(LIMIT.raw(), 13050);
+    }
+
+    #[test]
+    fn lerp_known_values() {
+        let modes = [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ];
+        // Ends 10.00 and 20.00; weight with three digits.
+        let (a, b) = (Dec64::<2>::from_raw(1000), Dec64::<2>::from_raw(2000));
+        let w = |raw| Dec64::<3>::from_raw(raw);
+        for mode in modes {
+            assert_eq!(a.checked_lerp(b, w(0), mode), Some(a));
+            assert_eq!(a.checked_lerp(b, w(1000), mode), Some(b));
+            assert_eq!(
+                a.checked_lerp(b, w(500), mode),
+                Some(Dec64::<2>::from_raw(1500))
+            );
+            assert_eq!(
+                b.checked_lerp(a, w(250), mode),
+                Some(Dec64::<2>::from_raw(1750))
+            );
+            assert_eq!(
+                a.checked_lerp(b, w(1), mode),
+                Some(Dec64::<2>::from_raw(1001))
+            );
+            assert_eq!(a.checked_lerp(a, w(77), mode), Some(a));
+            assert_eq!(a.checked_lerp(b, w(-1), mode), None);
+            assert_eq!(a.checked_lerp(b, w(1001), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i64::MIN), mode), None);
+            assert_eq!(a.checked_lerp(b, w(i64::MAX), mode), None);
+            let (lo, hi) = (
+                Dec64::<2>::from_raw(i64::MIN),
+                Dec64::<2>::from_raw(i64::MAX),
+            );
+            assert_eq!(lo.checked_lerp(hi, w(1000), mode), Some(hi));
+            assert_eq!(hi.checked_lerp(lo, w(1000), mode), Some(lo));
+        }
+        // Ends 0.00 and 0.01: 0.25, 0.5 and 0.75 of a step. Columns follow
+        // `modes`.
+        for (t, want) in [
+            (250, [0, 1, 0, 0, 0, 0]),
+            (500, [0, 1, 0, 1, 0, 1]),
+            (750, [0, 1, 0, 1, 1, 1]),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(
+                    Dec64::<2>::from_raw(0).checked_lerp(Dec64::<2>::from_raw(1), w(t), mode),
+                    Some(Dec64::<2>::from_raw(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // Ends 0.00 and -0.01.
+        for (t, want) in [
+            (250, [-1, 0, 0, 0, 0, 0]),
+            (500, [-1, 0, 0, -1, 0, 0]),
+            (750, [-1, 0, 0, -1, -1, -1]),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(
+                    Dec64::<2>::from_raw(0).checked_lerp(Dec64::<2>::from_raw(-1), w(t), mode),
+                    Some(Dec64::<2>::from_raw(want)),
+                    "{t} {mode:?}"
+                );
+            }
+        }
+        // The finest weight format: 10^9 is the value 1.
+        let w9 = |raw| Dec64::<9>::from_raw(raw);
+        assert_eq!(a.checked_lerp(b, w9(1_000_000_000), Floor), Some(b));
+        assert_eq!(a.checked_lerp(b, w9(1_000_000_001), Floor), None);
+        assert_eq!(
+            a.checked_lerp(b, w9(500_000_000), Floor),
+            Some(Dec64::<2>::from_raw(1500))
+        );
+    }
+
+    #[test]
+    fn interp_known_values() {
+        let modes = [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ];
+        // x with one digit at 0.0, 1.0, 4.0; y at 0.00, 0.03, -0.03.
+        let xs = [
+            Dec64::<1>::from_raw(0),
+            Dec64::from_raw(10),
+            Dec64::from_raw(40),
+        ];
+        let ys = [
+            Dec64::<2>::from_raw(0),
+            Dec64::<2>::from_raw(3),
+            Dec64::<2>::from_raw(-3),
+        ];
+        let at = |x: i64, mode| Dec64::<1>::from_raw(x).checked_interp(&xs, &ys, mode);
+        for mode in modes {
+            assert_eq!(at(0, mode), Some(Dec64::<2>::from_raw(0)));
+            assert_eq!(at(10, mode), Some(Dec64::<2>::from_raw(3)));
+            assert_eq!(at(40, mode), Some(Dec64::<2>::from_raw(-3)));
+            assert_eq!(at(25, mode), Some(Dec64::<2>::from_raw(0)));
+            assert_eq!(at(-1, mode), None);
+            assert_eq!(at(41, mode), None);
+            assert_eq!(at(i64::MIN, mode), None);
+            assert_eq!(at(i64::MAX, mode), None);
+            assert_eq!(
+                Dec64::<1>::from_raw(0).checked_interp(&xs[..0], &ys[..0], mode),
+                None
+            );
+            assert_eq!(
+                Dec64::<1>::from_raw(0).checked_interp(&xs, &ys[..2], mode),
+                None
+            );
+            assert_eq!(
+                Dec64::<1>::from_raw(0).checked_interp(&xs[..2], &ys, mode),
+                None
+            );
+            assert_eq!(
+                Dec64::<1>::from_raw(0).checked_interp(&xs[..1], &ys[..1], mode),
+                Some(Dec64::<2>::from_raw(0))
+            );
+            assert_eq!(
+                Dec64::<1>::from_raw(1).checked_interp(&xs[..1], &ys[..1], mode),
+                None
+            );
+        }
+        // x = 0.5: 1.5 steps. x = 1.1: 3 - 0.2 = 2.8 steps. x = 3.9: -2.8.
+        for (x, want) in [
+            (5, [1, 2, 1, 2, 2, 2]),
+            (11, [2, 3, 2, 3, 3, 3]),
+            (39, [-3, -2, -2, -3, -3, -3]),
+        ] {
+            for (mode, want) in modes.into_iter().zip(want) {
+                assert_eq!(
+                    at(x, mode),
+                    Some(Dec64::<2>::from_raw(want)),
+                    "{x} {mode:?}"
+                );
+            }
+        }
+        let xs = [Dec64::<1>::from_raw(i64::MIN), Dec64::from_raw(i64::MAX)];
+        let ys = [
+            Dec64::<2>::from_raw(i64::MAX),
+            Dec64::<2>::from_raw(i64::MIN),
+        ];
+        assert_eq!(xs[0].checked_interp(&xs, &ys, Floor), Some(ys[0]));
+        assert_eq!(xs[1].checked_interp(&xs, &ys, Floor), Some(ys[1]));
+        assert_eq!(
+            Dec64::<1>::from_raw(i64::MAX - 1).checked_interp(&xs, &ys, Floor),
+            Some(Dec64::<2>::from_raw(i64::MIN + 1))
+        );
+        let xs = [Dec64::<1>::from_raw(5), Dec64::from_raw(5)];
+        let ys = [Dec64::<2>::from_raw(1), Dec64::<2>::from_raw(9)];
+        assert_eq!(
+            xs[0].checked_interp(&xs, &ys, Floor),
+            Some(Dec64::<2>::from_raw(9))
+        );
+        // Points out of order: two adjacent entries that bracket the abscissa.
+        let xs = [0, 9, 4, 10].map(Dec64::<1>::from_raw);
+        let ys = [
+            Dec64::<2>::from_raw(0),
+            Dec64::<2>::from_raw(90),
+            Dec64::<2>::from_raw(40),
+            Dec64::<2>::from_raw(100),
+        ];
+        assert_eq!(
+            Dec64::<1>::from_raw(6).checked_interp(&xs, &ys, Floor),
+            Some(Dec64::<2>::from_raw(60))
+        );
+        assert_eq!(
+            Dec64::<1>::from_raw(2).checked_interp(&xs, &ys, Floor),
+            Some(Dec64::<2>::from_raw(20))
+        );
+    }
+
+    #[test]
+    fn lerp_beyond_32_bits() {
+        // Ends beyond 32 bits and the finest weight format, where the
+        // product needs 128 bits. Columns as MODES.
+        let w = |raw| Dec64::<18>::from_raw(raw);
+        let x = |raw| Dec64::<9>::from_raw(raw);
+        const HALF: i64 = 500_000_000_000_000_000;
+        let big = 1i64 << 50;
+        for (a, b, t, want) in [
+            (0, 1, HALF, [0, 1, 0, 1, 0, 1]),
+            (0, 1, HALF + 1, [0, 1, 0, 1, 1, 1]),
+            (0, 1, HALF - 1, [0, 1, 0, 0, 0, 0]),
+            (0, -1, HALF, [-1, 0, 0, -1, 0, 0]),
+            (
+                big,
+                big + 3,
+                HALF,
+                [big + 1, big + 2, big + 1, big + 2, big + 2, big + 2],
+            ),
+            (
+                -big,
+                -big - 3,
+                HALF,
+                [-big - 2, -big - 1, -big - 1, -big - 2, -big - 2, -big - 1],
+            ),
+            (i64::MIN, i64::MAX, HALF, [-1, 0, 0, -1, 0, 0]),
+            (i64::MAX, i64::MIN, HALF, [-1, 0, 0, -1, 0, 0]),
+            (i64::MIN, i64::MAX, 2 * HALF, [i64::MAX; 6]),
+            (i64::MAX, i64::MIN, 2 * HALF, [i64::MIN; 6]),
+            (i64::MIN, i64::MAX, 0, [i64::MIN; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    x(a).checked_lerp(x(b), w(t), mode),
+                    Some(x(want)),
+                    "{a} {b} {t} {mode:?}"
+                );
+            }
+        }
+        assert_eq!(x(0).checked_lerp(x(1), w(2 * HALF + 1), Floor), None);
+        assert_eq!(x(0).checked_lerp(x(1), w(i64::MAX), Floor), None);
+    }
+
+    #[test]
+    fn interp_beyond_32_bits() {
+        // A segment whose length does not fit an i64, on both axes: the
+        // table is the line y = -x - 1 (the complement of x), so every point
+        // is exact.
+        let xs = [Dec64::<1>::from_raw(i64::MIN), Dec64::from_raw(i64::MAX)];
+        let ys = [Dec64::<12>::from_raw(i64::MAX), Dec64::from_raw(i64::MIN)];
+        for mode in MODES {
+            for x in [
+                i64::MIN,
+                i64::MIN + 1,
+                -(1 << 40),
+                -1,
+                0,
+                1,
+                1 << 40,
+                i64::MAX - 1,
+                i64::MAX,
+            ] {
+                assert_eq!(
+                    Dec64::<1>::from_raw(x).checked_interp(&xs, &ys, mode),
+                    Some(Dec64::from_raw(!x)),
+                    "{x} {mode:?}"
+                );
+            }
+        }
+        // A third of a step on a segment of 3 * 2^40 points. Columns as
+        // MODES.
+        let xs = [Dec64::<1>::from_raw(0), Dec64::from_raw(3 << 40)];
+        let ys = [Dec64::<12>::from_raw(0), Dec64::from_raw(1)];
+        for (x, want) in [
+            (1i64 << 40, [0, 1, 0, 0, 0, 0]),
+            (2 << 40, [0, 1, 0, 1, 1, 1]),
+            (3 << 39, [0, 1, 0, 1, 0, 1]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    Dec64::<1>::from_raw(x).checked_interp(&xs, &ys, mode),
+                    Some(Dec64::from_raw(want)),
+                    "{x} {mode:?}"
+                );
+            }
+        }
     }
 }
