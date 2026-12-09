@@ -15,7 +15,7 @@ publish = false
 canary = []
 
 [dependencies]
-safenum = { path = "../.." }
+safenum = { path = "../..", features = ["float"] }
 
 # The default release profile, as a user of the crate gets it: no link-time
 # optimisation, which would hide a panic path that an ordinary build keeps.
