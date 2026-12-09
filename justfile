@@ -35,17 +35,19 @@ fmt-check:
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
 
-# Clippy with warnings denied.
+# Clippy with warnings denied, without and with the optional features.
 lint:
     cargo clippy --all-targets --locked -- -D warnings
+    cargo clippy --all-targets --locked --all-features -- -D warnings
 
 # Compile; --locked refuses to rewrite a stale Cargo.lock.
 compile:
     cargo build --locked
+    cargo build --locked --all-features
 
 # Run the test suite (proptest oracle, exhaustive small-range checks, doctests).
 test:
-    cargo test --all --locked
+    cargo test --all --locked --all-features
 
 # The test suite on a 32-bit target, run natively: a `usize` of 32 bits and
 # 64-bit arithmetic in software (needs gcc-multilib).
@@ -66,7 +68,9 @@ test-be:
 no-std:
     rustup target add {{ no_std_target }} {{ no_std_target_r }}
     cargo build --locked --target {{ no_std_target }}
+    cargo build --locked --all-features --target {{ no_std_target }}
     cargo build --locked --target {{ no_std_target_r }}
+    cargo build --locked --all-features --target {{ no_std_target_r }}
 
 # Build and test with the oldest supported compiler, which must be the
 # `rust-version` that Cargo.toml declares.
@@ -79,7 +83,7 @@ msrv:
         exit 1
     fi
     rustup toolchain install {{ msrv }} --profile minimal
-    cargo +{{ msrv }} test --all --locked
+    cargo +{{ msrv }} test --all --locked --all-features
 
 # Compare the public interface with the last published version and fail on a
 # breaking change that no commit announces. A commit since the last release tag
@@ -117,7 +121,16 @@ no-panic:
         echo "no-panic: the build with a deliberate panic linked: the check cannot fail" >&2
         exit 1
     fi
-    echo "no-panic: no panic path in the public operations."
+    # The float conversions are built from the bits: no routine of the
+    # soft-float library may be linked, even with the `float` feature on.
+    soft="$(readelf -Ws "target/{{ no_std_target }}/release/no-panic" \
+        | grep -E '__aeabi_[fd]|__aeabi_u?[il]2[fd]|__(add|sub|mul|div|fix|float|extend|trunc)[a-z]*[sd]f' || true)"
+    if [ -n "$soft" ]; then
+        echo "no-panic: floating-point routines are linked:" >&2
+        echo "$soft" >&2
+        exit 1
+    fi
+    echo "no-panic: no panic path in the public operations, and no floating-point routine."
 
 # Instruction counts: checks/insn-count runs each operation on 64 fixed
 # inputs for the bare-metal target, under qemu-arm, which logs every
@@ -147,7 +160,27 @@ insn-count-check:
 
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
-    cargo kani
+    cargo kani --all-features
+
+# One part of the proofs: part `k` (from 0) of `n`. The harnesses are taken in
+# the order of their names and dealt out in turn, so the parts together are
+# `just kani`. CI runs them side by side: one slow harness then holds up its
+# own part only (needs cargo-kani and jq).
+kani-shard k n:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # `cargo kani list` writes kani-list.json in the current directory.
+    trap 'rm -f kani-list.json' EXIT
+    cargo kani list --format json >/dev/null
+    mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
+    [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
+    args=()
+    for i in "${!all[@]}"; do
+        if [ $((i % {{ n }})) -eq {{ k }} ]; then args+=(--harness "${all[$i]}"); fi
+    done
+    echo "kani-shard: part {{ k }} of {{ n }}: $((${#args[@]} / 2)) of ${#all[@]} harnesses"
+    [ "${#args[@]}" -gt 0 ] || exit 0
+    cargo kani --exact "${args[@]}"
 
 # Mutation testing: every mutant of src/ must be caught by the tests
 # (needs cargo-mutants).
