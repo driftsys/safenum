@@ -183,20 +183,43 @@ against up to 128 steps of the loop it replaces.
   see the plain division in place of the multiplier, and so establish the
   operation given that the two agree.
 
-A division by a value known only when the program runs still uses the general
-algorithm.
+## Dividing 128 bits by a run-time value
+
+The quotients of the 64-bit types divide a 128-bit numerator by a 64-bit value
+known only when the program runs. The same long division applies; only the
+reciprocal \\( v \\) has to be computed without dividing. It is algorithm 3 of
+Möller and Granlund (2011): a table of 256 entries, indexed by the top nine bits
+of the shifted divisor, gives eleven bits of \\( v \\); three steps of Newton's
+iteration bring it to 21, 34 and 63 bits, and a last multiplication by the
+divisor corrects it to the exact value. The table is computed when the library
+is compiled, from its definition \\( \lfloor (2^{19} - 3 \cdot 2^8) / d_9
+\rfloor \\).
+
+The cost is about 360 instructions whatever the operands, against a loop of up
+to 128 steps.
+
+What checks it: the unit test `reciprocal_of_is_exact` compares the computed
+reciprocal with the one a 128-bit division gives, at both ends of each of the
+256 intervals of the table, on 20,000 pseudo-random divisors, each at eight
+shifts, and for every divisor up to 70,000.
+`div_round_wide_run_matches_div_round_wide` compares the rounded quotient with
+the plain 128-bit division in every mode. Two harnesses prove the same on 8-bit
+operands. The correctness of the iteration for every divisor is the theorem of
+the paper; it is not reproduced here and not proved by a harness.
+
+A 64-bit numerator divided by a run-time value still uses the general algorithm.
 
 ## Cost
 
 On a 32-bit processor:
 
-| Divisor                    | Dividend | Operation                                  | Used by                                                                                   |
-| -------------------------- | -------- | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| \\( 2^k \\)                | any      | shift and mask                             | every binary multiplication and rescale; binary to decimal                                |
-| \\( 10^k \\), compile-time | 32 bits  | the compiler's 32-bit multiplication       | `Dec32::round_to_int`, `Dec32::checked_rescale`                                           |
-| \\( 10^k \\), compile-time | 64 bits  | two 64-bit multiplications                 | `Dec32` product and conversion to binary; `Dec64::round_to_int`, `Dec64::checked_rescale` |
-| \\( 10^k \\), compile-time | 128 bits | four 64-bit multiplications                | `Dec64` product and conversion to binary                                                  |
-| run-time value             | 64 bits  | one software 64-bit division               | `checked_div`, `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_div_int` |
-| run-time value             | 128 bits | a loop of one step per bit of the quotient | the quotients of the 64-bit types                                                         |
+| Divisor                    | Dividend | Operation                                                            | Used by                                                                                   |
+| -------------------------- | -------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| \\( 2^k \\)                | any      | shift and mask                                                       | every binary multiplication and rescale; binary to decimal                                |
+| \\( 10^k \\), compile-time | 32 bits  | the compiler's 32-bit multiplication                                 | `Dec32::round_to_int`, `Dec32::checked_rescale`                                           |
+| \\( 10^k \\), compile-time | 64 bits  | two 64-bit multiplications                                           | `Dec32` product and conversion to binary; `Dec64::round_to_int`, `Dec64::checked_rescale` |
+| \\( 10^k \\), compile-time | 128 bits | four 64-bit multiplications                                          | `Dec64` product and conversion to binary                                                  |
+| run-time value             | 64 bits  | one software 64-bit division                                         | `checked_div`, `checked_div_to`, `saturating_div`, `saturating_div_to`, `checked_div_int` |
+| run-time value             | 128 bits | a reciprocal by Newton's iteration, then four 64-bit multiplications | the quotients of the 64-bit types                                                         |
 
 [What an operation costs](../guide/cost.md) gives the measured counts.

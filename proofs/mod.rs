@@ -7,8 +7,8 @@
 
 use crate::atan::angle;
 use crate::convert::{
-    Divisor, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul, interp_round,
-    isqrt_rem, sat_i32, shr_round,
+    Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
+    div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
 use crate::exp::exp2_magnitude;
 use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
@@ -130,6 +130,33 @@ fn div_round_wide_by_e18() {
     let d = 1_000_000_000_000_000_000u64;
     let want = div_round_wide(n, d as i128, mode);
     assert!(div_round_wide_by_mul(n, Divisor::new(d), mode) == want);
+}
+
+/// The reciprocal computed at run time is the one the division defines,
+/// for every 8-bit divisor; none for zero.
+#[kani::proof]
+fn reciprocal_of_small() {
+    let d: u8 = kani::any();
+    let got = Reciprocal::of(d as u64);
+    if d == 0 {
+        assert!(got.is_none());
+    } else {
+        assert!(got == Some(Reciprocal::exact(d as u64)));
+    }
+}
+
+/// The compiled div_round_wide_run is div_round_wide, for 8-bit dividends
+/// and divisors up to 15: every mode. Zero for a zero divisor.
+#[kani::proof]
+fn div_round_wide_run_small() {
+    let (n, d, mode): (i8, u8, Rounding) = (kani::any(), kani::any(), any_mode());
+    kani::assume(d < 16);
+    let got = div_round_wide_run_mul(n as i128, d as u64, mode);
+    if d == 0 {
+        assert!(got == 0);
+    } else {
+        assert!(got == div_round_wide(n as i128, d as i128, mode));
+    }
 }
 
 /// div_nz is the quotient, on 16-bit dividends and 8-bit divisors.

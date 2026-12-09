@@ -2,8 +2,8 @@ use core::fmt;
 
 use crate::{
     Dec32, Fx64, ParseDecError, Rounding,
-    convert::{Divisor, div_round, div_round_by, div_round_wide_by},
-    int128::{div_round_wide, fit_i64, sat_i64},
+    convert::{Divisor, div_round, div_round_by, div_round_wide_by, div_round_wide_run},
+    int128::{fit_i64, sat_i64},
 };
 
 /// Exact decimal on 64 bits: `value = raw * 10^-D`, stored in an `i64`.
@@ -159,7 +159,8 @@ impl<const D: u32> Dec64<D> {
         } else {
             (num, den)
         };
-        Some(div_round_wide(num, den, mode))
+        // 0 < den <= 2^63: it fits a u64.
+        Some(div_round_wide_run(num, den as u64, mode))
     }
 
     /// Quotient rounded once per `mode`; `None` for a zero divisor or a

@@ -44,18 +44,18 @@ instruction pays more for every division.
 
 ## Reading the table
 
-| Kind of cost                  | Operations                                                                             | Instructions   |
-| ----------------------------- | -------------------------------------------------------------------------------------- | -------------- |
-| Additions and comparisons     | sums, differences, signal decoding, the update of a filter                             | about 10       |
-| One multiplication, a shift   | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product | 10 to 60       |
-| A hardware 32-bit division    | division by an integer, the reading of a moving average                                | 20 to 40       |
-| Two 64-bit multiplications    | decimal product, decimal to binary                                                     | 60 to 70       |
-| A software 64-bit division    | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
-| A loop of 32 steps            | square root, hypotenuse                                                                | about 580      |
-| Wide products                 | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
-| Wide products and divisions   | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
-| Four 64-bit multiplications   | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
-| A bit-by-bit 128-bit division | the quotients of the 64-bit types                                                      | 1,200 to 4,300 |
+| Kind of cost                | Operations                                                                             | Instructions   |
+| --------------------------- | -------------------------------------------------------------------------------------- | -------------- |
+| Additions and comparisons   | sums, differences, signal decoding, the update of a filter                             | about 10       |
+| One multiplication, a shift | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product | 10 to 60       |
+| A hardware 32-bit division  | division by an integer, the reading of a moving average                                | 20 to 40       |
+| Two 64-bit multiplications  | decimal product, decimal to binary                                                     | 60 to 70       |
+| A software 64-bit division  | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
+| A loop of 32 steps          | square root, hypotenuse                                                                | about 580      |
+| Wide products               | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
+| Wide products and divisions | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
+| Four 64-bit multiplications | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
+| A reciprocal, then the same | the quotients of the 64-bit types                                                      | 360 to 410     |
 
 Three points follow for the choice of a format and of an operation.
 
@@ -67,9 +67,8 @@ Three points follow for the choice of a format and of an operation.
   about six times the binary one, with a worst case close to its mean. The same
   holds for the conversion from decimal to binary. Keep a computation in binary
   and cross once at each end.
-- **A quotient of two values costs far more in the 64-bit types.** Their divisor
-  is known only when the program runs, and the 128-bit division is done one bit
-  at a time. Their sums, products and conversions stay within a few times the
-  32-bit ones.
+- **The 64-bit types cost three to six times the 32-bit ones** where they
+  multiply or divide, and no more: their 128-bit divisions are done with a
+  reciprocal, not one bit at a time. Their sums cost the same.
 - **A mathematical function costs the same at every format.** Its kernel works
   at one precision, whatever `F` or `D` is.

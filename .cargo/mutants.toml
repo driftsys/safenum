@@ -11,10 +11,10 @@ exclude_re = [
   # Equivalent: when r == q0 the estimate is not too large, and then
   # r < 2^64 - norm (Möller and Granlund, theorem 2). Taking the branch
   # adds norm without wrapping, and the next test takes it back.
-  "replace > with >= in Divisor::digit",
+  "replace > with >= in Reciprocal::digit",
   # Equivalent: both `|` of this function join disjoint bits (a value
   # shifted left by s with one below 2^s; two limbs of a 128-bit value).
-  "replace \\| with \\^ in Divisor::div_rem_wide",
+  "replace \\| with \\^ in Reciprocal::div_rem_wide",
   # Compiled only under `cargo kani`: accessors of the filters' state for
   # the proofs, which the test suite cannot see.
   "LowPass<F>::with_state",
