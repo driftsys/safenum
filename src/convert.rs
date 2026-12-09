@@ -64,6 +64,10 @@ pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
 /// as `/` and `%` do, but leave no panic path where the compiler cannot see
 /// that `d > 0`; with a constant `d` the test disappears.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "rem != 0 here, so d >= 2 and |t| <= 2^62: t - 1 and q + 1 fit; rem + d and d - r are in (0, d)"
+)]
 pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
     // d > 0, so neither the quotient nor the remainder can fail. The pair
     // compiles to one division (and stays cheap for the model checker,
@@ -117,6 +121,10 @@ pub(crate) const fn div_nz(n: u64, d: u64) -> u64 {
 /// `q + 1` is only taken when `r != 0`, which implies `d >= 2`: with
 /// `q <= 2^63`, as for the magnitudes of two `i64`, it cannot overflow.
 #[inline(always)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q + 1 only when r != 0, so d >= 2 and q, a quotient of a u64 by d, is below 2^63"
+)]
 const fn round_magnitude(q: u64, r: u64, d: u64, negative: bool, mode: Rounding) -> u64 {
     if rounds_up(r, d, negative, q & 1 != 0, mode) {
         q + 1
@@ -129,6 +137,10 @@ const fn round_magnitude(q: u64, r: u64, d: u64, negative: bool, mode: Rounding)
 /// remainder of the magnitudes, `negative` the sign of the quotient and
 /// `odd` the parity of its truncated magnitude.
 #[inline(always)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r < d by the precondition: d - r is in (0, d)"
+)]
 const fn rounds_up(r: u64, d: u64, negative: bool, odd: bool, mode: Rounding) -> bool {
     if r == 0 {
         return false;
@@ -227,6 +239,10 @@ impl Reciprocal {
         clippy::cast_possible_truncation,
         reason = "the quotient is in [2^64, 2^65): its low half is the reciprocal, by definition"
     )]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "d >= 1 by the precondition, so norm >= 2^63 is not zero"
+    )]
     pub(crate) const fn exact(d: u64) -> Self {
         let shift = d.leading_zeros();
         let norm = d << shift;
@@ -250,6 +266,10 @@ impl Reciprocal {
     /// same value as [`Reciprocal::exact`] gives, which the tests compare
     /// over every interval of the table.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "norm >> 24 is below 2^40 and norm >> 1 below 2^63, each plus at most one"
+    )]
     pub(crate) const fn of(d: u64) -> Option<Self> {
         if d == 0 {
             return None;
@@ -293,6 +313,10 @@ impl Divisor {
         clippy::cast_possible_truncation,
         reason = "m is in [2^64, 2^65): its low half is m - 2^64, the part that is kept"
     )]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "d >= 1 is asserted above; d - 1 < 2^63 has at most 63 bits, so bits <= 63 and 64 + bits <= 127"
+    )]
     pub(crate) const fn new(d: u64) -> Self {
         assert!(d >= 1 && d <= 1 << 63, "Divisor: out of range");
         // The bits of d - 1: zero for d = 1.
@@ -311,6 +335,10 @@ impl Divisor {
 
     /// `(floor(n / d), n mod d)`, for every `n`.
     #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "bits is not zero in that branch"
+    )]
     pub(crate) const fn div_rem(self, n: u64) -> (u64, u64) {
         // floor(n * m / 2^64) = n + t, with t the high half of n * low. The
         // sum may reach 2^65, so it is halved first: (n - t) / 2 + t is
@@ -375,6 +403,10 @@ impl Reciprocal {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the two casts take the high and the low limb of n"
+    )]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the shift counts the leading zeros of d >= 1: at most 63"
     )]
     pub(crate) const fn div_rem_wide(self, n: u128) -> (u128, u64) {
         let (hi, lo) = ((n >> 64) as u64, n as u64);
@@ -449,6 +481,10 @@ pub(crate) const fn div_round_wide_run_mul(n: i128, d: u64, mode: Rounding) -> i
 /// reciprocal. Always inlined: with a compile-time reciprocal its shifts
 /// and its multiplier are then constants.
 #[inline(always)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q + 1 only when r != 0, so d >= 2 and q <= 2^126"
+)]
 const fn div_round_wide_recip(n: i128, by: Reciprocal, mode: Rounding) -> i128 {
     let negative = n.is_negative();
     let (q, r) = by.div_rem_wide(n.unsigned_abs());
@@ -505,6 +541,10 @@ pub(crate) const fn div_round_by_mul(n: i64, by: Divisor, mode: Rounding) -> i64
 ///
 /// Works on unsigned magnitudes, so `i64::MIN` needs no special case as a
 /// dividend or as a divisor.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r < ud; q + 1 only when r != 0, so ud >= 2 and q <= 2^62"
+)]
 const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     // den < 0: the quotient is negative exactly when num is positive.
     let negative = num.is_positive();
@@ -553,6 +593,10 @@ const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
 /// `round(n / 2^k, mode)` with shifts only: [`div_round`] for a power-of-two
 /// divisor. Precondition: `k <= 62`.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "k is in 1..=62 after the return for zero: 2^k <= 2^62 and k - 1 >= 0; |q| <= 2^62, so q + 1 fits"
+)]
 pub(crate) const fn shr_round(n: i64, k: u32, mode: Rounding) -> i64 {
     if k == 0 {
         return n;
@@ -589,6 +633,10 @@ pub(crate) const fn shr_round(n: i64, k: u32, mode: Rounding) -> i64 {
 /// Resolve an exact tie between the floor quotient `q` and `q + 1`, for a
 /// dividend `n` (the divisor is positive, so `n` carries the sign).
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "called on an exact tie only, where the divisor is at least 2: |q| <= 2^62"
+)]
 const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
     let up = match mode {
         // Away from zero: up for a positive value, down (q) for a negative.
@@ -606,6 +654,10 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
 ///
 /// Digit-by-digit method: 32 iterations whatever `n`, no division and no
 /// multiplication.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q is below 2^63 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction"
+)]
 pub(crate) const fn isqrt_rem(n: u64) -> (u64, u64) {
     let mut rem = n;
     let mut q = 0u64;
@@ -629,6 +681,10 @@ pub(crate) const fn isqrt_rem(n: u64) -> (u64, u64) {
 /// (`(q + 1/2)^2 = q^2 + q + 1/4` and `n` is an integer). The root of an
 /// integer is never exactly on a midpoint, so the three nearest modes agree.
 /// The result is at most `2^32`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q is the root of a u64, below 2^32"
+)]
 pub(crate) const fn sqrt_round(n: u64, mode: Rounding) -> u64 {
     let (q, rem) = isqrt_rem(n);
     let up = match mode {
@@ -658,6 +714,10 @@ pub(crate) const fn at<T: Copy>(xs: &[T], i: usize) -> Option<T> {
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the result lies between y0 and y1, two i32"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "|dy| < 2^32 and num <= den < 2^32: the product is below 2^64; q <= |dy| and y0 is an i32, so the sums are below 2^34; r < den; 2 * rem < 2^33"
 )]
 pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rounding) -> i32 {
     let dy = y1 as i64 - y0 as i64;

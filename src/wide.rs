@@ -19,6 +19,10 @@ impl U128 {
     pub(crate) const ONE: Self = Self { hi: 0, lo: 1 };
 
     /// The exact product `a * b`, from four 32-bit by 32-bit products.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the halves are below 2^32: each product fits; mid is three terms below 2^32; hi is the high half of a product, below 2^64; the parts of lo have no bit in common"
+    )]
     pub(crate) const fn mul(a: u64, b: u64) -> Self {
         let (a1, a0) = (a >> 32, a & LOW32);
         let (b1, b0) = (b >> 32, b & LOW32);
@@ -53,6 +57,10 @@ impl U128 {
     }
 
     /// `floor(self / 2^n)`; zero for `n >= 128`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "0 < n < 64 in the first branch, where the two parts have no bit in common; n >= 64 in the second"
+    )]
     pub(crate) const fn shr(self, n: u32) -> Self {
         if n == 0 {
             self
@@ -73,6 +81,10 @@ impl U128 {
     }
 
     /// `self * 2^n`, modulo 2^128; zero for `n >= 128`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "0 < n < 64 in the first branch, where the two parts have no bit in common; n >= 64 in the second"
+    )]
     pub(crate) const fn shl(self, n: u32) -> Self {
         if n == 0 {
             self
@@ -95,6 +107,10 @@ impl U128 {
     /// `floor(self * rhs / 2^n)` modulo 2^128, for `n` in `1..=127`: the
     /// 256-bit product from four 64-bit by 64-bit products, then the shift.
     /// The result is exact when it is below 2^128.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n is in 1..=127 by the precondition"
+    )]
     pub(crate) const fn mul_shr(self, rhs: Self, n: u32) -> Self {
         let ll = Self::mul(self.lo, rhs.lo);
         let lh = Self::mul(self.lo, rhs.hi);
@@ -130,6 +146,7 @@ impl U128 {
     /// `self / 2^n` rounded per `mode`, for any `n`. The value is
     /// non-negative, so `Trunc` is `Floor` and "away from zero" is "up".
     /// Precondition: the result is below 2^128 (true whenever `n >= 1`).
+    #[expect(clippy::arithmetic_side_effects, reason = "rem != 0 here, so n >= 1")]
     pub(crate) const fn shr_round(self, n: u32, mode: Rounding) -> Self {
         let q = self.shr(n);
         let rem = self.sub(q.shl(n));

@@ -120,6 +120,10 @@ const MANTISSA_ERR: u64 = 64;
 /// `2^f * 2^62` for `f = frac / 2^64` in `[0, 1)`: within 8 of the true
 /// value, which lies in `[2^62, 2^63)`. Exact for `frac == 0`. The two
 /// early returns are unreachable: both indices are in range.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "n > 0 in the loop; p is below the sum of the coefficients, itself below 2^59, like each coefficient; t < 2^63 and the high half of t * p is below 2^58"
+)]
 const fn exp2_frac(frac: u64) -> u64 {
     // f = i/32 + z/(32 * 2^64): the table gives 2^(i/32), the polynomial
     // p = 2^(z/32) - 1 as a fraction of 2^64.
@@ -144,6 +148,10 @@ const fn exp2_frac(frac: u64) -> u64 {
 
 /// Split `t = ±mag * mant / 2^shift` into `floor(t)` and the fraction of
 /// `t` as a multiple of 2^-64, truncated. `shift` is in `62..=93`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "whole < 2^34; each shift count is computed in the branch where it is not negative, shift being in 62..=93"
+)]
 const fn exp2_reduce(neg: bool, mag: u32, mant: u64, shift: u32) -> (i64, u64) {
     // Below 2^96; its integer part is below 2^34.
     let prod = U128::mul(mag as u64, mant);
@@ -191,6 +199,10 @@ pub(crate) const fn exp2_round(
 /// `frac` is zero: the result is correctly rounded. Otherwise the exponent
 /// is within 66 * 2^-64 of the true one, and the result is faithful: the
 /// directed modes round the lower or the upper end of the error interval.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "-64 <= k <= 31 after the two returns above: 62 - k is in 31..=126"
+)]
 pub(crate) const fn exp2_magnitude(
     k: i64,
     frac: u64,
@@ -243,6 +255,10 @@ const fn exp2_scaled(raw: i32, mant: u64, shift: u32, scale: u32, mode: Rounding
 }
 
 /// `2^x` for `x = raw / 2^f`, as a raw value of the same format.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, in 1..=30 in this branch: 2^f - 1 and 64 - f are positive"
+)]
 pub(crate) const fn fx_exp2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     // The reduction is exact: the integer and fraction bits of the value.
     let frac = if f == 0 {
@@ -255,6 +271,10 @@ pub(crate) const fn fx_exp2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `e^x` for `x = raw / 2^f`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the constant shift is 63 and f, the F of an Fx32, is at most 30"
+)]
 pub(crate) const fn fx_exp(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw == 0 {
         return Some(1 << f);
@@ -264,6 +284,10 @@ pub(crate) const fn fx_exp(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `10^x` for `x = raw / 2^f`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, at most 30: 2^f - 1 fits an i32; the constant shift is 62"
+)]
 pub(crate) const fn fx_exp10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw >= 0 && raw & ((1 << f) - 1) == 0 {
         // A non-negative integer: 10^n * 2^f, exact when it fits.
@@ -282,6 +306,10 @@ pub(crate) const fn fx_exp10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `2^x` for `x = raw / 10^d`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "step is a power of ten, at least 1: neither zero nor -1"
+)]
 pub(crate) const fn dec_exp2(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&INV_POW10, d)) else {
         return None;
@@ -308,6 +336,10 @@ pub(crate) const fn dec_exp(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
 }
 
 /// `10^x` for `x = raw / 10^d`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "step is a power of ten, at least 1: neither zero nor -1; the quotient is an i32 and d <= 9"
+)]
 pub(crate) const fn dec_exp10(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&LOG2_10_POW10, d)) else {
         return None;

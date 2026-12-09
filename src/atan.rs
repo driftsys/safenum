@@ -99,6 +99,10 @@ const fn wide(lo: u64) -> U128 {
 
 /// `scale * atan(n / dn)` as an interval in units of 2^-62 of a step, for
 /// `n / dn <= 1/128`, `scale * n <= 2^60` and `0 < dn <= 2^38`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "scale * n <= 2^60 by the precondition; each product q * dn is at most its dividend; a remainder is below dn <= 2^38, so the two digits are below 2^26; w / 2^62 <= 2^60"
+)]
 const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
     // The leading term scale * n / dn: its integer part, then 52
     // fractional bits by long division.
@@ -130,6 +134,10 @@ const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
 /// octant, as an interval in units of 2^-62 of a step: `lo <= hi`, `hi` in
 /// `1..=2^31`. With `swap` the point is `(lo, hi)`; with `flip` its
 /// abscissa is negative.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "lo <= hi <= 2^31 gives twice <= 128 and i <= 64: the products are at most 2^37 and the divisor at most 2^38; s is a u32; turns is 0, 1 or 2"
+)]
 pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale) -> (U128, U128) {
     let s = scale.value as u64;
     // i = round(64 lo / hi), and the rest of the rotation by atan(i / 64):
@@ -173,6 +181,10 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
 
 /// `atan2(y, x)` in steps of the format: `None` for `y = x = 0` and when
 /// the result does not fit.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "over <= ay, and ax + over is the larger magnitude, at most 2^31; r is at most pi * 2^30, far from i64::MIN"
+)]
 const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
     // The larger magnitude divides the smaller: `over` is what |y| has above

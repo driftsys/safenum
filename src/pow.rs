@@ -612,6 +612,10 @@ pub(crate) const POW10: [u32; 10] = [
 
 /// `log2(a) * 2^120` for `a` in `1..=2^31`: within 2^-110 of the true
 /// logarithm, and exact when `a` is a power of two.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; n > 0 in the loop"
+)]
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
     // `a | 1` has the leading bit of `a` and is visibly not zero.
@@ -672,6 +676,10 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
 }
 
 /// `base^e` when it fits in 64 bits, for `e >= 1`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "e | 1 is a non-zero u32: at most 31 leading zeros"
+)]
 pub(crate) const fn pow_u64(base: u64, e: u32) -> Option<u64> {
     if base <= 1 {
         return Some(base);
@@ -756,6 +764,10 @@ pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
 
 /// The greatest common divisor of `v` and the scale (the scale itself for
 /// `v = 0`).
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "k > 0 in the loop; g divides the scale, a u32"
+)]
 pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
     // The lowest set bit of v, capped at the power of two of the scale.
     let capped = v | (1u64 << scale.twos);
@@ -777,6 +789,10 @@ pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
 /// a fraction in units of 2^-64, for a product in units of 2^-150. The
 /// integer is within -257..=256: a product of 2^8 or more is out of range
 /// on one side or the other.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the high half of a product is at most 2^64 - 2; top < 2^30 in that branch, where the two parts have no bit in common; 0 <= int <= 256"
+)]
 pub(crate) const fn exponent(l: U128, m: u64, negate: bool) -> (i64, u64) {
     // The product on three words: top, mid and the low word of `low`.
     let high = U128::mul(l.hi, m);
@@ -801,6 +817,10 @@ pub(crate) const fn exponent(l: U128, m: u64, negate: bool) -> (i64, u64) {
 
 /// The integer `s` with `s^b = p`, if there is one, for `p` in `1..2^32`
 /// and `b >= 2`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "mask <= 2^31 and s holds only higher bits of the same word: s + mask < 2^32"
+)]
 pub(crate) const fn root(p: u64, b: u32) -> Option<u64> {
     // s is below 2^(32 / b). From its highest possible bit down, each bit
     // is kept when the power stays at or below p.
@@ -833,6 +853,10 @@ const fn log2_ratio(a: u32, scale: Scale) -> (U128, bool) {
 
 /// `x^y` in steps of the format, for `x = raw / scale` and
 /// `y = exp / scale`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "e is a u32, widened; the bits of the scale are at most 30, the scale being at most 2^30 or 10^9"
+)]
 const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     // |y| = e / b in lowest terms.
     let ya = exp.unsigned_abs() as u64;
@@ -890,6 +914,10 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
 }
 
 /// `x^n` in steps of the format, for `x = raw / scale`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "0 <= magnitude < 2^63: its opposite fits"
+)]
 const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     if n == 0 {
         // x^0 = 1, for zero too.
@@ -934,6 +962,10 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
 /// `scale * (u / v)^e` rounded per `mode`, when it is a fraction of two
 /// 63-bit integers: `Some(None)` if the rounded value does not fit, and
 /// `None` if the fraction is not that small.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "0 <= num < 2^63 after the test above: its opposite fits"
+)]
 pub(crate) const fn powi_exact(
     u: u64,
     v: u64,

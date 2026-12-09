@@ -11,6 +11,10 @@ use crate::Rounding;
 /// Rounds a quotient given by its floor `q` and its remainder `0 <= r < d`,
 /// for a dividend whose sign is `negative`.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "0 <= r < d: d - r is in (0, d]; r != 0 where q + 1 is taken, so it is at most the ceiling of the exact quotient, which fits"
+)]
 const fn round_quotient(q: i128, r: i128, d: i128, negative: bool, mode: Rounding) -> i128 {
     if r == 0 {
         return q;
@@ -54,6 +58,10 @@ pub(crate) const fn div_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
 
 /// `n / 2^k` rounded per `mode`, for `k <= 126`.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "d = 2^k with k <= 126: d - 1 >= 0"
+)]
 pub(crate) const fn shr_round_wide(n: i128, k: u32, mode: Rounding) -> i128 {
     let d = 1i128 << k;
     round_quotient(n >> k, n & (d - 1), d, n.is_negative(), mode)

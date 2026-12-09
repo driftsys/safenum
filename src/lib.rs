@@ -52,14 +52,17 @@
     clippy::indexing_slicing,
     clippy::allow_attributes_without_reason
 )]
-// A cast that can lose value needs its reason, in the library. The tests
-// and the proof harnesses build their values with plain casts.
+// A cast that can lose value needs its reason, in the library, and so does
+// an operator that can overflow, divide by zero or negate the lowest
+// value. The tests and the proof harnesses build their values with plain
+// casts and plain operators.
 #![cfg_attr(
     not(any(test, kani)),
     deny(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_possible_wrap
+        clippy::cast_possible_wrap,
+        clippy::arithmetic_side_effects
     )
 )]
 

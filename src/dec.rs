@@ -92,6 +92,10 @@ impl<const D: u32> Dec32<D> {
     /// ```compile_fail
     /// let _ = safenum::Dec32::<10>::checked_from_int(0);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|int| <= 2^31 and SCALE <= 10^9: the product stays below 2^61"
+    )]
     pub const fn checked_from_int(int: i32) -> Option<Self> {
         // |int| <= 2^31 and SCALE <= 10^9: the product stays below 2^61.
         let wide = (int as i64) * Self::SCALE;
@@ -181,6 +185,10 @@ impl<const D: u32> Dec32<D> {
     /// let x: Dec32<2> = "-0.01".parse().unwrap();
     /// assert_eq!(x.checked_sqrt(Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "raw < 2^31 and SCALE <= 10^9: the radicand is below 2^61"
+    )]
     pub const fn checked_sqrt(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         if self.0 < 0 {
@@ -203,6 +211,10 @@ impl<const D: u32> Dec32<D> {
     /// assert_eq!(three.checked_recip(Rounding::Ceil).unwrap().to_string(), "0.334");
     /// assert_eq!(Dec32::<3>::ZERO.checked_recip(Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "SCALE <= 10^9, a constant: its square is at most 10^18 < 2^63"
+    )]
     pub const fn checked_recip(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         // The raw result is 10^(2D) / raw, and 10^(2D) <= 10^18 < 2^63.
@@ -226,6 +238,10 @@ impl<const D: u32> Dec32<D> {
     /// assert_eq!(d("1").checked_hypot(d("1"), Rounding::Ceil), Some(d("1.42")));
     /// assert_eq!(Dec32::<2>::MAX.checked_hypot(Dec32::MAX, Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both magnitudes are at most 2^31: each square is at most 2^62 and the sum at most 2^63, in a u64"
+    )]
     pub const fn checked_hypot(self, rhs: Self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         // Each square is at most 2^62: the sum is at most 2^63 and fits u64.
@@ -607,6 +623,10 @@ impl<const D: u32> Dec32<D> {
     /// assert_eq!(y.to_string(), "1.50");
     /// assert_eq!(X::from_raw(41).checked_interp(&xs, &ys, Rounding::Floor), None);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n >= 1 after the test above; lo + bit < 2^(k + 1) with 2^k <= n, a slice length, below half the range of usize; lo is an index below n"
+    )]
     pub const fn checked_interp<const D2: u32>(
         self,
         xs: &[Self],
@@ -677,6 +697,10 @@ impl<const D: u32> Dec32<D> {
     /// use safenum::{Dec32, Rounding};
     /// let _ = Dec32::<2>::from_raw(1).checked_rescale::<10>(Rounding::Floor);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|raw| <= 2^31 and the factor is at most 10^9, D2 being at most 9: the product stays below 2^61"
+    )]
     pub const fn checked_rescale<const D2: u32>(self, mode: Rounding) -> Option<Dec32<D2>> {
         let () = Dec32::<D2>::SCALE_OK;
         if D2 >= D {
@@ -713,6 +737,10 @@ impl<const D: u32> Dec32<D> {
     /// let a = Dec32::<2>::ONE;
     /// let _: Option<Dec32<10>> = a.checked_mul_to(Dec32::<2>::ONE, Rounding::Floor);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a|, |b| <= 2^31: the product is within 2^62; D and D2 are at most 9; the second product is of an i32 value by at most 10^9"
+    )]
     pub const fn checked_mul_to<const D2: u32, const OUT: u32>(
         self,
         rhs: Dec32<D2>,
@@ -760,6 +788,10 @@ impl<const D: u32> Dec32<D> {
     /// let a = Dec32::<2>::ONE;
     /// let _: Option<Dec32<10>> = a.checked_div_to(Dec32::<2>::ONE, Rounding::Floor);
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "OUT and D2 are at most 9; |b| <= 2^31 and the factor is at most 10^9: the product stays below 2^61"
+    )]
     pub const fn checked_div_to<const D2: u32, const OUT: u32>(
         self,
         rhs: Dec32<D2>,
@@ -870,6 +902,10 @@ impl<const D: u32> Dec32<D> {
     /// // D = 10 is out of range here too.
     /// let _ = safenum::Dec32::<10>::parse("1");
     /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "mag <= 2^31 + 1 before each digit, a value in 0..=9, is added: below 2^35; frac_digits <= D after the test above; at most 9 paddings by 10 keep mag below 2^62, and pad > 0 in the loop"
+    )]
     pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
         let () = Self::SCALE_OK;
         // Magnitudes above 2^31 never fit; the accumulator stops there so
@@ -978,6 +1014,10 @@ impl<const D: u32> Default for Dec32<D> {
 /// (`-12.34`, `0.05`, `7` for `D = 0`). Every formatter flag is ignored:
 /// width, fill, precision and `+`.
 impl<const D: u32> fmt::Display for Dec32<D> {
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the scale is 10^D, at least 1: not zero, and the operands are unsigned"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs() as u64;
         let scale = Self::SCALE.cast_unsigned();

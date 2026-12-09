@@ -136,6 +136,10 @@ const POW10: [u32; 10] = [
 const LOG_ERR: u64 = 5;
 
 /// `a * b / 2^62`, truncated towards zero.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "0 <= mag < 2^57 and s is 0 or -1: the result is mag or -mag"
+)]
 const fn mul62(a: i64, b: i64) -> i64 {
     // |a| < 2^63 and |b| <= 2^56 at every call: the quotient fits.
     let mag = U128::mul(a.unsigned_abs(), b.unsigned_abs())
@@ -149,6 +153,10 @@ const fn mul62(a: i64, b: i64) -> i64 {
 
 /// `log2(a) * 2^59` for `a` in `1..2^31`: within 1.25 of the true value,
 /// and exact when `a` is a power of two.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a is below 2^31 and not a power of two here: e <= 30; m < 2^31 and inv < 2^32, so the product is below 2^63; |r| < 2^56 keeps |h| below 1.02 * |q1| < 2^63; the table entry is below 2^62; e * 2^59 + 2^61 < 2^64"
+)]
 pub(crate) const fn log2_int(a: u32) -> u64 {
     // a = 2^e * m with m in [1, 2).
     // `a | 1` has the leading bit of `a` and is visibly not zero.
@@ -186,6 +194,10 @@ pub(crate) const fn log2_int(a: u32) -> u64 {
 /// magnitude, where `log` is `log2_int(a)`, `off` is a multiple of 2^-59 and the product is in
 /// units of 2^-59 of the constant: within `LOG_ERR * mant` of the true
 /// value.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "each difference is taken in the branch where it is not negative"
+)]
 const fn log_wide(log: u64, off: u64, mant: u64) -> (bool, U128) {
     let neg = log < off;
     let mag = if neg { off - log } else { log - off };
@@ -202,6 +214,10 @@ const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> 
 
 /// The scaling and the rounding of `log_scaled`, for a logarithm `log` in
 /// units of 2^-59.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the shift is at most 65, a constant of the tables; mag < 2^36"
+)]
 pub(crate) const fn log_round(
     log: u64,
     off: u64,
@@ -290,6 +306,10 @@ const fn exact(v: i64) -> Option<i32> {
 }
 
 /// `log2(x)` for `x = raw / 2^f`, as a raw value of the same format.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the count of zeros and f are at most 31: the product is below 2^35; the constant shift is 63 and f <= 30"
+)]
 pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw <= 0 {
         return None;
@@ -305,6 +325,10 @@ pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `ln(x)` for `x = raw / 2^f`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the constant shift is 64 and f, the F of an Fx32, is at most 30"
+)]
 pub(crate) const fn fx_ln(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw <= 0 {
         return None;
@@ -317,6 +341,10 @@ pub(crate) const fn fx_ln(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `log10(x)` for `x = raw / 2^f`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, at most 30: 2^f - 1 fits an i32; the constant shift is 65"
+)]
 pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     if raw <= 0 {
         return None;
@@ -332,6 +360,10 @@ pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
 }
 
 /// `log2(x)` for `x = raw / 10^d`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q * scale <= a and q * a <= scale, q being the quotient; a > 0; the count of zeros is at most 31 and the scale at most 10^9"
+)]
 pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     let (Some(scale), Some(off), Some((mant, shift))) =
         (at(&POW10, d), at(&LOG2_POW10, d), at(&POW10_SCALE, d))
@@ -378,6 +410,10 @@ pub(crate) const fn dec_ln(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
 }
 
 /// `log10(x)` for `x = raw / 10^d`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "k and d are at most 9 and the scale at most 10^9: the product is within 2^34"
+)]
 pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     let (Some(scale), Some(off), Some((mant, shift))) =
         (at(&POW10, d), at(&LOG2_POW10, d), at(&LOG10_2_POW10, d))
