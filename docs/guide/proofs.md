@@ -234,6 +234,25 @@ that takes a mode.
 | `log64_kernel_total`            | the kernel of the logarithms                                                                            | every positive `i64`                                                                                                    | no panic; the result is below 63                                                                                                                                                                                                           |
 | `log64_round_total`             | the scaling and rounding of the logarithms                                                              | every kernel result and offset below `2^127`, every normalised 128-bit constant, every shift from 65 to 129, every mode | no panic. With `log64_kernel_total`: the logarithms cannot panic in any format                                                                                                                                                             |
 
+### Floating point (feature `float`)
+
+The conversions of [the reference page](../reference/float.md). Kani reasons on
+the bits of a float exactly, so the harnesses compare with the processor's own
+operations where those are correctly rounded.
+
+| Harness                  | Inputs                         | Property                                                                           |
+| ------------------------ | ------------------------------ | ---------------------------------------------------------------------------------- |
+| `fx24_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `fx24_from_f32_total`    | all `f32` bits                 | the same                                                                           |
+| `fx24_from_f64_value`    | all `f64` between -128 and 127 | `Floor` and `Ceil` bracket the float scaled by \\( 2^{24} \\); each mode gives one |
+| `fx24_f64_round_trip`    | all `i32`                      | `Fx32<24>` to `f64` and back returns the value, in every mode                      |
+| `fx0_to_f32_is_the_cast` | all `i32`                      | nearest-even equals the processor's conversion; directed modes bracket it          |
+| `dec2_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `dec2_to_f64_small`      | all `i16`                      | finite, of the sign of the value, every mode between `Floor` and `Ceil`            |
+
+The decimal conversion to a float divides 128 bits by the scale: its value is
+proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
+
 ## Where the proofs stop
 
 | Not proved                                                                                                                                                                                                                                       | Established by                                                                                                                                                                                           |
@@ -273,3 +292,10 @@ just kani
 ```
 
 A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
+
+CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
+`just kani-shard 3 4`: the harnesses are taken in the order of their names and
+dealt out in turn, so the four parts together are `just kani`. The time of a
+proof is not stable: the same harness on the same code has taken from seven
+minutes to over an hour on different runners. A part that is cut by its time
+limit on a harness the change did not touch is run again.

@@ -3,6 +3,9 @@
 # proofs/ is compiled only under `cargo kani`; the test suite cannot see it.
 exclude_globs = ["**/proofs/**"]
 
+# The optional features are part of the crate: mutate and test them too.
+all_features = true
+
 # Equivalent mutants: at x == i32::MAX (or MIN) both branches of sat_i32
 # return the same value, so `>` vs `>=` cannot be observed.
 exclude_re = [

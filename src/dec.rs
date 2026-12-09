@@ -40,7 +40,7 @@ use crate::{
 pub struct Dec32<const D: u32>(pub(crate) i32);
 
 impl<const D: u32> Dec32<D> {
-    const SCALE_OK: () = assert!(D <= 9, "Dec32<D>: D must be at most 9");
+    pub(crate) const SCALE_OK: () = assert!(D <= 9, "Dec32<D>: D must be at most 9");
     /// `10^D`, resolved at compile time.
     pub const SCALE: i64 = {
         let () = Self::SCALE_OK;
