@@ -12,8 +12,9 @@ float, no panic. Every operation that can round takes a `Rounding`; every
 operation that can overflow is `checked_` (returns `None`) or `saturating_`
 (clamps).
 
-Follow the six steps in order. The figures come from the book in `docs/`; the
-page is named each time, and the book wins if the two disagree.
+`reference/api.md` lists the signatures. Follow the six steps in order. The
+figures come from the book in `docs/`; the page is named each time, and the book
+wins if the two disagree.
 
 ## 1. Take the decimal format from the specification
 

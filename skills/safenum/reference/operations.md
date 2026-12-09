@@ -51,13 +51,13 @@ No mathematical function. `Fx64<32>` and `Dec64<4>` were measured.
 
 ## Signals and filters
 
-| Operation                           | Guarantee                                         | Cost     |
-| ----------------------------------- | ------------------------------------------------- | -------- |
-| `Linear::checked_decode`            | exact                                             | 5 (9)    |
-| `Linear::encode`                    | rounded once                                      | 67 (104) |
-| `LowPass::update`                   | within one step of the exact filter, nearest mode | 12 (14)  |
-| `MovingAverage::update` and `value` | exact sum, rounded once when read                 | 30 (36)  |
-| `Integrator::saturating_update`     | exact sum, clamped                                | 9 (11)   |
+| Operation                           | Guarantee                                                      | Cost     |
+| ----------------------------------- | -------------------------------------------------------------- | -------- |
+| `Linear::checked_decode`            | exact                                                          | 5 (9)    |
+| `Linear::encode`                    | rounded once                                                   | 67 (104) |
+| `LowPass::update`                   | within one step (`2^-F`) of the unrounded filter, nearest mode | 12 (14)  |
+| `MovingAverage::update` and `value` | exact sum, rounded once when read                              | 30 (36)  |
+| `Integrator::saturating_update`     | exact sum, clamped                                             | 9 (11)   |
 
 ## Bounds to quote
 
