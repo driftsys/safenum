@@ -129,6 +129,41 @@ jobs:
       - run: just test
       - run: just lint
 
+  # The same tests on a 32-bit target (run natively) and on a big-endian one
+  # (under qemu): a width or a byte order assumed by mistake fails here.
+  targets:
+    name: tests on ${{ matrix.name }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tests != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 32-bit x86
+            recipe: test-32
+            packages: gcc-multilib
+          - name: big-endian s390x
+            recipe: test-be
+            packages: gcc-s390x-linux-gnu libc6-dev-s390x-cross qemu-user
+    steps:
+      - uses: actions/checkout@v4
+      - name: install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.recipe }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }}
+      - name: install the cross toolchain
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.packages }}
+      - run: just ${{ matrix.recipe }}
+
   # The crate is no_std: build it for a bare-metal target so an accidental
   # std dependency fails here.
   no-std:

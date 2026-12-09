@@ -148,6 +148,23 @@ Not proved, tested only:
   measured error against the derived bound, and check results against a 256-bit
   reference.
 
+## Other targets
+
+The tests run on the machine that builds them: 64 bits, little-endian. The
+library is meant for 32-bit processors of either byte order, so CI also runs the
+whole test suite, unchanged, on two other targets.
+
+| Target                                 | How it runs                 | What it would catch                                                                     |
+| -------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------- |
+| `i686-unknown-linux-gnu` (32 bits)     | natively (`just test-32`)   | a `usize` assumed to be 64 bits; a 64-bit operation done by a different library routine |
+| `s390x-unknown-linux-gnu` (big-endian) | under qemu (`just test-be`) | an assumption on the order of bytes                                                     |
+
+The library forbids `unsafe` and never reads the bytes of a value, so neither is
+expected to fail; the runs turn that expectation into a check. An interpreter
+such as Miri was not retained for this: it executes the tests about a hundred
+times slower, which leaves a fraction of the suite, and its own purpose,
+undefined behaviour in `unsafe` code, has no object here.
+
 ## What is outside the claims
 
 - The range check on `D` and `F` happens when code is generated. `cargo build`
@@ -160,6 +177,14 @@ Not proved, tested only:
 
 ```bash
 just build
+```
+
+```bash
+just test-32
+```
+
+```bash
+just test-be
 ```
 
 ```bash
