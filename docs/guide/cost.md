@@ -7,11 +7,14 @@ produces, not estimated from the source.
 ## How it is measured
 
 `just insn-count` builds the program in `checks/insn-count` for
-`thumbv7em-none-eabi` with the default release profile and runs it under
-`qemu-arm`, which logs every instruction it executes. Each operation runs on the
-same 64 pairs of raw values: the ends of the range, a few small values, then a
-fixed pseudo-random sequence over every magnitude. The rounding mode is
-`NearestTiesEven`, given as a constant, as in ordinary use.
+`thumbv7em-none-eabi` with the default release profile, as one codegen unit, and
+runs it under `qemu-arm`, which logs every instruction it executes. One unit
+keeps a count independent of the other operations the program measures: with
+several, the compiler inlines within a unit only and fills the units by the size
+of the whole program. Each operation runs on the same 64 pairs of raw values:
+the ends of the range, a few small values, then a fixed pseudo-random sequence
+over every magnitude. The rounding mode is `NearestTiesEven`, given as a
+constant, as in ordinary use.
 
 The table gives the fewest, the mean and the most instructions of one call, less
 the cost of the measuring loop. The fewest is usually an early return: a zero
@@ -53,7 +56,7 @@ instruction pays more for every division.
 | A software 64-bit division  | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
 | A loop of 32 steps          | square root, hypotenuse                                                                | about 580      |
 | Wide products               | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
-| Wide products and divisions | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
+| Wide products and divisions | arctangent (four software divisions), powers                                           | 1,300 to 3,100 |
 | Four 64-bit multiplications | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
 | A reciprocal, then the same | the quotients of the 64-bit types                                                      | 360 to 410     |
 

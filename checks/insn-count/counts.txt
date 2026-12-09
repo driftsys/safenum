@@ -13,8 +13,8 @@ fx32_exp                    8      337      510
 fx32_exp2                  10      353      392
 fx32_ln                    10      540      625
 fx32_log2                   8      510      619
-fx32_powi                  10      637     2530
-fx32_pow                    8     1809     2843
+fx32_powi                  10      668     2729
+fx32_pow                    8     1921     3045
 fx32_sin                    8      613      795
 fx32_cos                    8      549      801
 fx32_atan2                 10     1332     1818
@@ -29,7 +29,7 @@ dec32_sqrt                 11      586      595
 dec32_recip                 4       15       24
 dec32_exp                  10      312      514
 dec32_ln                   10      549      635
-dec32_pow                   8     1855     2890
+dec32_pow                   8     1976     3102
 dec32_sin                   8      614      807
 dec32_atan2                10     1348     1829
 add64                       6       11       11
