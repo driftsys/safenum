@@ -2,7 +2,7 @@
 
 The statements of this book are of two kinds. Some are theorems about integers,
 proved in the text. The others are claims that the code computes what the text
-defines. Those are checked by six independent means, and each reference page
+defines. Those are checked by seven independent means, and each reference page
 names the specific tests and proofs behind each operation.
 
 | Layer      | Where                 | What it establishes                                                                                                                  |
@@ -13,6 +13,7 @@ names the specific tests and proofs behind each operation.
 | Exhaustive | `tests/exhaustive.rs` | Every input on small ranges: all 16-bit by 8-bit divisions, all short texts for the parser, a whole format for the round trip        |
 | Proof      | `proofs/mod.rs`       | Kani model checking: for chosen formats, a property holds for every 32-bit input                                                     |
 | Mutation   | `just mutants`        | Every single-token change to the source that can alter a result is detected by the tests                                             |
+| Link       | `just no-panic`       | The compiled code of every public operation holds no path to a panic, on a bare-metal target                                         |
 
 ## Two references, not one
 
@@ -29,6 +30,30 @@ The round trip theorem and its mirror are checked on all 310 pairs \\( (D, F)
 \\), for every admissible pair of modes, on values around every power of two and
 of ten and on random values. The cases outside the conditions are checked to
 fail where the text says they fail.
+
+## No panic in the compiled code
+
+Kani proves that no input reaches a panic. That is a statement about the source.
+The compiler may still keep a test and a call to the panic handler where it
+cannot see what the proof knows, for example that a divisor computed three
+functions earlier is not zero. Such a branch is never taken, but it is executed
+code and it ties the handler into the program.
+
+`just no-panic` checks the compiled code itself. The program in
+`checks/no-panic` calls every public operation, for the working formats and for
+both ends of each parameter range, with arguments the compiler cannot know. Its
+panic handler calls a function that does not exist. The linker drops the handler
+when nothing refers to it, and fails on the missing function when one panic path
+is left. The program is built for a bare-metal target with the default release
+profile and with the optimisation level for size, without link-time
+optimisation, which would remove paths that an ordinary build keeps. A last
+build adds a deliberate panic and must fail, which shows that the check can
+still fail.
+
+What it does not cover: a build with overflow checks or debug assertions turned
+on, where the compiler adds its own tests to every addition; other targets and
+other compiler versions than the pinned one; and the formats that the program
+does not instantiate.
 
 ## What the proofs cover, and what they do not
 

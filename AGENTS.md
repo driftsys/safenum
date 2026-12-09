@@ -24,6 +24,11 @@ Rules that hold for every change:
   operation with one of the two prefixes. A constructor that refuses invalid
   parameters is the exception: it is named `new` and returns an `Option`, as in
   the standard library.
+- No panic path in the compiled code, not only no reachable panic:
+  `just
+  no-panic` fails on a `/`, `%`, `ilog` or index whose operand the
+  compiler cannot see is valid. Use the checked form, `div_nz` or `at` from
+  `src/convert.rs`, and add a new public operation to `checks/no-panic`.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests
@@ -44,6 +49,7 @@ Rules that hold for every change:
 just            # list recipes
 just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
+just no-panic   # link check: no panic path in the public operations (part of `just build`)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)

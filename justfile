@@ -17,6 +17,7 @@ default:
 fmt:
     prim .
     cargo fmt --all
+    cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
 check:
@@ -26,6 +27,7 @@ check:
 # Rust formatting gate, no writes.
 fmt-check:
     cargo fmt --all --check
+    cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
 
 # Clippy with warnings denied.
 lint:
@@ -43,6 +45,23 @@ test:
 no-std:
     rustup target add {{ no_std_target }}
     cargo build --locked --target {{ no_std_target }}
+
+# Panic-freedom: checks/no-panic calls every public operation and links for
+# the bare-metal target only if no panic path is left in them, at the default
+# optimisation level and at the one for size. The last build adds a
+# deliberate panic and must fail: it shows that the check can still fail.
+no-panic:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add {{ no_std_target }}
+    cd checks/no-panic
+    cargo build --release --locked --target {{ no_std_target }}
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo build --release --locked --target {{ no_std_target }}
+    if cargo build --release --locked --target {{ no_std_target }} --features canary 2>/dev/null; then
+        echo "no-panic: the build with a deliberate panic linked: the check cannot fail" >&2
+        exit 1
+    fi
+    echo "no-panic: no panic path in the public operations."
 
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
@@ -111,7 +130,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint

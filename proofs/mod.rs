@@ -6,7 +6,7 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::atan::angle;
-use crate::convert::{interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::convert::{div_nz, interp_round, isqrt_rem, sat_i32, shr_round};
 use crate::exp::exp2_magnitude;
 use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
 use crate::log::{log_round, log2_int};
@@ -40,6 +40,28 @@ fn div_round_total() {
     let r = div_round(n, d, any_mode());
     let undefined = d == 0 || (n == i64::MIN && d == -1);
     assert!(r.is_none() == undefined);
+}
+
+/// div_nz never panics, and is zero for a zero divisor, for every pair of
+/// u64 operands. Its value for a non-zero divisor is checked on 16-bit by
+/// 8-bit operands: a free 64-bit quotient is beyond the solver.
+#[kani::proof]
+fn div_nz_total() {
+    let (n, d): (u64, u64) = (kani::any(), kani::any());
+    let q = div_nz(n, d);
+    if d == 0 {
+        assert!(q == 0);
+    } else {
+        assert!(q <= n);
+    }
+}
+
+/// div_nz is the quotient, on 16-bit dividends and 8-bit divisors.
+#[kani::proof]
+fn div_nz_value_small() {
+    let (n, d): (u16, u8) = (kani::any(), kani::any());
+    kani::assume(d != 0);
+    assert!(div_nz(n as u64, d as u64) == (n / d as u16) as u64);
 }
 
 /// sat_i32 clamps and is the identity inside the range.

@@ -1,0 +1,276 @@
+//! Links only if no public operation of safenum can reach a panic.
+//!
+//! The panic handler calls a function that does not exist. In a release
+//! build the linker drops the handler when nothing refers to it; if one
+//! panic path survives in the code below, the handler stays, and the link
+//! fails on the missing symbol `safenum_has_a_panic_path`.
+//!
+//! Every argument comes through `black_box`, so the compiler cannot fold a
+//! call away, and every result goes back through it.
+#![no_std]
+#![no_main]
+
+use core::fmt::Write;
+use core::hint::black_box as bb;
+use safenum::{
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, SignalDef,
+    div_round,
+};
+
+unsafe extern "C" {
+    fn safenum_has_a_panic_path() -> !;
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    // SAFETY: never executed; the symbol exists to fail the link.
+    unsafe { safenum_has_a_panic_path() }
+}
+
+const MODES: [Rounding; 6] = [
+    Rounding::Floor,
+    Rounding::Ceil,
+    Rounding::Trunc,
+    Rounding::NearestTiesAway,
+    Rounding::NearestTiesEven,
+    Rounding::NearestTiesUp,
+];
+
+/// A rounding mode the compiler cannot know.
+fn mode() -> Rounding {
+    match MODES.get(bb(0usize)) {
+        Some(&mode) => mode,
+        None => Rounding::Floor,
+    }
+}
+
+macro_rules! dec32 {
+    ($($d:literal),*) => {$({
+        type T = Dec32<$d>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        bb(T::checked_from_int(bb(1)));
+        bb(a.checked_add(b));
+        bb(a.checked_sub(b));
+        bb(a.checked_neg());
+        bb(a.checked_abs());
+        bb(a.saturating_add(b));
+        bb(a.saturating_sub(b));
+        bb(a.checked_mul_int(bb(3)));
+        bb(a.checked_div_int(bb(3), m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
+        bb(a.sin(m));
+        bb(a.cos(m));
+        bb(a.checked_atan2(b, m));
+        bb(a.atan(m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.round_to_int(m));
+        bb(a.checked_rescale::<0>(m));
+        bb(a.checked_rescale::<9>(m));
+        bb(a.checked_mul_to::<$d, $d>(b, m));
+        bb(a.checked_mul_to::<0, 9>(Dec32::from_raw(bb(1)), m));
+        bb(a.checked_div_to::<$d, $d>(b, m));
+        bb(a.checked_div_to::<9, 0>(Dec32::from_raw(bb(1)), m));
+        bb(a.checked_div(b, m));
+        bb(a.saturating_to_fx::<0>(m));
+        bb(a.checked_to_fx::<24>(m));
+        bb(a.checked_to_fx::<30>(m));
+        bb(a.to_dec64());
+        let _ = bb(T::parse(bb("1.5")));
+    })*};
+}
+
+macro_rules! fx32 {
+    ($($f:literal),*) => {$({
+        type T = Fx32<$f>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        bb(T::checked_from_int(bb(1)));
+        bb(a.checked_add(b));
+        bb(a.checked_sub(b));
+        bb(a.checked_neg());
+        bb(a.checked_abs());
+        bb(a.saturating_add(b));
+        bb(a.saturating_sub(b));
+        bb(a.saturating_mul(b, m));
+        bb(a.checked_mul(b, m));
+        bb(a.checked_mul_int(bb(3)));
+        bb(a.checked_div_int(bb(3), m));
+        bb(a.saturating_mul_to::<$f, $f>(b, m));
+        bb(a.checked_mul_to::<0, 30>(Fx32::from_raw(bb(1)), m));
+        bb(a.checked_div_to::<$f, $f>(b, m));
+        bb(a.saturating_div_to::<30, 0>(Fx32::from_raw(bb(1)), m));
+        bb(a.checked_div(b, m));
+        bb(a.saturating_div(b, m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
+        bb(a.sin(m));
+        bb(a.cos(m));
+        bb(a.checked_atan2(b, m));
+        bb(a.atan(m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.round_to_int(m));
+        bb(a.checked_rescale::<0>(m));
+        bb(a.checked_rescale::<30>(m));
+        bb(a.saturating_to_dec::<0>(m));
+        bb(a.checked_to_dec::<2>(m));
+        bb(a.checked_to_dec::<9>(m));
+        bb(a.display::<0>(m).scaled());
+        bb(a.display::<9>(m).scaled());
+        bb(a.to_fx64());
+
+        if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
+            bb(low_pass.update(b));
+            low_pass.reset(a);
+            bb(low_pass.value());
+        }
+        let mut average = MovingAverage::<$f, 4>::new();
+        average.update(a);
+        bb(average.value(m));
+        bb(average.len());
+        average.reset();
+        if let Some(mut integrator) = Integrator::<$f>::new(Fx32::<10>::from_raw(bb(1)), a, b) {
+            integrator.saturating_update(a);
+            bb(integrator.value(m));
+            bb(integrator.is_saturated());
+            integrator.reset();
+        }
+    })*};
+}
+
+macro_rules! dec64 {
+    ($($d:literal),*) => {$({
+        type T = Dec64<$d>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        bb(T::checked_from_int(bb(1)));
+        bb(a.checked_add(b));
+        bb(a.checked_sub(b));
+        bb(a.checked_neg());
+        bb(a.checked_abs());
+        bb(a.saturating_add(b));
+        bb(a.saturating_sub(b));
+        bb(a.checked_mul(b, m));
+        bb(a.saturating_mul(b, m));
+        bb(a.checked_div(b, m));
+        bb(a.saturating_div(b, m));
+        bb(a.checked_mul_int(bb(3)));
+        bb(a.checked_div_int(bb(3), m));
+        bb(a.round_to_int(m));
+        bb(a.checked_rescale::<0>(m));
+        bb(a.checked_rescale::<18>(m));
+        bb(a.checked_to_fx::<0>(m));
+        bb(a.saturating_to_fx::<62>(m));
+        let _ = bb(T::parse(bb("1.5")));
+    })*};
+}
+
+macro_rules! fx64 {
+    ($($f:literal),*) => {$({
+        type T = Fx64<$f>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        bb(T::checked_from_int(bb(1)));
+        bb(a.checked_add(b));
+        bb(a.checked_sub(b));
+        bb(a.checked_neg());
+        bb(a.checked_abs());
+        bb(a.saturating_add(b));
+        bb(a.saturating_sub(b));
+        bb(a.checked_mul(b, m));
+        bb(a.saturating_mul(b, m));
+        bb(a.checked_div(b, m));
+        bb(a.saturating_div(b, m));
+        bb(a.checked_mul_int(bb(3)));
+        bb(a.checked_div_int(bb(3), m));
+        bb(a.round_to_int(m));
+        bb(a.checked_rescale::<0>(m));
+        bb(a.checked_rescale::<62>(m));
+        bb(a.checked_to_dec::<0>(m));
+        bb(a.saturating_to_dec::<18>(m));
+    })*};
+}
+
+/// The entry point: one call of every public operation, for the working
+/// formats and for the two ends of each parameter range.
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    bb(div_round(bb(1), bb(2), mode()));
+
+    dec32!(0, 2, 9);
+    fx32!(0, 24, 30);
+    dec64!(0, 4, 18);
+    fx64!(0, 32, 62);
+    // Narrowing keeps the format, so it exists only where the 32-bit type does.
+    bb(Dec64::<0>::from_raw(bb(1)).checked_to_dec32());
+    bb(Dec64::<9>::from_raw(bb(1)).checked_to_dec32());
+    bb(Fx64::<0>::from_raw(bb(1)).checked_to_fx32());
+    bb(Fx64::<30>::from_raw(bb(1)).checked_to_fx32());
+
+    if let Some(coding) = Linear::<2>::new(Dec32::from_raw(bb(1)), Dec32::from_raw(bb(2))) {
+        bb(coding.factor());
+        bb(coding.offset());
+        bb(coding.checked_decode(bb(3)));
+        bb(coding.encode(Dec32::from_raw(bb(4)), mode()));
+        let def = bb(SignalDef {
+            coding,
+            raw_min: 0,
+            raw_max: 250,
+            not_available: Some(255),
+            error: Some(254),
+        });
+        let signal = def.decode(bb(5));
+        bb(signal.is_valid());
+        bb(signal.valid());
+        bb(def.checked_encode(Dec32::from_raw(bb(6)), mode()));
+    }
+
+    #[cfg(feature = "canary")]
+    {
+        // An index the compiler cannot bound: a panic path on purpose.
+        let table = [1u8, 2];
+        bb(table[bb(5usize)]);
+    }
+
+    // Text: the exact decimal form and the rounded decimal form of a binary
+    // value, into a sink that keeps nothing.
+    let mut sink = Sink;
+    let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
+    let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
+    let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    let _ = bb(bb("1.5").parse::<Dec32<2>>());
+    let _ = bb(bb("1.5").parse::<Dec64<4>>());
+
+    loop {}
+}
+
+/// A writer that discards its input.
+struct Sink;
+
+impl Write for Sink {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        bb(text);
+        Ok(())
+    }
+}

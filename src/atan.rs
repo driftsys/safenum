@@ -4,7 +4,7 @@
 //! division. See `docs/math/atan.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, fits_i32};
+use crate::convert::{at, div_nz, fits_i32};
 use crate::pow::{Scale, dec_scale, fx_scale};
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
@@ -103,11 +103,11 @@ const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
     // The leading term scale * n / dn: its integer part, then 52
     // fractional bits by long division.
     let p = scale.value as u64 * n;
-    let q0 = p / dn;
+    let q0 = div_nz(p, dn);
     let r0 = p - q0 * dn;
-    let q1 = (r0 << 26) / dn;
+    let q1 = div_nz(r0 << 26, dn);
     let r1 = (r0 << 26) - q1 * dn;
-    let q2 = (r1 << 26) / dn;
+    let q2 = div_nz(r1 << 26, dn);
     let r2 = (r1 << 26) - q2 * dn;
     // The two parts have no bit in common.
     let w = wide(q0).shl(62).add(wide((q1 << 26) + q2).shl(10));
@@ -135,7 +135,7 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
     // i = round(64 lo / hi), and the rest of the rotation by atan(i / 64):
     // tan = (64 lo - i hi) / (64 hi + i lo), at most 1/128 in magnitude,
     // negative when the doubled quotient is odd.
-    let twice = (lo << 7) / hi;
+    let twice = div_nz(lo << 7, hi);
     let i = (twice + 1) >> 1;
     let n = (lo << 6).abs_diff(i * hi);
     let (rest_low, rest_high) = small(n, (hi << 6) + i * lo, scale);
