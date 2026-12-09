@@ -81,6 +81,27 @@ msrv:
     rustup toolchain install {{ msrv }} --profile minimal
     cargo +{{ msrv }} test --all --locked
 
+# Compare the public interface with the last published version and fail on a
+# breaking change that no commit announces. A commit since the last release tag
+# that carries the `!` mark or a `BREAKING CHANGE:` footer announces one: the
+# release tool then raises the version accordingly, and the check has nothing
+# left to refuse. Needs cargo-semver-checks and the tags of the repository.
+semver: toolchain-check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    last="$(git describe --tags --abbrev=0 --match 'v*')"
+    announced="$(git log "$last..HEAD" --format='%s%n%b' \
+        | grep -cE '^[a-z]+(\([a-z0-9-]+\))?!: |^BREAKING[ -]CHANGE: ' || true)"
+    if [ "$announced" != 0 ]; then
+        echo "semver: $announced commit(s) since $last announce a breaking change; nothing to refuse"
+        exit 0
+    fi
+    # The version in Cargo.toml only moves at a release: until then the change
+    # is checked as the next compatible release of the published version.
+    cargo semver-checks --baseline-version "${last#v}" --release-type minor
+    echo "semver: no breaking change since $last (Cargo.toml: $version)"
+
 # Panic-freedom: checks/no-panic calls every public operation and links for
 # the bare-metal target only if no panic path is left in them, at the default
 # optimisation level and at the one for size. The last build adds a

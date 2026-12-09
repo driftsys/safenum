@@ -180,6 +180,25 @@ jobs:
           tool: just@${{ env.JUST_VERSION }}
       - run: just msrv
 
+  # The public interface against the last published version: a breaking change
+  # must be announced by its commit (docs/guide/stability.md).
+  semver:
+    name: semver check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.tests != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }},cargo-semver-checks
+      - run: just semver
+
   # The crate is no_std: build it for two bare-metal targets so an accidental
   # std dependency fails here.
   no-std:
