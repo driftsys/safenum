@@ -16,7 +16,7 @@ canary = []
 
 [dependencies]
 # The optional features too: their operations are public operations.
-safenum = { path = "../..", features = ["defmt"] }
+safenum = { path = "../..", features = ["defmt", "float"] }
 defmt = "1"
 
 # The default release profile, as a user of the crate gets it: no link-time

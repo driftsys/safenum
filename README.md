@@ -20,6 +20,9 @@ signals: two kinds of number, explicit conversions, and machine-checked bounds.
   `NearestTiesUp`.
 - **No panic, no float, no `unsafe`, no allocation.** Overflow is `checked_*`
   (`Option`) or `saturating_*`. There are no `+`/`-` operators on purpose.
+- **Floats only at the border, and only on request.** The optional `float`
+  feature converts a value from and to an `f32` or `f64`, in a rounding mode,
+  from the bits of the float: no floating-point operation runs, even then.
 - **No dependency, unless asked.** The optional `defmt` feature implements
   `defmt::Format`, for logs on a microcontroller without `core::fmt`: a decimal
   value logs its exact text, a binary value its raw integer with its format.

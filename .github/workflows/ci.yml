@@ -229,12 +229,19 @@ jobs:
 
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:
-    name: kani proofs
+    name: kani proofs (${{ matrix.shard }}/4)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-latest
-    # About 50 minutes; the slowest harnesses take four to six minutes each.
+    # Four parts side by side, about a quarter of an hour of proofs each.
+    # The time of one harness varies several-fold from one runner to the
+    # next (one has taken from seven minutes to over an hour): the limit
+    # leaves room for that in the part that holds it.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
@@ -246,7 +253,7 @@ jobs:
           cargo install --locked kani-verifier --version "${KANI_VERSION}"
           cargo kani setup
           cargo kani --version
-      - run: just kani
+      - run: just kani-shard ${{ matrix.shard }} 4
 
   # Mutation testing: no mutant of src/ may survive the test suite. A pull
   # request tests the mutants of the lines it changes, in four parts: a large

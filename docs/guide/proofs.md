@@ -230,9 +230,8 @@ that takes a mode.
 
 ### The `defmt` feature
 
-Run with `cargo kani --features defmt`. A `Format` implementation hands its
-bytes to the logger of the program, which a proof does not have: the harnesses
-cover the text a decimal type hands over.
+A `Format` implementation hands its bytes to the logger of the program, which a
+proof does not have: the harness covers the text a decimal type hands over.
 
 | Harness            | Operation                                       | Input domain   | Proves                                                                                                   |
 | ------------------ | ----------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
@@ -242,6 +241,25 @@ The 21-byte buffer of `Dec64` and `FxDisplay` has no such harness: validating 21
 bytes as a `str` did not finish, even on 16-bit values. `text_bytes_wide_total`
 proves for every value that 21 bytes suffice and that each byte written is a
 digit, the sign or the point; that such bytes are a `str` rests on the tests.
+
+### Floating point (feature `float`)
+
+The conversions of [the reference page](../reference/float.md). Kani reasons on
+the bits of a float exactly, so the harnesses compare with the processor's own
+operations where those are correctly rounded.
+
+| Harness                  | Inputs                         | Property                                                                           |
+| ------------------------ | ------------------------------ | ---------------------------------------------------------------------------------- |
+| `fx24_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `fx24_from_f32_total`    | all `f32` bits                 | the same                                                                           |
+| `fx24_from_f64_value`    | all `f64` between -128 and 127 | `Floor` and `Ceil` bracket the float scaled by \\( 2^{24} \\); each mode gives one |
+| `fx24_f64_round_trip`    | all `i32`                      | `Fx32<24>` to `f64` and back returns the value, in every mode                      |
+| `fx0_to_f32_is_the_cast` | all `i32`                      | nearest-even equals the processor's conversion; directed modes bracket it          |
+| `dec2_from_f64_total`    | all `f64` bits                 | no panic; `None` for a NaN, an infinity and beyond the range, `Some` inside it     |
+| `dec2_to_f64_small`      | all `i16`                      | finite, of the sign of the value, every mode between `Floor` and `Ceil`            |
+
+The decimal conversion to a float divides 128 bits by the scale: its value is
+proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
 
 ## Where the proofs stop
 
@@ -282,3 +300,14 @@ just kani
 ```
 
 A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
+
+The proofs are built with every optional feature, here and in the parts below:
+`Cargo.toml` says so under `[package.metadata.kani.flags]`, because
+`cargo kani list`, which deals out the parts, takes no feature flag.
+
+CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
+`just kani-shard 3 4`: the harnesses are taken in the order of their names and
+dealt out in turn, so the four parts together are `just kani`. The time of a
+proof is not stable: the same harness on the same code has taken from seven
+minutes to over an hour on different runners. A part that is cut by its time
+limit on a harness the change did not touch is run again.

@@ -32,10 +32,23 @@ exclude = [
 ]
 
 [features]
+# Conversions to and from `f32` and `f64`. Off by default: without it the
+# crate does not name a floating-point type. With it, the conversions still
+# run on integers only, from and to the bits of the float.
+float = []
+
 # `defmt::Format` for the numeric types, `Signal`, `Rounding` and
 # `ParseDecError`, for logging on a microcontroller without `core::fmt`.
 # Off by default: without it the crate has no dependency.
 defmt = ["dep:defmt"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+# The proofs cover the optional features: `cargo kani list` takes no feature
+# flag, so `just kani-shard` finds the harnesses of a feature through this.
+[package.metadata.kani.flags]
+all-features = true
 
 [dependencies]
 defmt = { version = "1", optional = true }
