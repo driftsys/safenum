@@ -39,7 +39,8 @@
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
 //! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
-//! prints the value (`12.34`). A binary value is printed through
+//! prints the value (`12.34`) and honours width, fill, alignment, `0` and
+//! `+`; a precision never rounds. A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]

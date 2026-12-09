@@ -36,13 +36,13 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 ## Dec64 only
 
-| Function                                | Result                                                                                          |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored |
-| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                         |
-| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                            |
-| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                            |
-| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`          |
+| Function                                | Result                                                                                   |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; the flags of `Dec32` |
+| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                  |
+| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                     |
+| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                     |
+| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`   |
 
 `parse(display(a)) == a` for every value.
 
@@ -94,7 +94,9 @@ the 32-bit types only.
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
-  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
+  `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
+  formatter flags).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
@@ -105,6 +107,7 @@ the 32-bit types only.
   exactness of the conversion to decimal for `D >= F`), with a reference that
   computes the rounding where the oracle checks a candidate against the
   definition.
-- Exhaustive tests `wide_types_small_values`, `dec64_parses_as_dec32`.
+- Exhaustive tests `wide_types_small_values`, `dec64_parses_as_dec32`,
+  `display_flags_short_texts`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built;
   `Fx64::<40>` and `Dec64::<12>` cannot be narrowed.

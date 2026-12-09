@@ -8,7 +8,7 @@ use common::faithful::{
     exp_window, log_eta,
 };
 use common::{
-    MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
+    MODES, display_ref, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
 };
 use proptest::prelude::*;
@@ -88,6 +88,16 @@ macro_rules! conversions {
                     let x = Dec32::<$d>::from_raw(r);
                     prop_assert_eq!(x.to_string().parse(), Ok(x));
                     prop_assert_eq!(Dec32::<$d>::parse(&x.to_string()), Ok(x));
+                }
+
+                /// The text under 64 format specifications, against an
+                /// independent writing with strings.
+                #[test]
+                fn display_flags(r in raw(), w in 0usize..30, p in 0usize..14) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    for (flags, text) in flag_texts!(x, w, p) {
+                        prop_assert_eq!(&text, &display_ref(r as i128, $d, flags), "{:?}", flags);
+                    }
                 }
 
                 #[test]
@@ -773,6 +783,11 @@ macro_rules! fx_display {
                     prop_assert_eq!(back.raw() as i128, want);
                 } else {
                     prop_assert!(fit(want).is_none());
+                }
+                // The flags place the rounded value and do not round again.
+                let (w, p) = ((r.unsigned_abs() % 28) as usize, (r.unsigned_abs() % 13) as usize);
+                for (flags, text) in flag_texts!(shown, w, p) {
+                    prop_assert_eq!(&text, &display_ref(want, $digits, flags), "{:?}", flags);
                 }
             }
         }
@@ -1775,6 +1790,14 @@ macro_rules! dec64 {
                         x.checked_rescale::<7>(m).map(|v| v.raw() as i128),
                         fit64(round64(a as i128 * 10i128.pow(7), ONE, m))
                     );
+                }
+
+                #[test]
+                fn text_flags(a in raw64(), w in 0usize..44, p in 0usize..24) {
+                    let x = T::from_raw(a);
+                    for (flags, text) in flag_texts!(x, w, p) {
+                        prop_assert_eq!(&text, &display_ref(a as i128, $d, flags), "{:?}", flags);
+                    }
                 }
 
                 #[test]

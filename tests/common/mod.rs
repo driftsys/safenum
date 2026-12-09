@@ -129,6 +129,107 @@ fn parse_wide_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
     Ok(if neg { -mag } else { mag })
 }
 
+/// The flags of a format specification that place a number in a field.
+#[derive(Clone, Copy, Debug)]
+pub struct Flags {
+    pub fill: char,
+    /// `<`, `^` or `>`, when one is written.
+    pub align: Option<char>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: usize,
+    pub precision: Option<usize>,
+}
+
+/// An independent writing of the decimal `raw * 10^-d` with flags, by
+/// operations on strings: the digits of the integer with a point `d` from
+/// the end, the zeros a longer precision adds, then the sign, and the fill
+/// or the zeros that bring the text to the width.
+pub fn display_ref(raw: i128, d: u32, flags: Flags) -> String {
+    let d = d as usize;
+    let mut body = format!("{:0>1$}", raw.unsigned_abs(), d + 1);
+    let shown = flags.precision.map_or(d, |p| p.max(d));
+    if shown > 0 {
+        body.insert(body.len() - d, '.');
+        body.extend(std::iter::repeat_n('0', shown - d));
+    }
+    let sign = match (raw < 0, flags.plus) {
+        (true, _) => "-",
+        (false, true) => "+",
+        (false, false) => "",
+    };
+    let missing = flags.width.saturating_sub(sign.len() + body.len());
+    if flags.zero {
+        return format!("{sign}{}{body}", "0".repeat(missing));
+    }
+    let fill = |n: usize| flags.fill.to_string().repeat(n);
+    match flags.align {
+        Some('<') => format!("{sign}{body}{}", fill(missing)),
+        Some('^') => format!(
+            "{}{sign}{body}{}",
+            fill(missing / 2),
+            fill(missing - missing / 2)
+        ),
+        _ => format!("{}{sign}{body}", fill(missing)),
+    }
+}
+
+/// The text of `$x` under 64 format specifications, each with its flags:
+/// eight fills and alignments, with and without `+`, `0` and a precision.
+/// The width `$w` and the precision `$p` are given at run time.
+#[macro_export]
+macro_rules! flag_texts {
+    ($x:expr, $w:expr, $p:expr) => {{
+        let mut out: Vec<($crate::common::Flags, String)> = Vec::new();
+        $crate::flag_row!(out, $x, $w, $p, "", ' ', None);
+        $crate::flag_row!(out, $x, $w, $p, "<", ' ', Some('<'));
+        $crate::flag_row!(out, $x, $w, $p, "^", ' ', Some('^'));
+        $crate::flag_row!(out, $x, $w, $p, ">", ' ', Some('>'));
+        $crate::flag_row!(out, $x, $w, $p, "*<", '*', Some('<'));
+        $crate::flag_row!(out, $x, $w, $p, "*^", '*', Some('^'));
+        $crate::flag_row!(out, $x, $w, $p, "0>", '0', Some('>'));
+        $crate::flag_row!(out, $x, $w, $p, "-^", '-', Some('^'));
+        out
+    }};
+}
+
+/// One fill and alignment of `flag_texts`, with the four sign and zero
+/// combinations.
+#[macro_export]
+macro_rules! flag_row {
+    ($out:ident, $x:expr, $w:expr, $p:expr, $a:literal, $fill:expr, $align:expr) => {
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "", false, "", false);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "+", true, "", false);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "", false, "0", true);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "+", true, "0", true);
+    };
+}
+
+/// One specification of `flag_texts`, without and with the precision.
+#[macro_export]
+macro_rules! flag_cell {
+    ($out:ident, $x:expr, $w:expr, $p:expr, $a:literal, $fill:expr, $align:expr,
+     $s:literal, $plus:expr, $z:literal, $zero:expr) => {
+        let flags = $crate::common::Flags {
+            fill: $fill,
+            align: $align,
+            plus: $plus,
+            zero: $zero,
+            width: $w,
+            precision: None,
+        };
+        $out.push((flags, format!(concat!("{:", $a, $s, $z, "1$}"), $x, $w)));
+        let flags = $crate::common::Flags {
+            precision: Some($p),
+            ..flags
+        };
+        $out.push((
+            flags,
+            format!(concat!("{:", $a, $s, $z, "1$.2$}"), $x, $w, $p),
+        ));
+    };
+}
+
 pub fn fit64(x: i128) -> Option<i128> {
     (x == sat64(x)).then_some(x)
 }
