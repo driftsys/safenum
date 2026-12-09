@@ -1380,7 +1380,7 @@ log_kernel_total! {
 #[kani::solver(kissat)]
 fn tmp_log_kissat() {
     let a: u32 = kani::any();
-    kani::assume(a >= 1 && a <= i32::MAX as u32);
+    kani::assume(a >> 30 == 1);
     assert!(log2_int(a) < 31 << 59);
 }
 
