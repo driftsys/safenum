@@ -13,8 +13,8 @@
 use core::fmt::Write;
 use core::hint::black_box as bb;
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, SignalDef,
-    div_round,
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
+    SignalDef, div_round,
 };
 
 unsafe extern "C" {
@@ -259,6 +259,18 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // A signal in a field: its value, or the word of its state. The width
+    // is written in the format string: one passed as an argument (`w$`) is
+    // converted by `core::fmt` with a panic above `u16::MAX`, in the
+    // caller's code and not in this library.
+    let signal: Signal<Dec32<2>> = match bb(0u8) {
+        0 => Signal::Valid(Dec32::from_raw(bb(1))),
+        1 => Signal::NotAvailable,
+        2 => Signal::Error,
+        _ => Signal::OutOfRange,
+    };
+    let _ = write!(sink, "{:*^9}", signal);
+    let _ = write!(sink, "{signal}");
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 

@@ -33,6 +33,27 @@ is in [Signals: factor and offset](../math/signals.md).
 `Valid(T)`, `NotAvailable`, `Error`, `OutOfRange`. `valid()` gives `Option<T>`,
 `is_valid()` a `bool`.
 
+`Display`, for a `T` that has it, writes one text per state:
+
+| State          | Text                                              |
+| -------------- | ------------------------------------------------- |
+| `Valid(value)` | the text of `value`, written by its own `Display` |
+| `NotAvailable` | `not available`                                   |
+| `Error`        | `error`                                           |
+| `OutOfRange`   | `out of range`                                    |
+
+- **A value** receives the formatter as it is: width, fill, alignment, sign,
+  zero padding and precision mean what they mean for `T`.
+- **A word** honours the width, the fill and the alignment. Without an alignment
+  it is placed to the right, as a number is, so that the words and the values of
+  a column line up; a field narrower than the word cuts nothing. The precision,
+  `0` and `+` do not apply to a word and are ignored: `{:.2}` does not shorten
+  `error` to `er`.
+- The three words are part of the interface: a change is announced as a change
+  of a result.
+- **Cost**: that of writing the value; for a word, one pass over the fill and
+  the text. No allocation.
+
 ## SignalDef\<D\>
 
 Public fields: `coding: Linear<D>`, `raw_min: i64`, `raw_max: i64`,
@@ -55,14 +76,22 @@ A range with `raw_min > raw_max` accepts nothing.
   `signal_def_total` (any range and codes, every raw integer: the answer of
   `decode` case by case), `signal_def_encode_8` (any range and codes, every
   8-bit value, factor and offset: a value is sent exactly when the raw integer
-  reads back as a value).
+  reads back as a value), `signal_padding_total` (the fill around a word, every
+  length, width and alignment: it makes the width exactly, on the side asked).
 - Limit: the value of `encode` for 32-bit operands is a 64-bit division with a
   run-time divisor, established by the tests.
 - Unit tests in `src/signal.rs`: `decode_is_exact`, `decode_range`,
   `encode_rounds_the_quotient` (one column per mode, both signs of the factor),
   `encode_extremes`, `encode_inverts_decode`, `def_decodes_codes_then_range`,
   `def_with_an_empty_or_single_range`, `def_with_a_negative_factor`,
-  `def_never_sends_what_it_cannot_read`, `def_encodes_values_only`.
+  `def_never_sends_what_it_cannot_read`, `def_encodes_values_only`; for the
+  text, `padding_splits_the_field`, `display_of_each_state` and
+  `display_passes_the_flags_to_the_value`.
 - Oracle tests `signal_0`, `signal_2`, `signal_9` (`decode`, `encode`, `def`,
-  `def_wide`).
-- Grid test `grid_signal` (every `D`); exhaustive test `signal_small_codings`.
+  `def_wide`; `display` against the text of the value and the placing of a
+  string by the standard library).
+- Grid test `grid_signal` (every `D`, the text included); exhaustive test
+  `signal_small_codings`.
+- Limit: the harness proves the split of the fill, not the characters written;
+  those are established by the tests. The panic-freedom check links the
+  `Display` of a signal in every state.
