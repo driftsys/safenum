@@ -111,7 +111,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std shellcheck
+build: toolchain-check check fmt-check compile test lint no-std shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint
@@ -142,6 +142,105 @@ ci-passed commit:
     ci="$(gh run list --workflow ci --branch main --event push --commit "{{ commit }}" \
         --json status,conclusion --jq '.[0] | if . == null then "no run" elif .status != "completed" then .status else .conclusion end')"
     [ "$ci" = success ] || { echo "ci-passed: ci has not passed on main for {{ commit }} ($ci)" >&2; exit 1; }
+
+# Say which CI jobs a change needs, from the changed paths on stdin. `tests`:
+# the test suite. `mutants`: the full mutation run on main. `full`: the no_std
+# build, Kani and the mutants of a pull request's lines. A path that is not
+# listed here needs everything. README.md and Markdown under docs/ need the tests
+# and the full mutation run: src/lib.rs includes many of them as doctests, which
+# also catch mutants.
+ci-scope:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tests=false
+    mutants=false
+    full=false
+    while IFS= read -r path || [ -n "$path" ]; do
+        case "$path" in
+            README.md | docs/*.md) tests=true mutants=true ;;
+            AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
+            .editorconfig | .primignore | .git-std.toml | .githooks/*) ;;
+            .github/workflows/docs.yml | .github/workflows/release.yml) ;;
+            *) tests=true mutants=true full=true ;;
+        esac
+    done
+    printf 'tests=%s\nmutants=%s\nfull=%s\n' "$tests" "$mutants" "$full"
+
+# Check `ci-scope` against a table of paths, and check that every file that
+# src/lib.rs includes still runs the tests.
+ci-scope-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The body of `ci-scope`, run directly: starting `just` for each path is slow.
+    rules="$(just --show ci-scope | sed -n '/#!/,$p')"
+    scope() { printf '%s\n' "$@" | bash -c "$rules" | cut -d= -f2 | tr '\n' ' '; }
+    failed=0
+    expect() {
+        want="$1 $2 $3 "
+        shift 3
+        got="$(scope "$@")"
+        [ "$got" = "$want" ] || { echo "ci-scope-test: $*: got $got, want $want" >&2; failed=1; }
+    }
+    #      tests mutants full
+    for path in src/lib.rs src/fx.rs tests/grid.rs tests/common/big.rs proofs/mod.rs \
+        Cargo.toml Cargo.lock rust-toolchain.toml .cargo/mutants.toml justfile \
+        .github/workflows/ci.yml .gitignore docs/example.rs unknown/file; do
+        expect true true true "$path"
+    done
+    for path in README.md docs/README.md docs/math/exp.md; do
+        expect true true false "$path"
+    done
+    for path in AGENTS.md CLAUDE.md CHANGELOG.md LICENSE book.toml bootstrap .editorconfig \
+        .primignore .git-std.toml .githooks/pre-commit .github/workflows/docs.yml \
+        .github/workflows/release.yml; do
+        expect false false false "$path"
+    done
+    expect true true true AGENTS.md src/lib.rs CHANGELOG.md
+    expect true true false AGENTS.md README.md
+    # A later path never clears what an earlier one needs.
+    for later in README.md AGENTS.md .editorconfig .githooks/pre-commit .github/workflows/docs.yml; do
+        expect true true true src/lib.rs "$later"
+    done
+    # `ci-changes`: no usable base, no difference, and a base with no file.
+    changes() { just ci-changes "$1" | cut -d= -f2 | tr '\n' ' '; }
+    empty="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+        git commit-tree "$(git mktree </dev/null)" -m empty)"
+    for case in ":true true true " "no-such-commit:true true true " \
+        "HEAD:false false false " "$empty:true true true "; do
+        got="$(changes "${case%%:*}")"
+        [ "$got" = "${case#*:}" ] || { echo "ci-scope-test: ci-changes '${case%%:*}': got $got" >&2; failed=1; }
+    done
+    got="$(printf 'AGENTS.md\nsrc/lib.rs' | bash -c "$rules" | tr '\n' ' ')"
+    [ "$got" = "tests=true mutants=true full=true " ] || { echo "ci-scope-test: last line without newline is lost" >&2; failed=1; }
+    included="$(sed -nE 's/.*(include_str!\(|#\[path = )"\.\.\/([^"]+)".*/\2/p' src/lib.rs)"
+    [ -n "$included" ] || { echo "ci-scope-test: found no include in src/lib.rs" >&2; exit 1; }
+    for path in $included; do
+        want="true "
+        case "$path" in *.md) want="true true " ;; esac
+        case "$(scope "$path")" in
+            "$want"*) ;;
+            *) echo "ci-scope-test: src/lib.rs includes $path, which skips the tests" >&2; failed=1 ;;
+        esac
+    done
+    [ "$failed" = 0 ] || exit 1
+    echo "ci-scope-test: ok"
+
+# `ci-scope` for the difference between commit `base` and HEAD. Without a
+# commit to compare with, everything runs.
+ci-changes base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if git rev-parse --verify --quiet "{{ base }}^{commit}" >/dev/null; then
+        git diff --name-only --no-renames "{{ base }}" HEAD | just ci-scope
+    else
+        printf 'tests=true\nmutants=true\nfull=true\n'
+    fi
+
+# Print the last commit of main whose `ci` run passed. CI compares a push with
+# it, not with the previous push: a newer push cancels the run before it.
+ci-last-passed:
+    gh run list --workflow ci --branch main --event push --status success --limit 1 \
+        --json headSha --jq '.[0].headSha // ""'
 
 # Push the release commit and its tag.
 release-push:

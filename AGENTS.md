@@ -43,7 +43,7 @@ Rules that hold for every change:
 ```bash
 just            # list recipes
 just fmt        # prim + cargo fmt, in place
-just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck)
+just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)
@@ -54,7 +54,9 @@ just release    # git-std bump (changelog + tag) on a clean, CI-green main
 
 CI (`.github/workflows/ci.yml`) runs only `just` recipes. On a pull request the
 mutation job tests the mutants of the changed lines only; the full run happens
-on `main`, cut into twelve parallel parts (`just mutants-shard`).
+on `main`, cut into twelve parallel parts (`just mutants-shard`). CI skips what
+a change cannot affect (`just ci-scope`): add a new file there only if no build,
+test or proof reads it.
 
 ## Workflow
 
