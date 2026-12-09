@@ -6,7 +6,10 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::atan::angle;
-use crate::convert::{div_nz, interp_round, isqrt_rem, sat_i32, shr_round};
+use crate::convert::{
+    Divisor, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul, interp_round,
+    isqrt_rem, sat_i32, shr_round,
+};
 use crate::exp::exp2_magnitude;
 use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
 use crate::log::{log_round, log2_int};
@@ -54,6 +57,79 @@ fn div_nz_total() {
     } else {
         assert!(q <= n);
     }
+}
+
+/// The quotient and remainder by multiplication are those of the division:
+/// `q * d + r = n` with `r < d` has one solution. The solver's cost grows
+/// with the range of the quotient, which sets the domains below.
+fn divisor_div_rem_is_exact(d: u64, n: u64) {
+    let (q, r) = Divisor::new(d).div_rem(n);
+    assert!(r < d);
+    assert!(q as u128 * d as u128 + r as u128 == n as u128);
+}
+
+/// By one, where the multiplier is 2^64 and the shift is empty: every u64.
+#[kani::proof]
+fn divisor_div_rem_one() {
+    divisor_div_rem_is_exact(1, kani::any());
+}
+
+/// By 10^18, the largest step and the scale of Dec64<18>: every u64.
+#[kani::proof]
+fn divisor_div_rem_e18() {
+    divisor_div_rem_is_exact(1_000_000_000_000_000_000, kani::any());
+}
+
+/// By 10^9, the scale of Dec32<9>: dividends below 2^40.
+#[kani::proof]
+fn divisor_div_rem_e9_small() {
+    let n: u64 = kani::any();
+    kani::assume(n < 1 << 40);
+    divisor_div_rem_is_exact(1_000_000_000, n);
+}
+
+/// The compiled div_round_by is div_round_pos, by 10^18: every i64, every mode.
+#[kani::proof]
+fn div_round_by_e18() {
+    let (n, mode): (i64, Rounding) = (kani::any(), any_mode());
+    let d = 1_000_000_000_000_000_000i64;
+    let want = div_round_pos(n, d, mode);
+    assert!(div_round_by_mul(n, Divisor::new(d as u64), mode) == want);
+}
+
+/// The same for a 128-bit dividend.
+fn divisor_div_rem_wide_is_exact(d: u64, n: u128) {
+    let (q, r) = Divisor::new(d).div_rem_wide(n);
+    assert!(r < d);
+    assert!(q.checked_mul(d as u128) == n.checked_sub(r as u128));
+}
+
+/// By 10^18, the scale of Dec64<18>: dividends below 2^70, which use both
+/// digits of the long division.
+#[kani::proof]
+fn divisor_div_rem_wide_e18() {
+    let n: u128 = kani::any();
+    kani::assume(n < 1 << 70);
+    divisor_div_rem_wide_is_exact(1_000_000_000_000_000_000, n);
+}
+
+/// By 10^4, the scale of Dec64<4>: dividends below 2^24.
+#[kani::proof]
+fn divisor_div_rem_wide_e4_small() {
+    let n: u128 = kani::any();
+    kani::assume(n < 1 << 24);
+    divisor_div_rem_wide_is_exact(10_000, n);
+}
+
+/// The compiled div_round_wide_by is div_round_wide, by 10^18, for magnitudes below
+/// 2^70: every mode.
+#[kani::proof]
+fn div_round_wide_by_e18() {
+    let (n, mode): (i128, Rounding) = (kani::any(), any_mode());
+    kani::assume(n > -(1 << 70) && n < 1 << 70);
+    let d = 1_000_000_000_000_000_000u64;
+    let want = div_round_wide(n, d as i128, mode);
+    assert!(div_round_wide_by_mul(n, Divisor::new(d), mode) == want);
 }
 
 /// div_nz is the quotient, on 16-bit dividends and 8-bit divisors.

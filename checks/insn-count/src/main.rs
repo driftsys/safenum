@@ -167,6 +167,8 @@ operations! {
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
     dec64_div_int: |a, b| D64::from_raw(wide(a, b)).checked_div_int(b as i64, MODE);
     dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
+    dec64_round_to_int: |a, b| D64::from_raw(wide(a, b)).round_to_int(MODE);
+    dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
 
     signal_decode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
         Some(coding) => coding.checked_decode((a >> 16) as i64),

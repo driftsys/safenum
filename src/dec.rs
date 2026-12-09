@@ -3,7 +3,10 @@ use core::fmt;
 use crate::{
     Fx32, Rounding,
     atan::dec_atan2,
-    convert::{at, div_round, div_round_pos, fits_i32, interp_round, sat_i32, sqrt_round},
+    convert::{
+        Divisor, at, div_round, div_round_by, div_round_pos, fits_i32, interp_round, sat_i32,
+        sqrt_round,
+    },
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
     pow::{dec_pow, dec_powi},
@@ -47,6 +50,9 @@ impl<const D: u32> Dec32<D> {
     pub const ZERO: Self = Self::from_raw(0);
     /// The value 1 (`10^D` always fits in an `i32` for `D <= 9`).
     pub const ONE: Self = Self::from_raw(Self::SCALE as i32);
+
+    /// The multiplier that divides by [`SCALE`](Self::SCALE).
+    const BY_SCALE: Divisor = Divisor::new(Self::SCALE as u64);
     /// The smallest value, `i32::MIN * 10^-D`.
     pub const MIN: Self = Self::from_raw(i32::MIN);
     /// The largest value, `i32::MAX * 10^-D`.
@@ -669,6 +675,7 @@ impl<const D: u32> Dec32<D> {
                 None
             }
         } else {
+            // A 32-bit dividend: the plain division is already short.
             let step = const { 10i64.pow(D.saturating_sub(D2)) };
             let v = div_round_pos(self.0 as i64, step, mode);
             Some(Dec32(sat_i32(v)))
@@ -708,8 +715,8 @@ impl<const D: u32> Dec32<D> {
         let prod = (self.0 as i64) * (rhs.0 as i64);
         let wide = if OUT <= D + D2 {
             // The step is at most 10^18 < 2^63.
-            let step = const { 10i64.pow((D + D2).saturating_sub(OUT)) };
-            div_round_pos(prod, step, mode)
+            let step = const { Divisor::new(10u64.pow((D + D2).saturating_sub(OUT))) };
+            div_round_by(prod, step, mode)
         } else if fits_i32(prod) {
             // |prod| <= 2^31 and the factor is at most 10^9: within 2^61.
             prod * const { 10i64.pow(OUT.saturating_sub(D + D2)) }
@@ -796,7 +803,7 @@ impl<const D: u32> Dec32<D> {
         let () = Fx32::<F>::SCALE_OK;
         // |raw| <= 2^31 and F <= 30, so the shift stays within 2^61.
         let num = (self.0 as i64) << F;
-        div_round_pos(num, Self::SCALE, mode)
+        div_round_by(num, Self::BY_SCALE, mode)
     }
 
     /// Convert to binary fixed point with `F` fractional bits, clamping to

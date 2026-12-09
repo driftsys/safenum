@@ -81,17 +81,17 @@ An out-of-range `D` or `F` is a build error (reported by `cargo build` and
 `cargo test`, not by `cargo check` alone). Every operation of the 32-bit types
 is on integers of at most 64 bits; where a function needs a wider value it holds
 it as two 64-bit halves. The 64-bit types use the native `i128` for their
-products, quotients and conversions. In the 32-bit types scaling by `2^F` is a
-shift and scaling by `10^D` is a division by a compile-time constant. A 64-bit
-processor multiplies instead; a 32-bit one calls its software 64-bit division,
-so there the decimal product and the conversion from decimal to binary divide,
-as the divisions by a run-time value do (`checked_div`, `checked_div_to`, their
-`saturating_` forms, `checked_div_int`), the decimal `checked_exp2`,
-`checked_exp10` and `checked_log2`, which divide the raw argument by the scale
-once, the arctangent (four divisions for the ratio of its arguments) and
-`checked_pow` (two in its reduction). In the 64-bit types the decimal product,
-both quotients and the conversion to binary make one 128-bit division: a library
-routine on a 64-bit processor, a loop of one step per bit on a 32-bit one.
+products, quotients and conversions. Scaling by `2^F` is a shift. Scaling by
+`10^D` is a division by a compile-time constant, done by a multiplier prepared
+at compile time on every target: two 64-bit multiplications in the 32-bit types,
+four in the 64-bit ones. A division by a run-time value divides (`checked_div`,
+`checked_div_to`, their `saturating_` forms, `checked_div_int`): on a 32-bit
+processor that is its software 64-bit division, as in the decimal
+`checked_exp2`, `checked_exp10` and `checked_log2`, which divide the raw
+argument by the scale once, the arctangent (four divisions for the ratio of its
+arguments) and `checked_pow` (two in its reduction). The quotients of the 64-bit
+types make one 128-bit division: a library routine on a 64-bit processor, a loop
+of one step per bit on a 32-bit one.
 [What an operation costs](docs/guide/cost.md) gives the instructions each
 operation executes on a 32-bit target, as built (checked on
 `thumbv7em-none-eabi`, version 0.2.0).

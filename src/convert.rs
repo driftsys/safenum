@@ -1,4 +1,5 @@
 use crate::Rounding;
+use crate::wide::U128;
 
 /// Saturate an `i64` into the `i32` range.
 #[inline]
@@ -91,6 +92,251 @@ pub(crate) const fn div_nz(n: u64, d: u64) -> u64 {
     match n.checked_div(d) {
         Some(q) => q,
         None => 0,
+    }
+}
+
+/// The magnitude of a rounded quotient, from the quotient `q` and the
+/// remainder `r < d` of the magnitudes, for a quotient whose sign is
+/// `negative`.
+///
+/// `q + 1` is only taken when `r != 0`, which implies `d >= 2`: with
+/// `q <= 2^63`, as for the magnitudes of two `i64`, it cannot overflow.
+#[inline(always)]
+const fn round_magnitude(q: u64, r: u64, d: u64, negative: bool, mode: Rounding) -> u64 {
+    if rounds_up(r, d, negative, q & 1 != 0, mode) {
+        q + 1
+    } else {
+        q
+    }
+}
+
+/// Whether the magnitude of a quotient moves up by one: `r < d` is the
+/// remainder of the magnitudes, `negative` the sign of the quotient and
+/// `odd` the parity of its truncated magnitude.
+#[inline(always)]
+const fn rounds_up(r: u64, d: u64, negative: bool, odd: bool, mode: Rounding) -> bool {
+    if r == 0 {
+        return false;
+    }
+    match mode {
+        // Rounding the magnitude up moves away from zero.
+        Rounding::Floor => negative,
+        Rounding::Ceil => !negative,
+        Rounding::Trunc => false,
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            let rest = d - r; // in (0, d); avoids 2 * r
+            if r > rest {
+                true
+            } else if r < rest {
+                false
+            } else {
+                match mode {
+                    Rounding::NearestTiesAway => true,
+                    Rounding::NearestTiesUp => !negative,
+                    _ => odd,
+                }
+            }
+        }
+    }
+}
+
+/// A divisor known when the program is compiled, with the multiplier that
+/// replaces the division by it.
+///
+/// With `l` the number of bits of `d - 1`, so that `2^(l-1) < d <= 2^l`, the
+/// multiplier is `m = ceil(2^(64+l) / d)`. Then `m * d` exceeds `2^(64+l)`
+/// by less than `d`, hence by at most `2^l`, and for every `n < 2^64`
+///
+/// ```text
+/// floor(n / d) = floor(n * m / 2^(64+l))
+/// ```
+///
+/// (Granlund and Montgomery, "Division by invariant integers using
+/// multiplication", 1994, theorem 4.2; `docs/math/division.md` gives the
+/// proof). `m` has 65 bits: its low 64 are kept, and the leading one is an
+/// addition of `n`.
+///
+/// A 64-bit processor is given this multiplication by its compiler for a
+/// constant divisor. A 32-bit one is not: it calls its software division.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Divisor {
+    /// The divisor.
+    d: u64,
+    /// `m - 2^64`.
+    low: u64,
+    /// `l`.
+    bits: u32,
+    /// `d` shifted left until its top bit is set, for a 128-bit dividend.
+    norm: u64,
+    /// The shift that gives `norm`: the leading zeros of `d`.
+    shift: u32,
+    /// `floor((2^128 - 1) / norm) - 2^64`: the reciprocal of `norm`.
+    recip: u64,
+}
+
+impl Divisor {
+    /// The multiplier for `d`. Precondition: `1 <= d <= 2^63`; evaluated in
+    /// a constant, where a `d` out of that range stops the build.
+    pub(crate) const fn new(d: u64) -> Self {
+        assert!(d >= 1 && d <= 1 << 63, "Divisor: out of range");
+        // The bits of d - 1: zero for d = 1.
+        let bits = 64 - (d - 1).leading_zeros();
+        // 64 + bits <= 127, so 2^(64 + bits) fits; d * m < 2^(65 + bits).
+        let power = 1u128 << (64 + bits);
+        let m = power.div_ceil(d as u128);
+        // m is in [2^64, 2^65): its low half is m - 2^64.
+        let shift = d.leading_zeros();
+        let norm = d << shift;
+        // norm >= 2^63: the quotient is in [2^64, 2^65), and its low half
+        // is the reciprocal.
+        let recip = (u128::MAX / norm as u128) as u64;
+        Self {
+            d,
+            low: m as u64,
+            bits,
+            norm,
+            shift,
+            recip,
+        }
+    }
+
+    /// `(floor(n / d), n mod d)`, for every `n`.
+    #[inline]
+    pub(crate) const fn div_rem(self, n: u64) -> (u64, u64) {
+        // floor(n * m / 2^64) = n + t, with t the high half of n * low. The
+        // sum may reach 2^65, so it is halved first: (n - t) / 2 + t is
+        // floor((n + t) / 2), since t <= n. None of the three operations
+        // below can wrap, by the claim above; they are written in their
+        // wrapping form so that this does not have to be shown again by
+        // every caller's proof.
+        let t = U128::mul(n, self.low).hi;
+        let half = (n.wrapping_sub(t) >> 1).wrapping_add(t);
+        // For d = 1 the multiplier is 2^64 and t is zero: the quotient is n.
+        let q = if self.bits == 0 {
+            n
+        } else {
+            half >> (self.bits - 1)
+        };
+        // Exact, and below d: the product cannot pass n.
+        (q, n.wrapping_sub(q.wrapping_mul(self.d)))
+    }
+}
+
+impl Divisor {
+    /// One digit of the long division by `norm`: the quotient and the
+    /// remainder of `u1 * 2^64 + u0`, for `u1 < norm`.
+    ///
+    /// Möller and Granlund, "Improved division by invariant integers", 2011,
+    /// algorithm 4: the first estimate of the quotient, from the
+    /// reciprocal, is right or one off in either direction, and the two
+    /// tests on the remainder settle it. The arithmetic is modulo `2^64`
+    /// by design.
+    #[inline]
+    const fn digit(self, u1: u64, u0: u64) -> (u64, u64) {
+        let p = U128::mul(self.recip, u1);
+        let (q0, carry) = p.lo.overflowing_add(u0);
+        let mut q1 =
+            p.hi.wrapping_add(u1)
+                .wrapping_add(carry as u64)
+                .wrapping_add(1);
+        let mut r = u0.wrapping_sub(q1.wrapping_mul(self.norm));
+        if r > q0 {
+            q1 = q1.wrapping_sub(1);
+            r = r.wrapping_add(self.norm);
+        }
+        if r >= self.norm {
+            q1 = q1.wrapping_add(1);
+            r = r.wrapping_sub(self.norm);
+        }
+        (q1, r)
+    }
+
+    /// `(floor(n / d), n mod d)` for a 128-bit `n`, by two digits of long
+    /// division, for every `n`.
+    #[inline]
+    pub(crate) const fn div_rem_wide(self, n: u128) -> (u128, u64) {
+        let (hi, lo) = ((n >> 64) as u64, n as u64);
+        // n * 2^shift, on three limbs. The complement of the shift is
+        // taken in two steps, so that a shift of zero stays in range.
+        let s = self.shift;
+        let u2 = (hi >> 1) >> (63 - s);
+        let u1 = (hi << s) | ((lo >> 1) >> (63 - s));
+        let u0 = lo << s;
+        // u2 < 2^shift <= norm: the first digit is in range, and each
+        // remainder is below norm for the next.
+        let (q1, r1) = self.digit(u2, u1);
+        let (q0, r0) = self.digit(r1, u0);
+        (((q1 as u128) << 64) | q0 as u128, r0 >> s)
+    }
+}
+
+/// [`div_round_wide`](crate::int128::div_round_wide) by a divisor prepared
+/// at compile time: the same result, by multiplications.
+/// Precondition: the divisor is below `2^63`.
+///
+/// Under the model checker this is the division itself, as for
+/// [`div_round_by`].
+#[inline]
+pub(crate) const fn div_round_wide_by(n: i128, by: Divisor, mode: Rounding) -> i128 {
+    #[cfg(kani)]
+    {
+        crate::int128::div_round_wide(n, by.d as i128, mode)
+    }
+    #[cfg(not(kani))]
+    {
+        div_round_wide_by_mul(n, by, mode)
+    }
+}
+
+/// [`div_round_wide_by`] as compiled: two digits of long division.
+#[inline]
+pub(crate) const fn div_round_wide_by_mul(n: i128, by: Divisor, mode: Rounding) -> i128 {
+    let negative = n.is_negative();
+    let (q, r) = by.div_rem_wide(n.unsigned_abs());
+    // q <= 2^127, and q + 1 only for d >= 2, where q <= 2^126.
+    let mag = if rounds_up(r, by.d, negative, q & 1 != 0, mode) {
+        q + 1
+    } else {
+        q
+    };
+    if negative {
+        (mag as i128).wrapping_neg()
+    } else {
+        mag as i128
+    }
+}
+
+/// [`div_round_pos`] by a divisor prepared at compile time: the same
+/// result, by a multiplication. Precondition: the divisor is below `2^63`.
+///
+/// Under the model checker this is [`div_round_pos`] itself. A proof of an
+/// operation that divides by its scale would otherwise have to carry a
+/// symbolic 64-bit multiplication, which the solver does not finish; the
+/// harnesses on [`div_round_by_mul`] and the unit tests establish that the
+/// two agree, and `docs/guide/proofs.md` says on which domain each does.
+#[inline]
+pub(crate) const fn div_round_by(n: i64, by: Divisor, mode: Rounding) -> i64 {
+    #[cfg(kani)]
+    {
+        div_round_pos(n, by.d as i64, mode)
+    }
+    #[cfg(not(kani))]
+    {
+        div_round_by_mul(n, by, mode)
+    }
+}
+
+/// [`div_round_by`] as compiled: one multiplication for the quotient.
+#[inline]
+pub(crate) const fn div_round_by_mul(n: i64, by: Divisor, mode: Rounding) -> i64 {
+    let negative = n.is_negative();
+    let (q, r) = by.div_rem(n.unsigned_abs());
+    // q <= 2^63, reached only for i64::MIN by one, which no rounding moves.
+    let mag = round_magnitude(q, r, by.d, negative, mode);
+    if negative {
+        (mag as i64).wrapping_neg()
+    } else {
+        mag as i64
     }
 }
 
@@ -291,6 +537,9 @@ pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rou
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+    use std::{vec, vec::Vec};
+
     use super::*;
     use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
 
@@ -575,6 +824,230 @@ mod tests {
         assert_eq!(div_nz(u64::MAX, 3), 0x5555_5555_5555_5555);
         // Outside the precondition: zero, not a panic.
         assert_eq!(div_nz(7, 0), 0);
+    }
+
+    /// Divisors for the multiplier tests: every power of ten of the
+    /// formats, and the ends and the awkward middles of the range.
+    fn divisors() -> Vec<u64> {
+        let mut ds: Vec<u64> = (0..=18).map(|k| 10u64.pow(k)).collect();
+        ds.extend([2, 3, 5, 7, 641, 0xFFFF_FFFF, 0x1_0000_0000, 0x1_0000_0001]);
+        ds.extend([
+            (1 << 62) - 1,
+            1 << 62,
+            (1 << 62) + 1,
+            (1 << 63) - 1,
+            1 << 63,
+        ]);
+        ds
+    }
+
+    /// A fixed pseudo-random sequence (a 64-bit linear congruence).
+    fn sequence(len: usize) -> Vec<u64> {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        (0..len)
+            .map(|_| {
+                x = x
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                x ^ (x >> 29)
+            })
+            .collect()
+    }
+
+    /// The sequence two by two, as the limbs of 128-bit values.
+    fn pairs(seq: &[u64]) -> impl Iterator<Item = (u64, u64)> + '_ {
+        seq.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b))
+    }
+
+    /// Dividends around the multiples of `d` and at the ends of the range.
+    fn dividends(d: u64) -> Vec<u64> {
+        let mut ns = vec![0, 1, 2, u64::MAX, u64::MAX - 1, 1 << 63, (1 << 63) - 1];
+        for k in [1, 2, 3, 1000, u64::MAX / d] {
+            if let Some(m) = d.checked_mul(k) {
+                ns.extend([
+                    m.wrapping_sub(1),
+                    m,
+                    m.saturating_add(1),
+                    m.saturating_add(d / 2),
+                ]);
+            }
+        }
+        ns.extend(sequence(200));
+        ns.extend(sequence(200).iter().map(|x| x % d.saturating_mul(1000)));
+        ns
+    }
+
+    #[test]
+    fn divisor_constants() {
+        // d = 1: the multiplier is 2^64 itself.
+        let one = Divisor::new(1);
+        assert_eq!((one.low, one.bits), (0, 0));
+        assert_eq!((one.norm, one.shift, one.recip), (1 << 63, 63, u64::MAX));
+        // d = 10: ceil(2^68 / 10) - 2^64, and floor((2^128 - 1) / (10 * 2^60)) - 2^64.
+        let ten = Divisor::new(10);
+        assert_eq!((ten.d, ten.low, ten.bits), (10, 0x9999_9999_9999_999A, 4));
+        assert_eq!(
+            (ten.norm, ten.shift, ten.recip),
+            (10 << 60, 60, 0x9999_9999_9999_9999)
+        );
+        // A power of two: the multiplier is again 2^64.
+        let p = Divisor::new(1 << 20);
+        assert_eq!((p.low, p.bits, p.shift), (0, 20, 43));
+        // The largest divisor.
+        let top = Divisor::new(1 << 63);
+        assert_eq!((top.low, top.bits), (0, 63));
+        assert_eq!((top.norm, top.shift, top.recip), (1 << 63, 0, u64::MAX));
+    }
+
+    #[test]
+    #[should_panic(expected = "Divisor: out of range")]
+    fn divisor_zero_is_refused() {
+        let _ = Divisor::new(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Divisor: out of range")]
+    fn divisor_above_range_is_refused() {
+        let _ = Divisor::new((1 << 63) + 1);
+    }
+
+    #[test]
+    fn divisor_div_rem_matches_division() {
+        for d in divisors() {
+            let by = Divisor::new(d);
+            for n in dividends(d) {
+                assert_eq!(by.div_rem(n), (n / d, n % d), "{n} / {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn div_round_by_matches_div_round_pos() {
+        for d in divisors() {
+            let by = Divisor::new(d);
+            // Below 2^63, so that the reference accepts the divisor.
+            let Ok(den) = i64::try_from(d) else { continue };
+            for n in dividends(d) {
+                for n in [n as i64, (n as i64).wrapping_neg(), i64::MIN, i64::MAX] {
+                    for mode in MODES {
+                        let want = div_round_pos(n, den, mode);
+                        assert_eq!(div_round_by(n, by, mode), want, "{n} / {d} {mode:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn div_round_by_values() {
+        let by = Divisor::new(100);
+        //                 Floor Ceil Trunc Away Even Up
+        let rows: [(i64, [i64; 6]); 8] = [
+            (250, [2, 3, 2, 3, 2, 3]),
+            (-250, [-3, -2, -2, -3, -2, -2]),
+            (350, [3, 4, 3, 4, 4, 4]),
+            (-350, [-4, -3, -3, -4, -4, -3]),
+            (249, [2, 3, 2, 2, 2, 2]),
+            (-251, [-3, -2, -2, -3, -3, -3]),
+            (300, [3, 3, 3, 3, 3, 3]),
+            (-1, [-1, 0, 0, 0, 0, 0]),
+        ];
+        for (n, want) in rows {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(div_round_by(n, by, mode), w, "{n} {mode:?}");
+            }
+        }
+        // The one quotient of magnitude 2^63.
+        for mode in MODES {
+            assert_eq!(div_round_by(i64::MIN, Divisor::new(1), mode), i64::MIN);
+        }
+    }
+
+    #[test]
+    fn divisor_div_rem_wide_matches_division() {
+        for d in divisors() {
+            let by = Divisor::new(d);
+            let seq = sequence(300);
+            let mut ns = vec![0u128, 1, u128::MAX, u128::MAX - 1, 1 << 127, (1 << 127) - 1];
+            ns.extend([(1 << 64) - 1, 1 << 64, (1 << 64) + 1]);
+            for k in [
+                1u128,
+                2,
+                1 << 63,
+                1 << 64,
+                (1 << 64) + 1,
+                u128::MAX / d as u128,
+            ] {
+                let m = d as u128 * k;
+                ns.extend([
+                    m.wrapping_sub(1),
+                    m,
+                    m.saturating_add(1),
+                    m.saturating_add(d as u128 / 2),
+                ]);
+            }
+            ns.extend(pairs(&seq).map(|(a, b)| ((a as u128) << 64) | b as u128));
+            // Small quotients too: a high limb below the divisor.
+            ns.extend(pairs(&seq).map(|(a, b)| (((a % d) as u128) << 64) | b as u128));
+            ns.extend(seq.iter().map(|&x| x as u128));
+            for n in ns {
+                let want = (n / d as u128, (n % d as u128) as u64);
+                assert_eq!(by.div_rem_wide(n), want, "{n} / {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn div_round_wide_by_matches_div_round_wide() {
+        use crate::int128::div_round_wide;
+        for d in divisors() {
+            let by = Divisor::new(d);
+            let seq = sequence(120);
+            let mut ns = vec![0i128, 1, -1, i128::MAX, i128::MIN, i128::MIN + 1];
+            for k in [1i128, 3, 1 << 62, (1 << 63) - 1] {
+                let m = d as i128 * k;
+                ns.extend([m - 1, m, m + 1, m + d as i128 / 2, m + d as i128 / 2 + 1]);
+            }
+            ns.extend(pairs(&seq).map(|(a, b)| (((a as u128) << 64) | b as u128) as i128));
+            ns.extend(seq.iter().map(|&x| x as i128 - (1 << 63)));
+            for n in ns {
+                for n in [n, n.wrapping_neg()] {
+                    for mode in MODES {
+                        let want = div_round_wide(n, d as i128, mode);
+                        assert_eq!(div_round_wide_by(n, by, mode), want, "{n} / {d} {mode:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn div_round_wide_by_values() {
+        let by = Divisor::new(100);
+        let big = 1i128 << 100;
+        //                  Floor Ceil Trunc Away Even Up
+        let rows: [(i128, [i128; 6]); 6] = [
+            (250, [2, 3, 2, 3, 2, 3]),
+            (-250, [-3, -2, -2, -3, -2, -2]),
+            (350, [3, 4, 3, 4, 4, 4]),
+            (-350, [-4, -3, -3, -4, -4, -3]),
+            (big * 100 + 50, [big, big + 1, big, big + 1, big, big + 1]),
+            (
+                -big * 100 - 150,
+                [-big - 2, -big - 1, -big - 1, -big - 2, -big - 2, -big - 1],
+            ),
+        ];
+        for (n, want) in rows {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(div_round_wide_by(n, by, mode), w, "{n} {mode:?}");
+            }
+        }
+        for mode in MODES {
+            assert_eq!(
+                div_round_wide_by(i128::MIN, Divisor::new(1), mode),
+                i128::MIN
+            );
+        }
     }
 
     #[test]
