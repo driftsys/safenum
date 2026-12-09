@@ -7,6 +7,7 @@
 
 pub mod big;
 pub mod faithful;
+pub mod wide;
 
 use safenum::{ParseDecError, Rounding};
 

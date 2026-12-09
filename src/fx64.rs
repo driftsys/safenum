@@ -1,7 +1,7 @@
 use crate::{
     Dec64, Fx32, Rounding,
-    convert::{div_round, div_round_wide_run, shr_round},
-    int128::{fit_i64, sat_i64, shr_round_wide},
+    convert::{div_nz, div_round, div_round_wide_run, shr_round},
+    int128::{fit_i64, round_magnitude_wide, sat_i64, shr_round_wide, sqrt_round_wide},
 };
 
 /// Binary fixed-point on 64 bits: `value = raw * 2^-F`, stored in an `i64`.
@@ -13,8 +13,9 @@ use crate::{
 /// It is the wide companion of [`Fx32`], for values that need more range
 /// or more resolution than 32 bits hold: an accumulated distance, a time in
 /// nanoseconds, an intermediate result. Products and quotients go through
-/// 128-bit integers and are rounded once. The mathematical functions
-/// (square root, exponentials, ...) exist for the 32-bit types only.
+/// 128-bit integers and are rounded once, and so are the square root, the
+/// reciprocal and the hypotenuse. The exponentials, the logarithms, the
+/// powers and the trigonometric functions exist for the 32-bit types only.
 ///
 /// ```
 /// use safenum::{Fx64, Rounding};
@@ -183,6 +184,289 @@ impl<const F: u32> Fx64<F> {
     pub const fn saturating_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
         match self.div_wide(rhs, mode) {
             Some(q) => Some(Self(sat_i64(q))),
+            None => None,
+        }
+    }
+
+    /// The product `self * rhs` with `OUT` fractional bits, rounded per
+    /// `mode`, before the range check. A result outside the `i64` range has
+    /// the right sign but not necessarily the right magnitude.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both factors are i64 values: |a * b| <= 2^126, exact in i128; F and G are at most 62; each difference is taken in the branch where it is not negative"
+    )]
+    const fn mul_to_wide<const G: u32, const OUT: u32>(self, rhs: Fx64<G>, mode: Rounding) -> i128 {
+        let () = Self::SCALE_OK;
+        let () = Fx64::<G>::SCALE_OK;
+        let () = Fx64::<OUT>::SCALE_OK;
+        // |a * b| <= 2^126, with F + G <= 124 fractional bits.
+        let prod = (self.0 as i128) * (rhs.0 as i128);
+        let bits = F + G;
+        if OUT <= bits {
+            shr_round_wide(prod, bits - OUT, mode)
+        } else if fit_i64(prod).is_some() {
+            // |prod| <= 2^63 and the shift is at most 62: within 2^125.
+            prod << (OUT - bits)
+        } else {
+            // Shifting left by at least one bit only moves further out.
+            prod
+        }
+    }
+
+    /// Product of two formats into a third: `Fx64<F> * Fx64<G> -> Fx64<OUT>`,
+    /// or `None` if the rounded product does not fit.
+    ///
+    /// The exact product is rounded once per `mode` to `OUT` fractional
+    /// bits. When `OUT` has at least `F + G` bits the product is exact and
+    /// `mode` is unused.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let distance = Fx64::<40>::from_raw(3 << 39); // 1.5
+    /// let factor = Fx64::<20>::from_raw(5 << 18); // 1.25
+    /// let scaled: Option<Fx64<32>> = distance.checked_mul_to(factor, Rounding::Floor);
+    /// assert_eq!(scaled, Some(Fx64::from_raw(15 << 29))); // 1.875
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 63 is out of range.
+    /// use safenum::{Fx64, Rounding};
+    /// let a = Fx64::<16>::ONE;
+    /// let _: Option<Fx64<63>> = a.checked_mul_to(Fx64::<16>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_mul_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx64<G>,
+        mode: Rounding,
+    ) -> Option<Fx64<OUT>> {
+        match fit_i64(self.mul_to_wide::<G, OUT>(rhs, mode)) {
+            Some(raw) => Some(Fx64(raw)),
+            None => None,
+        }
+    }
+
+    /// Product of two formats into a third, rounded once per `mode` and
+    /// clamped to the range of the result. See [`Self::checked_mul_to`].
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let big = Fx64::<8>::MAX;
+    /// let p: Fx64<8> = big.saturating_mul_to(Fx64::<60>::from_raw(-(3 << 60)), Rounding::Floor);
+    /// assert_eq!(p, Fx64::MIN);
+    /// ```
+    pub const fn saturating_mul_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx64<G>,
+        mode: Rounding,
+    ) -> Fx64<OUT> {
+        Fx64(sat_i64(self.mul_to_wide::<G, OUT>(rhs, mode)))
+    }
+
+    /// The quotient `Fx64<F> / Fx64<G>` rounded per `mode` to `OUT`
+    /// fractional bits, before the range check. `None` on a zero divisor
+    /// only. A quotient too large for the 128-bit working is returned as
+    /// `i128::MAX` or `i128::MIN`, by its sign: it is far outside `i64`
+    /// either way. Such a value is a marker to range-check or clamp, not a
+    /// number to compute with.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "OUT, G and F are at most 62 and each difference is taken in the branch where it is not negative, so e <= 124 and 1 <= k <= 62; the numerator is below 2^127 after the test on `room`, so it has an opposite; q * d <= a; low < 2^k <= 2^62, d <= 2^63 and r < d: low * d + r < 2^125, and d * 2^k <= 2^125"
+    )]
+    const fn div_to_wide<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx64<G>,
+        mode: Rounding,
+    ) -> Option<i128> {
+        let () = Self::SCALE_OK;
+        let () = Fx64::<G>::SCALE_OK;
+        let () = Fx64::<OUT>::SCALE_OK;
+        if rhs.0 == 0 {
+            return None;
+        }
+        // The magnitudes, and the sign of the quotient.
+        let (a, d) = (self.0.unsigned_abs(), rhs.0.unsigned_abs());
+        let negative = self.0.is_negative() != rhs.0.is_negative();
+        // raw_out = a * 2^(OUT + G - F) / b, with the exponent in -62..=124.
+        let up = OUT + G;
+        if up >= F {
+            let e = up - F;
+            // a * 2^e stays below 2^127 when a has no bit at or above
+            // `room`. Otherwise the quotient by d <= 2^63 is at least 2^64:
+            // out of range whatever the rounding.
+            let room = 127 - e;
+            if room < 64 && a >> room != 0 {
+                return Some(if negative { i128::MIN } else { i128::MAX });
+            }
+            let num = ((a as u128) << e).cast_signed();
+            let num = if negative { -num } else { num };
+            Some(div_round_wide_run(num, d, mode))
+        } else {
+            // The divisor d * 2^k exceeds 64 bits: divide by d, then by
+            // 2^k, and round on the joined remainder (W6).
+            let k = F - up;
+            let q = div_nz(a, d);
+            let r = a - q * d;
+            let low = q & ((1u64 << k) - 1);
+            Some(round_magnitude_wide(
+                (q >> k) as u128,
+                (low as u128) * (d as u128) + r as u128,
+                (d as u128) << k,
+                negative,
+                mode,
+            ))
+        }
+    }
+
+    /// Quotient of two formats into a third: `Fx64<F> / Fx64<G> -> Fx64<OUT>`,
+    /// rounded per `mode`. `None` on a zero divisor or when the rounded
+    /// quotient does not fit.
+    ///
+    /// The exact quotient is rounded once; there is no intermediate
+    /// rounding whatever the three formats are.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let distance = Fx64::<20>::from_raw(300 << 20); // 300
+    /// let time = Fx64::<40>::from_raw(8 << 40); // 8
+    /// let speed: Option<Fx64<32>> = distance.checked_div_to(time, Rounding::Floor);
+    /// assert_eq!(speed, Some(Fx64::from_raw(75 << 31))); // 37.5
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // The result format is checked too: OUT = 63 is out of range.
+    /// use safenum::{Fx64, Rounding};
+    /// let a = Fx64::<16>::ONE;
+    /// let _: Option<Fx64<63>> = a.checked_div_to(Fx64::<16>::ONE, Rounding::Floor);
+    /// ```
+    pub const fn checked_div_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx64<G>,
+        mode: Rounding,
+    ) -> Option<Fx64<OUT>> {
+        match self.div_to_wide::<G, OUT>(rhs, mode) {
+            Some(q) => match fit_i64(q) {
+                Some(raw) => Some(Fx64(raw)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+
+    /// Quotient of two formats into a third, rounded once per `mode` and
+    /// clamped to the range of the result. `None` on a zero divisor only: a
+    /// quotient by zero has no value to clamp to.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let x = Fx64::<20>::from_raw(300 << 20); // 300
+    /// let tiny = Fx64::<40>::from_raw(1); // 2^-40
+    /// let q: Option<Fx64<32>> = x.saturating_div_to(tiny, Rounding::Floor);
+    /// assert_eq!(q, Some(Fx64::MAX)); // 300 * 2^40 does not fit
+    /// let q: Option<Fx64<32>> = x.saturating_div_to(Fx64::<40>::ZERO, Rounding::Floor);
+    /// assert_eq!(q, None);
+    /// ```
+    pub const fn saturating_div_to<const G: u32, const OUT: u32>(
+        self,
+        rhs: Fx64<G>,
+        mode: Rounding,
+    ) -> Option<Fx64<OUT>> {
+        match self.div_to_wide::<G, OUT>(rhs, mode) {
+            Some(q) => Some(Fx64(sat_i64(q))),
+            None => None,
+        }
+    }
+
+    /// The square root, correctly rounded per `mode`. `None` for a negative
+    /// value; never fails otherwise, since the rounded root of a non-negative
+    /// value always fits the format.
+    ///
+    /// The result is the true root rounded once: `Floor` and `Trunc` give the
+    /// largest value not above it, `Ceil` the smallest not below it, and the
+    /// three nearest modes agree, because a root is never exactly half-way
+    /// between two values.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let two = Fx64::<32>::checked_from_int(2).unwrap();
+    /// // sqrt(2) = 1.41421356237... = 6074000999.95 / 2^32
+    /// assert_eq!(two.checked_sqrt(Rounding::Floor).unwrap().raw(), 6_074_000_999);
+    /// assert_eq!(two.checked_sqrt(Rounding::NearestTiesEven).unwrap().raw(), 6_074_001_000);
+    /// assert_eq!(Fx64::<32>::from_raw(-1).checked_sqrt(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_sqrt(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if self.0 < 0 {
+            return None;
+        }
+        // raw < 2^63 and F <= 62: the radicand is below 2^125, its root below
+        // 2^63 even when rounded up, so the result always fits.
+        let radicand = (self.0.unsigned_abs() as u128) << F;
+        match fit_i64(sqrt_round_wide(radicand, mode).cast_signed()) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The reciprocal `1 / self`, correctly rounded per `mode`. `None` for
+    /// zero, or when the rounded result does not fit.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let four = Fx64::<32>::checked_from_int(4).unwrap();
+    /// assert_eq!(four.checked_recip(Rounding::Floor).unwrap().raw(), 1 << 30); // 0.25
+    /// let three = Fx64::<32>::checked_from_int(3).unwrap();
+    /// // 1/3 = 1431655765.33 / 2^32
+    /// assert_eq!(three.checked_recip(Rounding::Ceil).unwrap().raw(), 1_431_655_766);
+    /// assert_eq!(Fx64::<32>::ZERO.checked_recip(Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "F <= 62: 2 * F <= 124 and 2^(2F) has an opposite"
+    )]
+    pub const fn checked_recip(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if self.0 == 0 {
+            return None;
+        }
+        // The raw result is 2^(2F) / raw, and 2^(2F) <= 2^124. A negative
+        // divisor negates both terms: the same rational, over a positive
+        // integer.
+        let num = 1i128 << (2 * F);
+        let num = if self.0.is_negative() { -num } else { num };
+        match fit_i64(div_round_wide_run(num, self.0.unsigned_abs(), mode)) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The length of the hypotenuse, `sqrt(self^2 + rhs^2)`, correctly
+    /// rounded per `mode`. `None` if the rounded result does not fit.
+    ///
+    /// The sum of squares is formed exactly, so the result is the true
+    /// length rounded once, with no intermediate overflow and no loss for
+    /// small values. The three nearest modes agree, as for the square root.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(3).checked_hypot(q(-4), Rounding::Floor), Some(q(5)));
+    /// // sqrt(2) = 6074000999.95 / 2^32
+    /// assert_eq!(q(1).checked_hypot(q(1), Rounding::Floor).unwrap().raw(), 6_074_000_999);
+    /// assert_eq!(Fx64::<32>::MAX.checked_hypot(Fx64::MAX, Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both magnitudes are at most 2^63: each square is at most 2^126 and the sum at most 2^127, in a u128"
+    )]
+    pub const fn checked_hypot(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        // Each square is at most 2^126: the sum is at most 2^127 and fits
+        // u128. The scale cancels: the raw result is the root of the raw sum.
+        let (a, b) = (self.0.unsigned_abs() as u128, rhs.0.unsigned_abs() as u128);
+        // The root is at most 2^64: it keeps its value as an i128.
+        match fit_i64(sqrt_round_wide(a * a + b * b, mode).cast_signed()) {
+            Some(raw) => Some(Self(raw)),
             None => None,
         }
     }
@@ -633,6 +917,583 @@ mod tests {
                 Fx64::<62>::MIN.checked_to_dec::<18>(mode),
                 Some(Dec64::from_raw(-2_000_000_000_000_000_000))
             );
+        }
+    }
+
+    #[test]
+    fn sqrt_known_values() {
+        // Columns as MODES. Fx64<32>: sqrt(2) = 6074000999.95 steps,
+        // sqrt(3) = 7439101573.74.
+        for (raw, want) in [
+            (0i64, [0i64; 6]),
+            (1 << 32, [1 << 32; 6]),
+            (4 << 32, [2 << 32; 6]),
+            (1 << 30, [1 << 31; 6]),
+            (
+                2 << 32,
+                [
+                    6_074_000_999,
+                    6_074_001_000,
+                    6_074_000_999,
+                    6_074_001_000,
+                    6_074_001_000,
+                    6_074_001_000,
+                ],
+            ),
+            (
+                3 << 32,
+                [
+                    7_439_101_573,
+                    7_439_101_574,
+                    7_439_101_573,
+                    7_439_101_574,
+                    7_439_101_574,
+                    7_439_101_574,
+                ],
+            ),
+            // One raw step: sqrt(2^-32) = 2^-16 exactly.
+            (1, [65_536; 6]),
+            // sqrt(2^31 - 2^-32) = 46340.95: 199032864766430.25 steps.
+            (
+                i64::MAX,
+                [
+                    199_032_864_766_430,
+                    199_032_864_766_431,
+                    199_032_864_766_430,
+                    199_032_864_766_430,
+                    199_032_864_766_430,
+                    199_032_864_766_430,
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    Q32::from_raw(raw).checked_sqrt(mode),
+                    Some(Q32::from_raw(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        for mode in MODES {
+            assert_eq!(Q32::from_raw(-1).checked_sqrt(mode), None);
+            assert_eq!(Q32::MIN.checked_sqrt(mode), None);
+            // Fx64<0> is the integer square root; Fx64<62> has the widest
+            // radicand.
+            assert_eq!(
+                Fx64::<0>::from_raw(144).checked_sqrt(mode).map(Fx64::raw),
+                Some(12)
+            );
+            assert_eq!(Fx64::<62>::ONE.checked_sqrt(mode), Some(Fx64::<62>::ONE));
+        }
+        // sqrt(2^63 - 1) = 3037000499.98, and the largest result:
+        // sqrt(2 - 2^-62) in Fx64<62> = 6521908912666391105.5000000001 steps.
+        // Columns as MODES.
+        let top0 = [
+            3_037_000_499i64,
+            3_037_000_500,
+            3_037_000_499,
+            3_037_000_500,
+            3_037_000_500,
+            3_037_000_500,
+        ];
+        let top62 = [
+            6_521_908_912_666_391_105i64,
+            6_521_908_912_666_391_106,
+            6_521_908_912_666_391_105,
+            6_521_908_912_666_391_106,
+            6_521_908_912_666_391_106,
+            6_521_908_912_666_391_106,
+        ];
+        for (k, mode) in MODES.into_iter().enumerate() {
+            assert_eq!(
+                Fx64::<0>::MAX.checked_sqrt(mode).map(Fx64::raw),
+                top0.get(k).copied(),
+                "{mode:?}"
+            );
+            assert_eq!(
+                Fx64::<62>::MAX.checked_sqrt(mode).map(Fx64::raw),
+                top62.get(k).copied(),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recip_known_values() {
+        // Columns as MODES. Fx64<32>: 1/3 = 1431655765.33 steps.
+        for (raw, want) in [
+            (1i64 << 32, [1i64 << 32; 6]),
+            (2 << 32, [1 << 31; 6]),
+            (1 << 31, [2 << 32; 6]),
+            (-(1 << 32), [-(1 << 32); 6]),
+            (
+                3 << 32,
+                [
+                    1_431_655_765,
+                    1_431_655_766,
+                    1_431_655_765,
+                    1_431_655_765,
+                    1_431_655_765,
+                    1_431_655_765,
+                ],
+            ),
+            (
+                -(3 << 32),
+                [
+                    -1_431_655_766,
+                    -1_431_655_765,
+                    -1_431_655_765,
+                    -1_431_655_765,
+                    -1_431_655_765,
+                    -1_431_655_765,
+                ],
+            ),
+            // 2^64 / 3 = 6148914691236517205.33: the largest result of a
+            // positive raw value.
+            (
+                3,
+                [
+                    6_148_914_691_236_517_205,
+                    6_148_914_691_236_517_206,
+                    6_148_914_691_236_517_205,
+                    6_148_914_691_236_517_205,
+                    6_148_914_691_236_517_205,
+                    6_148_914_691_236_517_205,
+                ],
+            ),
+            // 2^64 / MAX = 2.0000000000000000002.
+            (i64::MAX, [2, 3, 2, 2, 2, 2]),
+            // 2^64 / MIN = -2 exactly.
+            (i64::MIN, [-2; 6]),
+            // 2^64 / -2 = -2^63: the smallest value, exactly.
+            (-2, [i64::MIN; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    Q32::from_raw(raw).checked_recip(mode),
+                    Some(Q32::from_raw(want)),
+                    "{raw} {mode:?}"
+                );
+            }
+        }
+        for (k, mode) in MODES.into_iter().enumerate() {
+            assert_eq!(Q32::ZERO.checked_recip(mode), None);
+            // 2^64 and 2^63 are out of range; so is -2^64.
+            assert_eq!(Q32::from_raw(1).checked_recip(mode), None);
+            assert_eq!(Q32::from_raw(2).checked_recip(mode), None);
+            assert_eq!(Q32::from_raw(-1).checked_recip(mode), None);
+            // Ties, with one fractional bit: 4 / 8 is half a step.
+            let half = |raw: i64| Fx64::<1>::from_raw(raw).checked_recip(mode).map(Fx64::raw);
+            assert_eq!(half(8), [0, 1, 0, 1, 0, 1].get(k).copied(), "{mode:?}");
+            assert_eq!(half(-8), [-1, 0, 0, -1, 0, 0].get(k).copied(), "{mode:?}");
+            // Fx64<0>: 1 / 3 is 0 or 1 by rounding.
+            let third = Fx64::<0>::from_raw(3).checked_recip(mode).map(Fx64::raw);
+            assert_eq!(third, [0, 1, 0, 0, 0, 0].get(k).copied(), "{mode:?}");
+            assert_eq!(Fx64::<0>::ONE.checked_recip(mode), Some(Fx64::ONE));
+            // Fx64<62>, the widest numerator, 2^124: 1 / 1 = 1; 1 / 0.5 = 2
+            // is out of range and 1 / -0.5 = -2 is MIN.
+            assert_eq!(Fx64::<62>::ONE.checked_recip(mode), Some(Fx64::ONE));
+            assert_eq!(Fx64::<62>::from_raw(1 << 61).checked_recip(mode), None);
+            assert_eq!(
+                Fx64::<62>::from_raw(-(1 << 61)).checked_recip(mode),
+                Some(Fx64::MIN)
+            );
+            // 2^124 / (2^63 - 1) = 2305843009213693952.25.
+            assert_eq!(
+                Fx64::<62>::MAX.checked_recip(mode).map(Fx64::raw),
+                [0i64, 1, 0, 0, 0, 0]
+                    .get(k)
+                    .map(|up| 2_305_843_009_213_693_952 + up),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hypot_known_values() {
+        let q = |i: i64| Q32::from_raw(i << 32);
+        let raw = Q32::from_raw;
+        // The largest leg whose doubled square has a root below 2^63:
+        // sqrt(2) * 6521908912666391106 = 9223372036854775807.4.
+        let edge = raw(6_521_908_912_666_391_106);
+        for (k, mode) in MODES.into_iter().enumerate() {
+            for (a, b) in [(3, 4), (-3, 4), (3, -4), (-3, -4), (4, 3)] {
+                assert_eq!(q(a).checked_hypot(q(b), mode), Some(q(5)), "{mode:?}");
+            }
+            assert_eq!(q(0).checked_hypot(q(0), mode), Some(q(0)));
+            assert_eq!(q(-7).checked_hypot(q(0), mode), Some(q(7)));
+            assert_eq!(Q32::MAX.checked_hypot(q(0), mode), Some(Q32::MAX));
+            // The magnitude of MIN is 2^63: out of range, alone or not.
+            assert_eq!(Q32::MIN.checked_hypot(q(0), mode), None);
+            assert_eq!(q(0).checked_hypot(Q32::MIN, mode), None);
+            assert_eq!(Q32::MIN.checked_hypot(Q32::MIN, mode), None);
+            assert_eq!(Q32::MAX.checked_hypot(Q32::MAX, mode), None);
+            // The scale cancels: raw legs of 1 and 1 (sqrt(2) = 1.41), 1
+            // and 2 (sqrt(5) = 2.24), 1 and 3 (sqrt(10) = 3.16), 5 and 5
+            // (sqrt(50) = 7.07), 2 and 3 (sqrt(13) = 3.61).
+            for (a, b, want) in [
+                (1, 1, [1, 2, 1, 1, 1, 1]),
+                (1, 2, [2, 3, 2, 2, 2, 2]),
+                (-1, 3, [3, 4, 3, 3, 3, 3]),
+                (5, -5, [7, 8, 7, 7, 7, 7]),
+                (2, 3, [3, 4, 3, 4, 4, 4]),
+            ] {
+                let want = want.get(k).copied().map(raw);
+                assert_eq!(raw(a).checked_hypot(raw(b), mode), want, "{a} {b} {mode:?}");
+                assert_eq!(raw(b).checked_hypot(raw(a), mode), want, "{b} {a} {mode:?}");
+                assert_eq!(
+                    Fx64::<62>::from_raw(a)
+                        .checked_hypot(Fx64::from_raw(b), mode)
+                        .map(Fx64::raw),
+                    want.map(Fx64::raw)
+                );
+            }
+            // The check is on the rounded result: a length just above MAX
+            // fits when rounded down. sqrt(MAX^2 + 1) = MAX + 5e-20.
+            let down = matches!(mode, Floor | Trunc);
+            assert_eq!(
+                Q32::MAX.checked_hypot(raw(1), mode),
+                (mode != Ceil).then_some(Q32::MAX),
+                "{mode:?}"
+            );
+            assert_eq!(
+                edge.checked_hypot(edge, mode),
+                down.then_some(Q32::MAX),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mul_to_formats() {
+        for (k, mode) in MODES.into_iter().enumerate() {
+            let at = |t: [i64; 6]| t.get(k).copied();
+            // 1.5 (40 bits) * 1.25 (20 bits) -> 32 bits: 1.875.
+            let (x, y) = (Fx64::<40>::from_raw(3 << 39), Fx64::<20>::from_raw(5 << 18));
+            let p: Option<Fx64<32>> = x.checked_mul_to(y, mode);
+            assert_eq!(p, Some(Fx64::from_raw(15 << 29)));
+            // The same format in and out is checked_mul.
+            for (a, b) in [
+                (3i64 << 31, 5i64 << 30),
+                (-7, 1 << 31),
+                (i64::MAX, 1 << 32),
+                (i64::MIN, -1 << 32),
+                (i64::MAX, i64::MAX),
+            ] {
+                let (a, b) = (Q32::from_raw(a), Q32::from_raw(b));
+                assert_eq!(a.checked_mul_to::<32, 32>(b, mode), a.checked_mul(b, mode));
+                assert_eq!(
+                    a.saturating_mul_to::<32, 32>(b, mode),
+                    a.saturating_mul(b, mode)
+                );
+            }
+            // 0.75 (2 bits) * 0.625 (3 bits) = 15/32: 7.5 steps of 4 bits,
+            // 0.47 of an integer, exact on 5 bits and on 7.
+            let mul = |a: i64, b: i64| {
+                let (a, b) = (Fx64::<2>::from_raw(a), Fx64::<3>::from_raw(b));
+                (
+                    a.checked_mul_to::<3, 4>(b, mode).map(Fx64::raw),
+                    a.checked_mul_to::<3, 0>(b, mode).map(Fx64::raw),
+                    a.checked_mul_to::<3, 5>(b, mode).map(Fx64::raw),
+                    a.checked_mul_to::<3, 7>(b, mode).map(Fx64::raw),
+                )
+            };
+            assert_eq!(
+                mul(3, 5),
+                (
+                    at([7, 8, 7, 8, 8, 8]),
+                    at([0, 1, 0, 0, 0, 0]),
+                    Some(15),
+                    Some(60)
+                ),
+                "{mode:?}"
+            );
+            assert_eq!(
+                mul(-3, 5),
+                (
+                    at([-8, -7, -7, -8, -8, -7]),
+                    at([-1, 0, 0, 0, 0, 0]),
+                    Some(-15),
+                    Some(-60)
+                ),
+                "{mode:?}"
+            );
+            assert_eq!(mul(3, -5), mul(-3, 5));
+            assert_eq!(mul(-3, -5), mul(3, 5));
+            // The widest shift down, 124 bits: 1 * 1, and -2 * -2 = 4.
+            let one = Fx64::<62>::ONE;
+            assert_eq!(one.checked_mul_to::<62, 0>(one, mode), Some(Fx64::ONE));
+            let min = Fx64::<62>::MIN;
+            assert_eq!(
+                min.checked_mul_to::<62, 0>(min, mode),
+                Some(Fx64::from_raw(4))
+            );
+            // 1.5 * 0.5 on 124 bits is 0.75 of an integer.
+            let p: Option<Fx64<0>> =
+                Fx64::<62>::from_raw(3 << 61).checked_mul_to(Fx64::<62>::from_raw(1 << 61), mode);
+            assert_eq!(p.map(Fx64::raw), at([0, 1, 0, 1, 1, 1]), "{mode:?}");
+            // The widest shift up, 62 bits: integers into Fx64<62>.
+            let int = Fx64::<0>::from_raw;
+            assert_eq!(
+                int(1).checked_mul_to::<0, 62>(int(1), mode),
+                Some(Fx64::ONE)
+            );
+            assert_eq!(
+                int(-1).checked_mul_to::<0, 62>(int(1), mode),
+                Some(Fx64::from_raw(-1 << 62))
+            );
+        }
+    }
+
+    #[test]
+    fn mul_to_range() {
+        let int = Fx64::<0>::from_raw;
+        for mode in MODES {
+            // Fx64<62>: -2 * -2 = 4 does not fit, 2 * -(2 - step) does.
+            let (min, max) = (Fx64::<62>::MIN, Fx64::<62>::MAX);
+            assert_eq!(min.checked_mul_to::<62, 62>(min, mode), None);
+            assert_eq!(min.saturating_mul_to::<62, 62>(min, mode), Fx64::MAX);
+            assert_eq!(min.checked_mul_to::<62, 62>(max, mode), None);
+            assert_eq!(min.saturating_mul_to::<62, 62>(max, mode), Fx64::MIN);
+            // Scaling up a product that already left 64 bits, of each sign.
+            assert_eq!(int(i64::MAX).checked_mul_to::<0, 1>(int(2), mode), None);
+            assert_eq!(
+                int(i64::MAX).saturating_mul_to::<0, 1>(int(2), mode),
+                Fx64::MAX
+            );
+            assert_eq!(int(i64::MIN).checked_mul_to::<0, 1>(int(2), mode), None);
+            assert_eq!(
+                int(i64::MIN).saturating_mul_to::<0, 1>(int(2), mode),
+                Fx64::MIN
+            );
+            assert_eq!(
+                int(i64::MIN).saturating_mul_to::<0, 62>(int(-1), mode),
+                Fx64::MAX
+            );
+            // ... and one that leaves by the scaling: 2^62 doubled is 2^63,
+            // -2^62 doubled is MIN; 2^50 on 62 more bits is far out.
+            assert_eq!(int(1 << 62).checked_mul_to::<0, 1>(int(1), mode), None);
+            assert_eq!(
+                int(1 << 62).saturating_mul_to::<0, 1>(int(1), mode),
+                Fx64::MAX
+            );
+            assert_eq!(
+                int(-1 << 62).checked_mul_to::<0, 1>(int(1), mode),
+                Some(Fx64::MIN)
+            );
+            assert_eq!(
+                int(1 << 40).checked_mul_to::<0, 62>(int(1 << 10), mode),
+                None
+            );
+            assert_eq!(
+                int(1 << 40).saturating_mul_to::<0, 62>(int(-1 << 10), mode),
+                Fx64::MIN
+            );
+            // The product of the two ends, 2^126, shifted down by 63: 2^63.
+            // Beside it, -2^63 * (2^63 - 1) gives -(2^63 - 1) exactly.
+            let end = Fx64::<62>::MIN;
+            assert_eq!(
+                end.checked_mul_to::<1, 0>(Fx64::<1>::MIN, mode),
+                None,
+                "{mode:?}"
+            );
+            assert_eq!(
+                end.checked_mul_to::<1, 0>(Fx64::<1>::MAX, mode)
+                    .map(Fx64::raw),
+                Some(i64::MIN + 1),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn div_to_formats() {
+        for (k, mode) in MODES.into_iter().enumerate() {
+            let at = |t: [i64; 6]| t.get(k).copied();
+            // 300 (20 bits) / 8 (40 bits) -> 32 bits: 37.5.
+            let (x, y) = (
+                Fx64::<20>::from_raw(300 << 20),
+                Fx64::<40>::from_raw(8 << 40),
+            );
+            let q: Option<Fx64<32>> = x.checked_div_to(y, mode);
+            assert_eq!(q, Some(Fx64::from_raw(75 << 31)));
+            // The same format in and out is checked_div.
+            for (a, b) in [
+                (1i64 << 32, 3i64 << 32),
+                (-1 << 32, 3 << 32),
+                (1 << 32, 1),
+                (i64::MIN, -1 << 32),
+                (i64::MIN, i64::MIN),
+                (i64::MAX, -7),
+                (5, 0),
+            ] {
+                let (a, b) = (Q32::from_raw(a), Q32::from_raw(b));
+                assert_eq!(a.checked_div_to::<32, 32>(b, mode), a.checked_div(b, mode));
+                assert_eq!(
+                    a.saturating_div_to::<32, 32>(b, mode),
+                    a.saturating_div(b, mode)
+                );
+            }
+            // A zero divisor, on each path.
+            assert_eq!(Q32::ONE.checked_div_to::<0, 62>(Fx64::ZERO, mode), None);
+            assert_eq!(Q32::ONE.saturating_div_to::<0, 62>(Fx64::ZERO, mode), None);
+            assert_eq!(Q32::ONE.checked_div_to::<0, 0>(Fx64::ZERO, mode), None);
+            assert_eq!(Q32::ONE.saturating_div_to::<0, 0>(Fx64::ZERO, mode), None);
+
+            // Scaling up. Integers: 1 / 2 and 3 / -2 are ties.
+            let int = Fx64::<0>::from_raw;
+            let div0 = |a: i64, b: i64| int(a).checked_div_to::<0, 0>(int(b), mode).map(Fx64::raw);
+            assert_eq!(div0(1, 2), at([0, 1, 0, 1, 0, 1]), "{mode:?}");
+            assert_eq!(div0(-1, 2), at([-1, 0, 0, -1, 0, 0]), "{mode:?}");
+            assert_eq!(div0(3, -2), at(R_M1_5), "{mode:?}");
+            assert_eq!(div0(-3, -2), at(R_1_5), "{mode:?}");
+            // 1 / 3 into 32 bits (1431655765.33) and into 62
+            // (1537228672809129301.33).
+            assert_eq!(
+                int(1).checked_div_to::<0, 32>(int(3), mode).map(Fx64::raw),
+                at([0, 1, 0, 0, 0, 0]).map(|up| 1_431_655_765 + up)
+            );
+            assert_eq!(
+                int(-1).checked_div_to::<0, 62>(int(3), mode).map(Fx64::raw),
+                at([-1, 0, 0, 0, 0, 0]).map(|up| -1_537_228_672_809_129_301 + up)
+            );
+            // The widest scaling up, by 2^124: an integer by a value near 2
+            // of Fx64<62>. 2^124 / (2^63 - 1) = 2305843009213693952.25, and
+            // twice that is 4611686018427387904.5000000000000000005.
+            let near2 = Fx64::<62>::MAX;
+            assert_eq!(
+                int(1).checked_div_to::<62, 62>(near2, mode).map(Fx64::raw),
+                at([0, 1, 0, 0, 0, 0]).map(|up| 2_305_843_009_213_693_952 + up)
+            );
+            assert_eq!(
+                int(-2).checked_div_to::<62, 62>(near2, mode).map(Fx64::raw),
+                at([-1, 0, 0, -1, -1, -1]).map(|up| -4_611_686_018_427_387_904 + up)
+            );
+
+            // Scaling down: the divisor is b * 2^k, beyond 64 bits. With
+            // k = 2, by 1: 10 / 4 = 2.5, 9 / 4 = 2.25, 6 / 4 = 1.5.
+            let down = |a: i64, b: i64| {
+                Fx64::<2>::from_raw(a)
+                    .checked_div_to::<0, 0>(int(b), mode)
+                    .map(Fx64::raw)
+            };
+            assert_eq!(down(10, 1), at(R_2_5), "{mode:?}");
+            assert_eq!(down(-10, 1), at(R_M2_5), "{mode:?}");
+            assert_eq!(down(10, -1), at(R_M2_5), "{mode:?}");
+            assert_eq!(down(-10, -1), at(R_2_5), "{mode:?}");
+            assert_eq!(down(9, 1), at(R_2_25), "{mode:?}");
+            assert_eq!(down(-9, 1), at(R_M2_25), "{mode:?}");
+            assert_eq!(down(6, 1), at(R_1_5), "{mode:?}");
+            assert_eq!(down(6, -1), at(R_M1_5), "{mode:?}");
+            // By 3: 30 / 12 = 2.5 is a tie that the two remainders give
+            // together; 29 / 12 = 2.42, 31 / 12 = 2.58 and 32 / 12 = 2.67
+            // lie beside it; 24 / 12 is exact; 20 / 28 = 0.71.
+            assert_eq!(down(30, 3), at(R_2_5), "{mode:?}");
+            assert_eq!(down(-30, 3), at(R_M2_5), "{mode:?}");
+            assert_eq!(down(29, 3), at([2, 3, 2, 2, 2, 2]), "{mode:?}");
+            assert_eq!(down(31, 3), at([2, 3, 2, 3, 3, 3]), "{mode:?}");
+            assert_eq!(down(32, -3), at([-3, -2, -2, -3, -3, -3]), "{mode:?}");
+            assert_eq!(down(24, 3), Some(2), "{mode:?}");
+            assert_eq!(down(-24, 3), Some(-2), "{mode:?}");
+            assert_eq!(down(20, 7), at([0, 1, 0, 1, 1, 1]), "{mode:?}");
+            assert_eq!(down(0, -7), Some(0), "{mode:?}");
+            // The widest scaling down, by 2^62: Fx64<62> by an integer into
+            // integers. 1 / 2 is a tie; -2 / 1; -2 / -2^63 = 2^-62;
+            // (2 - step) / -2^63 is just below zero.
+            let wide = |a: Fx64<62>, b: i64| a.checked_div_to::<0, 0>(int(b), mode).map(Fx64::raw);
+            assert_eq!(wide(Fx64::ONE, 2), at([0, 1, 0, 1, 0, 1]), "{mode:?}");
+            assert_eq!(wide(Fx64::MIN, 1), Some(-2), "{mode:?}");
+            assert_eq!(
+                wide(Fx64::MIN, i64::MIN),
+                at([0, 1, 0, 0, 0, 0]),
+                "{mode:?}"
+            );
+            assert_eq!(
+                wide(Fx64::MAX, i64::MIN),
+                at([-1, 0, 0, 0, 0, 0]),
+                "{mode:?}"
+            );
+            // (2 - step) / 1 = 1.99..., and by -1.
+            assert_eq!(wide(Fx64::MAX, 1), at([1, 2, 1, 2, 2, 2]), "{mode:?}");
+            assert_eq!(
+                wide(Fx64::MAX, -1),
+                at([-2, -1, -1, -2, -2, -2]),
+                "{mode:?}"
+            );
+            // The saturating form has the same value: nothing leaves the
+            // range when scaling down.
+            assert_eq!(
+                Fx64::<62>::MAX
+                    .saturating_div_to::<0, 0>(int(-1), mode)
+                    .map(Fx64::raw),
+                wide(Fx64::MAX, -1)
+            );
+        }
+    }
+
+    #[test]
+    fn div_to_range() {
+        let int = Fx64::<0>::from_raw;
+        let (near2, min2) = (Fx64::<62>::MAX, Fx64::<62>::MIN);
+        for mode in MODES {
+            // Scaling up by 2^124, over a value near 2. 4 * 2^124 / (2^63 -
+            // 1) is just above 2^63; 7 * 2^124 still fits 127 bits; 8 * 2^124
+            // is 2^127 and beyond the working, like every larger numerator.
+            for a in [4, 7, 8, 9, 16, 1 << 40, i64::MAX] {
+                let q: Option<Fx64<62>> = int(a).checked_div_to(near2, mode);
+                assert_eq!(q, None, "{a} {mode:?}");
+                let q: Option<Fx64<62>> = int(a).saturating_div_to(near2, mode);
+                assert_eq!(q, Some(Fx64::MAX), "{a} {mode:?}");
+                let q: Option<Fx64<62>> = int(-a).saturating_div_to(near2, mode);
+                assert_eq!(q, Some(Fx64::MIN), "-{a} {mode:?}");
+                let q: Option<Fx64<62>> = int(a).saturating_div_to(min2, mode);
+                assert_eq!(q, Some(Fx64::MIN), "{a} / -2 {mode:?}");
+                let q: Option<Fx64<62>> = int(-a).saturating_div_to(min2, mode);
+                assert_eq!(q, Some(Fx64::MAX), "-{a} / -2 {mode:?}");
+                let q: Option<Fx64<62>> = int(-a).checked_div_to(min2, mode);
+                assert_eq!(q, None, "-{a} / -2 {mode:?}");
+            }
+            // -4 * 2^124 / 2^63 is -2^63 exactly: the smallest value.
+            let q: Option<Fx64<62>> = int(4).checked_div_to(min2, mode);
+            assert_eq!(q, Some(Fx64::MIN), "{mode:?}");
+            let q: Option<Fx64<62>> = int(i64::MIN).saturating_div_to(min2, mode);
+            assert_eq!(q, Some(Fx64::MAX), "{mode:?}");
+            let q: Option<Fx64<62>> = int(i64::MIN).saturating_div_to(near2, mode);
+            assert_eq!(q, Some(Fx64::MIN), "{mode:?}");
+            // Scaling up by 2^63, where every numerator fits: 2^63 * 2^63 /
+            // 2^63, of each sign.
+            let end = Fx64::<1>::MIN;
+            assert_eq!(int(i64::MIN).checked_div_to::<1, 62>(end, mode), None);
+            assert_eq!(
+                int(i64::MAX).checked_div_to::<1, 62>(end, mode),
+                Some(Fx64::from_raw(-i64::MAX))
+            );
+            assert_eq!(
+                int(i64::MIN).checked_div_to::<1, 62>(Fx64::<1>::from_raw(i64::MAX), mode),
+                None
+            );
+            // ... and by 2^64, where the largest magnitude does not.
+            let end = Fx64::<2>::MIN;
+            assert_eq!(int(i64::MIN).checked_div_to::<2, 62>(end, mode), None);
+            assert_eq!(
+                int(i64::MIN).saturating_div_to::<2, 62>(end, mode),
+                Some(Fx64::MAX)
+            );
+            assert_eq!(
+                int(i64::MAX).saturating_div_to::<2, 62>(end, mode),
+                Some(Fx64::MIN)
+            );
+            assert_eq!(
+                int(1 << 62).checked_div_to::<2, 62>(end, mode),
+                Some(Fx64::MIN)
+            );
+            // MIN / -1 in any format, and MIN / 1.
+            let q: Option<Q32> = Q32::MIN.checked_div_to(Fx64::<20>::from_raw(-1 << 20), mode);
+            assert_eq!(q, None);
+            let q: Option<Q32> = Q32::MIN.saturating_div_to(Fx64::<20>::from_raw(-1 << 20), mode);
+            assert_eq!(q, Some(Q32::MAX));
+            let q: Option<Q32> = Q32::MIN.checked_div_to(Fx64::<20>::ONE, mode);
+            assert_eq!(q, Some(Q32::MIN));
         }
     }
 }
