@@ -8,84 +8,150 @@
 
 use crate::{Dec32, Dec64, FxDisplay};
 
-/// The two kernels: the decimal text of `-mag * 10^-digits` or
-/// `mag * 10^-digits` at the start of `buf`, for a magnitude of 32 and of 64
-/// bits. The 32-bit one keeps the divisions by ten on one machine word.
-macro_rules! write_decimal {
-    ($name:ident, $len:ident, $uint:ty) => {
-        /// The number of decimal digits of `mag`, at least 1.
-        pub(crate) const fn $len(mag: $uint) -> usize {
-            let mut len: usize = 1;
-            let mut power: $uint = 10;
-            while mag >= power {
-                len = len.saturating_add(1);
-                power = match power.checked_mul(10) {
-                    Some(next) => next,
-                    // `power` is the largest power of ten of the type.
-                    None => break,
-                };
-            }
-            len
-        }
+// The two kernels: the decimal text of `-mag * 10^-digits` or
+// `mag * 10^-digits` at the start of `buf`, for a magnitude of 32 and of 64
+// bits. The 32-bit one keeps the divisions by ten on one machine word.
 
-        /// Write the sign, the integer part and, for `digits > 0`, a point
-        /// and exactly `digits` fractional digits, at the start of `buf`;
-        /// return the written part, or `None` if `buf` is too short. A zero
-        /// has no sign.
-        #[expect(
-            clippy::arithmetic_side_effects,
-            reason = "a remainder of a division by ten is below ten: b'0' plus it is at most b'9'; the divisor is not zero"
-        )]
-        pub(crate) const fn $name(
-            buf: &mut [u8],
-            negative: bool,
-            mag: $uint,
-            digits: u32,
-        ) -> Option<&[u8]> {
-            let negative = negative && mag != 0;
-            // At least one digit before the point: `digits + 1` in all.
-            let fraction = digits as usize;
-            let mut len = $len(mag);
-            if len <= fraction {
-                len = fraction.saturating_add(1);
-            }
-            if digits > 0 {
-                len = len.saturating_add(1);
-            }
-            if negative {
-                len = len.saturating_add(1);
-            }
-            let Some((out, _)) = buf.split_at_mut_checked(len) else {
-                return None;
-            };
-            // From the last byte to the first: the fractional digits, the
-            // point, the integer digits, the sign.
-            let mut rest: &mut [u8] = out;
-            let mut mag = mag;
-            let mut before_point = if digits > 0 { Some(fraction) } else { None };
-            while let [head @ .., last] = rest {
-                if negative && head.is_empty() {
-                    *last = b'-';
-                } else if let Some(0) = before_point {
-                    *last = b'.';
-                    before_point = None;
-                } else {
-                    *last = b'0' + (mag % 10) as u8;
-                    mag /= 10;
-                    before_point = match before_point {
-                        Some(left) => Some(left.saturating_sub(1)),
-                        None => None,
-                    };
-                }
-                rest = head;
-            }
-            Some(out)
-        }
-    };
+/// The number of decimal digits of `mag`, at least 1.
+pub(crate) const fn decimal_len_32(mag: u32) -> usize {
+    let mut len: usize = 1;
+    let mut power: u32 = 10;
+    while mag >= power {
+        len = len.saturating_add(1);
+        power = match power.checked_mul(10) {
+            Some(next) => next,
+            // `power` is the largest power of ten of the type.
+            None => break,
+        };
+    }
+    len
 }
 
-write_decimal!(write_decimal_32, decimal_len_32, u32);
-write_decimal!(write_decimal_64, decimal_len_64, u64);
+/// Write the sign, the integer part and, for `digits > 0`, a point
+/// and exactly `digits` fractional digits, at the start of `buf`;
+/// return the written part, or `None` if `buf` is too short. A zero
+/// has no sign.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a remainder of a division by ten is below ten: b'0' plus it is at most b'9'; the divisor is not zero"
+)]
+pub(crate) const fn write_decimal_32(
+    buf: &mut [u8],
+    negative: bool,
+    mag: u32,
+    digits: u32,
+) -> Option<&[u8]> {
+    let negative = negative && mag != 0;
+    // At least one digit before the point: `digits + 1` in all.
+    let fraction = digits as usize;
+    let mut len = decimal_len_32(mag);
+    if len <= fraction {
+        len = fraction.saturating_add(1);
+    }
+    if digits > 0 {
+        len = len.saturating_add(1);
+    }
+    if negative {
+        len = len.saturating_add(1);
+    }
+    let Some((out, _)) = buf.split_at_mut_checked(len) else {
+        return None;
+    };
+    // From the last byte to the first: the fractional digits, the
+    // point, the integer digits, the sign.
+    let mut rest: &mut [u8] = out;
+    let mut mag = mag;
+    let mut before_point = if digits > 0 { Some(fraction) } else { None };
+    while let [head @ .., last] = rest {
+        if negative && head.is_empty() {
+            *last = b'-';
+        } else if let Some(0) = before_point {
+            *last = b'.';
+            before_point = None;
+        } else {
+            *last = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            before_point = match before_point {
+                Some(left) => Some(left.saturating_sub(1)),
+                None => None,
+            };
+        }
+        rest = head;
+    }
+    Some(out)
+}
+
+// The same two functions on 64 bits. They are written out, and not
+// generated by a macro, so that mutation testing reaches both.
+
+/// The number of decimal digits of `mag`, at least 1.
+pub(crate) const fn decimal_len_64(mag: u64) -> usize {
+    let mut len: usize = 1;
+    let mut power: u64 = 10;
+    while mag >= power {
+        len = len.saturating_add(1);
+        power = match power.checked_mul(10) {
+            Some(next) => next,
+            // `power` is the largest power of ten of the type.
+            None => break,
+        };
+    }
+    len
+}
+
+/// Write the sign, the integer part and, for `digits > 0`, a point
+/// and exactly `digits` fractional digits, at the start of `buf`;
+/// return the written part, or `None` if `buf` is too short. A zero
+/// has no sign.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a remainder of a division by ten is below ten: b'0' plus it is at most b'9'; the divisor is not zero"
+)]
+pub(crate) const fn write_decimal_64(
+    buf: &mut [u8],
+    negative: bool,
+    mag: u64,
+    digits: u32,
+) -> Option<&[u8]> {
+    let negative = negative && mag != 0;
+    // At least one digit before the point: `digits + 1` in all.
+    let fraction = digits as usize;
+    let mut len = decimal_len_64(mag);
+    if len <= fraction {
+        len = fraction.saturating_add(1);
+    }
+    if digits > 0 {
+        len = len.saturating_add(1);
+    }
+    if negative {
+        len = len.saturating_add(1);
+    }
+    let Some((out, _)) = buf.split_at_mut_checked(len) else {
+        return None;
+    };
+    // From the last byte to the first: the fractional digits, the
+    // point, the integer digits, the sign.
+    let mut rest: &mut [u8] = out;
+    let mut mag = mag;
+    let mut before_point = if digits > 0 { Some(fraction) } else { None };
+    while let [head @ .., last] = rest {
+        if negative && head.is_empty() {
+            *last = b'-';
+        } else if let Some(0) = before_point {
+            *last = b'.';
+            before_point = None;
+        } else {
+            *last = b'0' + (mag % 10) as u8;
+            mag /= 10;
+            before_point = match before_point {
+                Some(left) => Some(left.saturating_sub(1)),
+                None => None,
+            };
+        }
+        rest = head;
+    }
+    Some(out)
+}
 
 impl<const D: u32> Dec32<D> {
     /// The length of the longest text of this type, in bytes: a buffer of
