@@ -15,7 +15,9 @@ publish = false
 canary = []
 
 [dependencies]
-safenum = { path = "../.." }
+safenum = { path = "../..", features = ["serde"] }
+# For the minimal data format that the `serde` entries go through.
+serde = { version = "1", default-features = false }
 
 # The default release profile, as a user of the crate gets it: no link-time
 # optimisation, which would hide a panic path that an ordinary build keeps.

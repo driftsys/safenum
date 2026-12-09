@@ -20,6 +20,10 @@ signals: two kinds of number, explicit conversions, and machine-checked bounds.
   `NearestTiesUp`.
 - **No panic, no float, no `unsafe`, no allocation.** Overflow is `checked_*`
   (`Option`) or `saturating_*`. There are no `+`/`-` operators on purpose.
+- **No dependency, unless asked.** The optional `serde` feature implements
+  `Serialize` and `Deserialize`: a decimal value as its exact text where a
+  person reads the data and as its raw integer elsewhere, a binary value as its
+  raw integer, without allocation.
 
 Convention: the sign bit counts in the integer part, as in the `fixed` crate.
 `Fx32<24>` is Q8.24 and `Fx32<16>` is Q16.16. In ARM `Qm.n` notation the sign is

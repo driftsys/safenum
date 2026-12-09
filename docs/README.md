@@ -43,8 +43,10 @@ one-line formula with a one-line bound.
    `saturating_` (clamps). There are no arithmetic operators, so no call site
    can overflow without saying how it handles it.
 5. **Nothing else.** No floating point, no `unsafe`, no allocation, no panic, no
-   dependency, `no_std`. Every operation of the 32-bit types is on integers of
-   at most 64 bits; the 64-bit types use 128-bit integers inside.
+   dependency, `no_std`. The optional `serde` feature adds
+   [`Serialize` and `Deserialize`](reference/serde.md), and serde with them.
+   Every operation of the 32-bit types is on integers of at most 64 bits; the
+   64-bit types use 128-bit integers inside.
 
 ## A first example
 

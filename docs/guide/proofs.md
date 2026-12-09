@@ -225,6 +225,16 @@ that takes a mode.
 | `wide_conversions_small`    | `Dec64<2>` and `Fx64<5>`                                                                                | all 16-bit raw values                                            | both conversions are the rounding each mode defines; checked and saturating forms agree                                                                                                                                                    |
 | `dec64_parse_total`         | `Dec64<2>`                                                                                              | every text of up to four bytes                                   | no panic; the value or the error of `Dec32<2>`                                                                                                                                                                                             |
 
+### The `serde` feature
+
+Through the minimal data format of `tests/common/wire.rs`, with an error type
+that formats nothing.
+
+| Harness                     | Format                                                                                | Input domain                                              | Property                                                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serde_raw_round_trip`      | `Fx32<16>` in both kinds of data format, `Dec32<2>` in one that is not human-readable | all `i32` raw values; all `i64` for the integer read back | the format receives the raw integer; it is read back as the same value; an `i64` is accepted exactly when it fits an `i32`; `Dec32` refuses an integer where text is expected |
+| `serde_raw_round_trip_wide` | `Fx64<32>`, `Dec64<4>`                                                                | all `i64` raw values; all `i32` for the integer read back | the same on 64 bits; an `i32` is read as the same integer                                                                                                                     |
+
 ## Where the proofs stop
 
 | Not proved                                                                                                                                                                                                    | Established by                                                                                                                                                                    |
@@ -243,6 +253,7 @@ that takes a mode.
 | The 64 by 64 product from 32-bit pieces (the equivalence of two multipliers did not finish, even for 8-bit operands)                                                                                          | unit test on carry patterns and 200,000 pairs against native 128-bit arithmetic; every exponential test; `exp_total` shows it cannot overflow                                     |
 | Any format without a harness                                                                                                                                                                                  | grid tests over every `D` and every `F`                                                                                                                                           |
 | The parser on texts longer than 4 bytes                                                                                                                                                                       | exhaustive test on 299,593 short texts, oracle tests                                                                                                                              |
+| The text form of a decimal type under the `serde` feature (the formatting machinery of `core` under the solver)                                                                                               | unit, oracle and exhaustive tests against JSON and the minimal format; the harnesses of `parse`                                                                                   |
 | The round trip for formats other than the working pair                                                                                                                                                        | grid tests on all 310 pairs, both directions                                                                                                                                      |
 
 ## What no layer covers

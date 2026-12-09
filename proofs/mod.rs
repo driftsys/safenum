@@ -2214,3 +2214,63 @@ fn dec64_parse_total() {
         }
     }
 }
+
+/// The `serde` feature, through the minimal format of
+/// `tests/common/wire.rs`.
+#[cfg(feature = "serde")]
+mod serde_proofs {
+    use crate::serde::wire::{Wire, from_wire_quiet, to_wire_quiet};
+    use crate::{Dec32, Dec64, Fx32, Fx64};
+
+    /// The raw-integer form of the 32-bit types, every raw value: a binary
+    /// value in both kinds of format, a decimal value in a format that is
+    /// not human-readable. The format receives the raw integer as an `i32`
+    /// and the value read back is the same; an `i64` is accepted exactly
+    /// when it fits an `i32`, and is then that value.
+    #[kani::proof]
+    fn serde_raw_round_trip() {
+        let (raw, human): (i32, bool) = kani::any();
+        let wire = Wire::I32(raw);
+        let x = Fx32::<16>::from_raw(raw);
+        assert!(to_wire_quiet(&x, human) == Ok(wire));
+        assert!(from_wire_quiet(&wire, human) == Ok(x));
+        let x = Dec32::<2>::from_raw(raw);
+        assert!(to_wire_quiet(&x, false) == Ok(wire));
+        assert!(from_wire_quiet(&wire, false) == Ok(x));
+        // The decimal type does not read an integer where text is expected.
+        assert!(from_wire_quiet::<Dec32<2>>(&wire, true).is_err());
+
+        let wide: i64 = kani::any();
+        let wire = Wire::I64(wide);
+        let fits = i32::MIN as i64 <= wide && wide <= i32::MAX as i64;
+        match from_wire_quiet::<Fx32<16>>(&wire, human) {
+            Ok(x) => assert!(fits && x.raw() as i64 == wide),
+            Err(_) => assert!(!fits),
+        }
+        match from_wire_quiet::<Dec32<2>>(&wire, false) {
+            Ok(x) => assert!(fits && x.raw() as i64 == wide),
+            Err(_) => assert!(!fits),
+        }
+    }
+
+    /// The same for the 64-bit types, every raw value: the format receives
+    /// an `i64`, the value read back is the same, and an `i32` is read as
+    /// the same integer.
+    #[kani::proof]
+    fn serde_raw_round_trip_wide() {
+        let (raw, human): (i64, bool) = kani::any();
+        let wire = Wire::I64(raw);
+        let x = Fx64::<32>::from_raw(raw);
+        assert!(to_wire_quiet(&x, human) == Ok(wire));
+        assert!(from_wire_quiet(&wire, human) == Ok(x));
+        let x = Dec64::<4>::from_raw(raw);
+        assert!(to_wire_quiet(&x, false) == Ok(wire));
+        assert!(from_wire_quiet(&wire, false) == Ok(x));
+        assert!(from_wire_quiet::<Dec64<4>>(&wire, true).is_err());
+
+        let narrow: i32 = kani::any();
+        let wire = Wire::I32(narrow);
+        assert!(from_wire_quiet(&wire, human) == Ok(Fx64::<32>::from_raw(narrow as i64)));
+        assert!(from_wire_quiet(&wire, false) == Ok(Dec64::<4>::from_raw(narrow as i64)));
+    }
+}
