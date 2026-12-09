@@ -200,6 +200,24 @@ operations! {
         }
         None => 0,
     };
+
+    // Decimal text into a byte buffer, without `core::fmt`. The buffer
+    // goes through `black_box`, so that its bytes are written.
+    dec32_text: |a, b| {
+        let mut buf = [0u8; 12];
+        let len = D::from_raw(a).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len, b)
+    };
+    dec64_text: |a, b| {
+        let mut buf = [0u8; 21];
+        let len = D64::from_raw(wide(a, b)).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len)
+    };
+    fx32_display_text: |a, b| {
+        let mut buf = [0u8; 16];
+        let len = F::from_raw(a).display::<4>(MODE).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len, b)
+    };
 }
 
 /// The entry point.

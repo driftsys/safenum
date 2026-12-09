@@ -36,13 +36,14 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 ## Dec64 only
 
-| Function                                | Result                                                                                          |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored |
-| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                         |
-| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                            |
-| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                            |
-| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`          |
+| Function                                | Result                                                                                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
+| `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
+| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
+| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
+| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`                                                                               |
 
 `parse(display(a)) == a` for every value.
 
@@ -95,6 +96,12 @@ the 32-bit types only.
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
   (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+- `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
+  `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
+  `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests
+  `text_bytes_*::dec64` and `text_bytes_wide_*`, grid test `grid_text_bytes`
+  (every `D`), exhaustive test `text_bytes_small_values`, the link check
+  `checks/no-fmt/check.sh`. See [`Dec32::checked_text`](dec.md).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the

@@ -314,7 +314,7 @@ impl<const F: u32> Fx32<F> {
 pub struct FxDisplay<const DIGITS: u32>(i64);
 
 impl<const DIGITS: u32> FxDisplay<DIGITS> {
-    const SCALE: i64 = {
+    pub(crate) const SCALE: i64 = {
         assert!(DIGITS <= 9, "FxDisplay<DIGITS>: DIGITS must be at most 9");
         10i64.pow(DIGITS)
     };
