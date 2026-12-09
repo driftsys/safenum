@@ -171,7 +171,7 @@ kani-shard k n:
     set -euo pipefail
     # `cargo kani list` writes kani-list.json in the current directory.
     trap 'rm -f kani-list.json' EXIT
-    cargo kani list --all-features --format json >/dev/null
+    cargo kani list --format json >/dev/null
     mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
     [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
     args=()
@@ -180,7 +180,7 @@ kani-shard k n:
     done
     echo "kani-shard: part {{ k }} of {{ n }}: $((${#args[@]} / 2)) of ${#all[@]} harnesses"
     [ "${#args[@]}" -gt 0 ] || exit 0
-    cargo kani --all-features --exact "${args[@]}"
+    cargo kani --exact "${args[@]}"
 
 # Mutation testing: every mutant of src/ must be caught by the tests
 # (needs cargo-mutants).

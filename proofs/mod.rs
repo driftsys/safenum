@@ -2215,8 +2215,7 @@ fn dec64_parse_total() {
     }
 }
 
-/// The float conversions (feature `float`).
-#[cfg(feature = "float")]
+/// The float conversions (feature `float`; always built under Kani).
 mod float {
     use super::any_mode;
     use crate::{Dec32, Fx32, Rounding};
