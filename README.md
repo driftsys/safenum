@@ -101,6 +101,7 @@ processors.
 | Exhaustive | `tests/exhaustive.rs` | full enumeration on small ranges; the `Dec32<2>` to `Fx32<24>` round trip for every value and mode pair; every short text through the parser                                                                 |
 | Proof      | `proofs/mod.rs`       | Kani, for the working pair `Dec32<2>` and `Fx32<24>`: no panic, saturation, monotonicity, error bounds, round trip                                                                                           |
 | Mutation   | `just mutants`        | every non-equivalent mutant of `src/` is caught by the tests                                                                                                                                                 |
+| Link       | `just no-panic`       | a program that calls every public operation links for a bare-metal target only if the compiled code holds no path to a panic                                                                                 |
 
 ## Documentation
 

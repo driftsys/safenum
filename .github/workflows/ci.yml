@@ -145,6 +145,8 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }}
       - run: just no-std
+      # The same target: no panic path in the public operations.
+      - run: just no-panic
 
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:

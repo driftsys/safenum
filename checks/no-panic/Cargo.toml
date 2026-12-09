@@ -1,0 +1,21 @@
+# The panic-freedom check (`just no-panic`): a program that calls every public
+# operation of safenum and links only if no panic path is left in them.
+# It is its own workspace, so the build of the crate never sees it.
+[package]
+name = "no-panic"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# A deliberate panic path: `just no-panic` checks that the link then fails, so
+# a check that can no longer fail does not pass unnoticed.
+canary = []
+
+[dependencies]
+safenum = { path = "../.." }
+
+# The default release profile, as a user of the crate gets it: no link-time
+# optimisation, which would hide a panic path that an ordinary build keeps.
