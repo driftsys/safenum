@@ -45,6 +45,11 @@ serde = ["dep:serde"]
 [package.metadata.docs.rs]
 all-features = true
 
+# The proofs cover the optional features: `cargo kani list` takes no feature
+# flag, so `just kani-shard` finds the harnesses of a feature through this.
+[package.metadata.kani.flags]
+all-features = true
+
 [dependencies]
 serde = { version = "1", default-features = false, optional = true }
 

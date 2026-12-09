@@ -294,6 +294,10 @@ just kani
 
 A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
 
+The proofs are built with every optional feature, here and in the parts below:
+`Cargo.toml` says so under `[package.metadata.kani.flags]`, because
+`cargo kani list`, which deals out the parts, takes no feature flag.
+
 CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
 `just kani-shard 3 4`: the harnesses are taken in the order of their names and
 dealt out in turn, so the four parts together are `just kani`. The time of a
