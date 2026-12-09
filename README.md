@@ -23,6 +23,9 @@ signals: two kinds of number, explicit conversions, and machine-checked bounds.
 - **Floats only at the border, and only on request.** The optional `float`
   feature converts a value from and to an `f32` or `f64`, in a rounding mode,
   from the bits of the float: no floating-point operation runs, even then.
+- **No dependency, unless asked.** The optional `defmt` feature implements
+  `defmt::Format`, for logs on a microcontroller without `core::fmt`: a decimal
+  value logs its exact text, a binary value its raw integer with its format.
 
 Convention: the sign bit counts in the integer part, as in the `fixed` crate.
 `Fx32<24>` is Q8.24 and `Fx32<16>` is Q16.16. In ARM `Qm.n` notation the sign is

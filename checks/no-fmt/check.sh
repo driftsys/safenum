@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds checks/no-fmt for a bare-metal target and fails if the program
-# contains a symbol of core::fmt: the text written into a byte buffer must
-# not need the formatting machinery. Usage: check.sh [target]
+# contains a symbol of core::fmt: the text written into a byte buffer and the
+# logging through defmt must not need the formatting machinery. Usage: check.sh [target]
 set -euo pipefail
 
 target="${1:-thumbv7em-none-eabi}"
@@ -19,7 +19,7 @@ fmt_symbols() {
 for level in 3 s; do
     found="$(CARGO_PROFILE_RELEASE_OPT_LEVEL="$level" fmt_symbols)"
     if [ -n "$found" ]; then
-        echo "no-fmt: checked_text links core::fmt at opt-level $level:" >&2
+        echo "no-fmt: checked_text or a defmt implementation links core::fmt at opt-level $level:" >&2
         echo "$found" >&2
         exit 1
     fi
@@ -30,4 +30,4 @@ if [ -z "$(fmt_symbols --features canary)" ]; then
     echo "no-fmt: no symbol of core::fmt in a program that uses Display: the check cannot fail" >&2
     exit 1
 fi
-echo "no-fmt: checked_text does not link core::fmt."
+echo "no-fmt: checked_text and the defmt implementations do not link core::fmt."

@@ -45,8 +45,9 @@ one-line formula with a one-line bound.
 5. **Nothing else.** No floating-point operation, no `unsafe`, no allocation, no
    panic, no dependency, `no_std`. The optional `float` feature
    [converts from and to the bits of a float](reference/float.md), on integers.
-   Every operation of the 32-bit types is on integers of at most 64 bits; the
-   64-bit types use 128-bit integers inside.
+   The optional `defmt` feature adds [`defmt::Format`](reference/defmt.md), and
+   defmt with it. Every operation of the 32-bit types is on integers of at most
+   64 bits; the 64-bit types use 128-bit integers inside.
 
 ## A first example
 
