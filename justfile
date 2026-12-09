@@ -47,6 +47,20 @@ compile:
 test:
     cargo test --all --locked
 
+# The test suite on a 32-bit target, run natively: a `usize` of 32 bits and
+# 64-bit arithmetic in software (needs gcc-multilib).
+test-32:
+    rustup target add i686-unknown-linux-gnu
+    cargo test --all --locked --target i686-unknown-linux-gnu
+
+# The test suite on a big-endian target, s390x, under qemu-s390x (needs
+# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user).
+test-be:
+    rustup target add s390x-unknown-linux-gnu
+    CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
+    CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
+        cargo test --all --locked --target s390x-unknown-linux-gnu
+
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
 no-std:
