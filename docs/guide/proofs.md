@@ -72,6 +72,7 @@ that takes a mode.
 | `div_round_total`          | all `i64` pairs                              | no panic; `None` exactly for a zero divisor and `MIN / -1`             |
 | `div_round_spec_8`         | all `i8` pairs, non-zero divisor             | the result meets the definition of each mode                           |
 | `shr_round_is_div_round`   | all `i64`, shifts 0 to 62                    | the shift kernel equals `div_round` by the power of two                |
+| `div_nz_total`             | all `u64` pairs                              | no panic; the quotient for a non-zero divisor, zero otherwise          |
 | `sat_i32_correct`          | all `i64`                                    | clamps, identity inside the range                                      |
 | `isqrt_rem_definition`     | radicands below \\( 2^{16} \\)               | \\( q^2 + \rho = n \\) and \\( \rho \le 2q \\)                         |
 | `isqrt_rem_high_radicands` | \\( n = k \cdot 2^{45} \\), `k: u16`         | the same, on radicands up to \\( 2^{61} \\)                            |

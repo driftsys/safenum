@@ -44,14 +44,18 @@ pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
 
 /// [`div_round`] for a divisor known to be positive. Precondition: `d > 0`.
 ///
-/// One hardware division; with a constant `d` the compiler replaces it by a
-/// multiplication.
+/// One division. The checked forms compile to the same test of the divisor
+/// as `/` and `%` do, but leave no panic path where the compiler cannot see
+/// that `d > 0`; with a constant `d` the test disappears.
 #[inline]
 pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
-    // d > 0, so neither `/` nor `%` can overflow. The pair compiles to one
-    // division (and stays cheap for the model checker, unlike n - t * d).
-    let t = n / d; // truncated quotient
-    let rem = n % d; // same sign as n, |rem| < d
+    // d > 0, so neither the quotient nor the remainder can fail. The pair
+    // compiles to one division (and stays cheap for the model checker,
+    // unlike n - t * d). The early return is unreachable.
+    let (Some(t), Some(rem)) = (n.checked_div(d), n.checked_rem(d)) else {
+        return 0;
+    };
+    // t is the truncated quotient; rem has the sign of n, and |rem| < d.
     if rem == 0 {
         return t;
     }
@@ -79,6 +83,17 @@ pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
     }
 }
 
+/// `n / d` for a divisor the caller knows is not zero. Written with the
+/// checked quotient so that no panic path is compiled where the compiler
+/// cannot see that `d != 0`; the zero it would then return is unreachable.
+#[inline]
+pub(crate) const fn div_nz(n: u64, d: u64) -> u64 {
+    match n.checked_div(d) {
+        Some(q) => q,
+        None => 0,
+    }
+}
+
 /// [`div_round`] for a negative divisor. Precondition: `den < 0`.
 ///
 /// Works on unsigned magnitudes, so `i64::MIN` needs no special case as a
@@ -87,8 +102,10 @@ const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     // den < 0: the quotient is negative exactly when num is positive.
     let negative = num.is_positive();
     let (un, ud) = (num.unsigned_abs(), den.unsigned_abs());
-    let q = un / ud; // ud >= 1
-    let r = un % ud;
+    // ud >= 1: the early return is unreachable.
+    let (Some(q), Some(r)) = (un.checked_div(ud), un.checked_rem(ud)) else {
+        return None;
+    };
     // Magnitude of the rounded quotient. q <= 2^63, and q + 1 is only
     // taken when r != 0, which implies ud >= 2 and q <= 2^62.
     let mag = if r == 0 {
@@ -235,7 +252,10 @@ pub(crate) const fn interp_round(y0: i32, y1: i32, num: u32, den: u32, mode: Rou
     let dy = y1 as i64 - y0 as i64;
     let den = den as u64;
     let m = dy.unsigned_abs() * num as u64;
-    let (q, r) = (m / den, m % den);
+    // den > 0: the early return is unreachable.
+    let (Some(q), Some(r)) = (m.checked_div(den), m.checked_rem(den)) else {
+        return y0;
+    };
     // The exact value is base + rem / den with 0 <= rem < den: for a falling
     // slope the floor of -m / den is -q - 1 when r != 0, and rem = den - r.
     let (base, rem) = if dy >= 0 || r == 0 {
@@ -541,6 +561,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn div_nz_values() {
+        assert_eq!(div_nz(0, 1), 0);
+        assert_eq!(div_nz(7, 1), 7);
+        assert_eq!(div_nz(7, 2), 3);
+        assert_eq!(div_nz(7, 7), 1);
+        assert_eq!(div_nz(7, 8), 0);
+        assert_eq!(div_nz(u64::MAX, 1), u64::MAX);
+        assert_eq!(div_nz(u64::MAX, u64::MAX), 1);
+        assert_eq!(div_nz(u64::MAX, 3), 0x5555_5555_5555_5555);
+        // Outside the precondition: zero, not a panic.
+        assert_eq!(div_nz(7, 0), 0);
     }
 
     #[test]

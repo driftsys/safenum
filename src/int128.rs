@@ -41,7 +41,12 @@ const fn round_quotient(q: i128, r: i128, d: i128, negative: bool, mode: Roundin
 /// magnitude, so it cannot overflow.
 #[inline]
 pub(crate) const fn div_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
-    round_quotient(n.div_euclid(d), n.rem_euclid(d), d, n.is_negative(), mode)
+    // d > 0, so neither can fail: the early return is unreachable. The
+    // checked forms leave no panic path where the compiler cannot see it.
+    let (Some(q), Some(r)) = (n.checked_div_euclid(d), n.checked_rem_euclid(d)) else {
+        return 0;
+    };
+    round_quotient(q, r, d, n.is_negative(), mode)
 }
 
 /// `n / 2^k` rounded per `mode`, for `k <= 126`.

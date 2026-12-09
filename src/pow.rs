@@ -4,7 +4,7 @@
 //! `docs/math/pow.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_round_pos, fits_i32};
+use crate::convert::{at, div_nz, div_round_pos, fits_i32};
 use crate::exp::{exp2_magnitude, exp2_round};
 use crate::log::LOG2_INV;
 use crate::wide::U128;
@@ -614,7 +614,8 @@ pub(crate) const POW10: [u32; 10] = [
 /// logarithm, and exact when `a` is a power of two.
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
-    let e = a.ilog2();
+    // `a | 1` has the leading bit of `a` and is visibly not zero.
+    let e = (a | 1).ilog2();
     let int = U128 {
         hi: (e as u64) << 56,
         lo: 0,
@@ -791,7 +792,7 @@ pub(crate) const fn root(p: u64, b: u32) -> Option<u64> {
     // s is below 2^(32 / b). From its highest possible bit down, each bit
     // is kept when the power stays at or below p.
     let mut s = 0u64;
-    let mut mask = 1u64 << (31 / b);
+    let mut mask = 1u64 << div_nz(31, b as u64);
     while mask != 0 {
         if let Some(v) = pow_u64(s + mask, b)
             && v <= p
@@ -823,11 +824,16 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     // |y| = e / b in lowest terms.
     let ya = exp.unsigned_abs() as u64;
     let g = common(ya, scale);
-    let b = (scale.value as u64 / g) as u32;
-    let e = (ya / g) as u32;
+    let b = div_nz(scale.value as u64, g) as u32;
+    let e = div_nz(ya, g) as u32;
     if b == 1 {
-        // An integer exponent, zero included.
-        return powi(raw, exp / scale.value as i32, scale, mode);
+        // An integer exponent, zero included: |exp| = e * scale.
+        let n = if exp.is_negative() {
+            -(e as i64)
+        } else {
+            e as i64
+        };
+        return powi(raw, n as i32, scale, mode);
     }
     let positive = exp.is_positive();
     if raw == 0 {
@@ -841,7 +847,7 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     // b-th powers, and is then (s / t)^(+-e).
     let a = raw as u32;
     let g = common(a as u64, scale);
-    let (p, q) = (a as u64 / g, scale.value as u64 / g);
+    let (p, q) = (div_nz(a as u64, g), div_nz(scale.value as u64, g));
     if let (Some(s), Some(t)) = (root(p, b), root(q, b)) {
         let (u, v) = if positive { (s, t) } else { (t, s) };
         if let Some(r) = powi_exact(u, v, e, false, scale, mode) {
@@ -873,7 +879,7 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let negative = raw.is_negative() && n & 1 == 1;
     // x = p / q in lowest terms, and |x|^n = (u / v)^e.
     let g = common(a as u64, scale);
-    let (p, q) = (a as u64 / g, scale.value as u64 / g);
+    let (p, q) = (div_nz(a as u64, g), div_nz(scale.value as u64, g));
     let (u, v) = if positive { (p, q) } else { (q, p) };
     if let Some(r) = powi_exact(u, v, e, negative, scale, mode) {
         return r;
@@ -923,10 +929,10 @@ pub(crate) const fn powi_exact(
     // u and v have no common factor: the fraction is reduced by the
     // common divisor of the scale and the denominator.
     let g = common(den, scale);
-    let Some(num) = num.checked_mul(scale.value as u64 / g) else {
+    let Some(num) = num.checked_mul(div_nz(scale.value as u64, g)) else {
         return None;
     };
-    let den = den / g;
+    let den = div_nz(den, g);
     // Both below 2^63.
     if (num | den) >> 63 != 0 {
         return None;

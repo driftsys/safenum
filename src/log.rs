@@ -148,7 +148,8 @@ const fn mul62(a: i64, b: i64) -> i64 {
 /// and exact when `a` is a power of two.
 pub(crate) const fn log2_int(a: u32) -> u64 {
     // a = 2^e * m with m in [1, 2).
-    let e = a.ilog2();
+    // `a | 1` has the leading bit of `a` and is visibly not zero.
+    let e = (a | 1).ilog2();
     if a.is_power_of_two() {
         return (e as u64) << 59;
     }
@@ -271,8 +272,10 @@ pub(crate) const fn log_round(
 
 /// `k` when `v = 10^k`, for `v` positive.
 const fn power_of_ten(v: u32) -> Option<u32> {
-    let k = v.ilog10();
-    if 10u32.pow(k) == v { Some(k) } else { None }
+    match v.checked_ilog10() {
+        Some(k) if 10u32.pow(k) == v => Some(k),
+        _ => None,
+    }
 }
 
 /// An exact result, when it fits.
@@ -288,7 +291,8 @@ pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     let a = raw as u32;
     if a.is_power_of_two() {
         // 2^(e - f): the integer e - f.
-        return exact((a.ilog2() as i64 - f as i64) * (1 << f));
+        // The exponent of a power of two is its count of trailing zeros.
+        return exact((a.trailing_zeros() as i64 - f as i64) * (1 << f));
     }
     let (mant, shift) = POW10_SCALE[0];
     log_scaled(a, (f as u64) << 59, mant, shift - f, mode)
@@ -335,14 +339,17 @@ pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
     // x = 2^k: exact. Upward, raw = 2^k * 10^d; downward, raw * 2^k =
     // 10^d (then k <= d, since 2^k divides 10^d).
     if a >= scale {
-        let q = a / scale;
+        // The scale is a power of ten: the early return is unreachable.
+        let Some(q) = a.checked_div(scale) else {
+            return None;
+        };
         if q * scale == a && q.is_power_of_two() {
-            return exact(q.ilog2() as i64 * scale as i64);
+            return exact(q.trailing_zeros() as i64 * scale as i64);
         }
     } else {
         let q = scale / a;
         if q * a == scale && q.is_power_of_two() {
-            return exact(-(q.ilog2() as i64) * scale as i64);
+            return exact(-(q.trailing_zeros() as i64) * scale as i64);
         }
     }
     log_scaled(a, off, mant, shift, mode)
