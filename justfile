@@ -49,6 +49,20 @@ compile:
 test:
     cargo test --all --locked --all-features
 
+# The test suite on a 32-bit target, run natively: a `usize` of 32 bits and
+# 64-bit arithmetic in software (needs gcc-multilib).
+test-32:
+    rustup target add i686-unknown-linux-gnu
+    cargo test --all --locked --target i686-unknown-linux-gnu
+
+# The test suite on a big-endian target, s390x, under qemu-s390x (needs
+# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user).
+test-be:
+    rustup target add s390x-unknown-linux-gnu
+    CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
+    CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
+        cargo test --all --locked --target s390x-unknown-linux-gnu
+
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
 no-std:
@@ -70,6 +84,27 @@ msrv:
     fi
     rustup toolchain install {{ msrv }} --profile minimal
     cargo +{{ msrv }} test --all --locked --all-features
+
+# Compare the public interface with the last published version and fail on a
+# breaking change that no commit announces. A commit since the last release tag
+# that carries the `!` mark or a `BREAKING CHANGE:` footer announces one: the
+# release tool then raises the version accordingly, and the check has nothing
+# left to refuse. Needs cargo-semver-checks and the tags of the repository.
+semver: toolchain-check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    last="$(git describe --tags --abbrev=0 --match 'v*')"
+    announced="$(git log "$last..HEAD" --format='%s%n%b' \
+        | grep -cE '^[a-z]+(\([a-z0-9-]+\))?!: |^BREAKING[ -]CHANGE: ' || true)"
+    if [ "$announced" != 0 ]; then
+        echo "semver: $announced commit(s) since $last announce a breaking change; nothing to refuse"
+        exit 0
+    fi
+    # The version in Cargo.toml only moves at a release: until then the change
+    # is checked as the next compatible release of the published version.
+    cargo semver-checks --baseline-version "${last#v}" --release-type minor
+    echo "semver: no breaking change since $last (Cargo.toml: $version)"
 
 # Panic-freedom: checks/no-panic calls every public operation and links for
 # the bare-metal target only if no panic path is left in them, at the default
