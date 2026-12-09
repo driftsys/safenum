@@ -226,10 +226,9 @@ Monotonicity is not claimed for these functions.
 - Exhaustive test `log_small_arguments`: every raw value up to 12 000, in four
   small formats.
 - Kani harnesses `log_exact_points`, `log_of_non_positive_is_none`,
-  `log_kernel_total_00` to `_31` and `log_round_total` (the last two together:
-  no panic for any argument, in any format). The value for an argument that is
-  not an exact point is not proved: see
-  [Proofs and their limits](../guide/proofs.md).
+  `log_kernel_total` and `log_round_total` (the last two together: no panic for
+  any argument, in any format). The value for an argument that is not an exact
+  point is not proved: see [Proofs and their limits](../guide/proofs.md).
 
 The reference (`tests/common/big.rs`) shares nothing with the implementation: it
 computes the logarithm of an integer from an `atanh` series on big integers, and

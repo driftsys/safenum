@@ -1345,42 +1345,15 @@ fn log_of_non_positive_is_none() {
 /// of the tables. Its result is below 31, in units of 2^-59. (Its value
 /// is established by the tests.)
 ///
-/// One harness for each entry of the reduction table: the five bits after
-/// the leading one of the input select the entry, and every position of
-/// the leading bit is covered in each. Together the 32 harnesses cover
-/// every value from 1 to 2^31 - 1. In one harness the ten nested 64-bit
-/// products made the time of the solver vary from minutes to more than an
-/// hour for the same code.
-macro_rules! log_kernel_total {
-    ($($name:ident $index:literal),* $(,)?) => {$(
-        #[kani::proof]
-        #[kani::unwind(12)]
-        fn $name() {
-            let a: u32 = kani::any();
-            kani::assume(a >= 1 && a <= i32::MAX as u32);
-            // The leading one moved to bit 30, then the five bits after it.
-            kani::assume((a << (a.leading_zeros() - 1)) >> 25 == 32 + $index);
-            assert!(log2_int(a) < 31 << 59);
-        }
-    )*};
-}
-log_kernel_total! {
-    log_kernel_total_00 0, log_kernel_total_01 1, log_kernel_total_02 2, log_kernel_total_03 3,
-    log_kernel_total_04 4, log_kernel_total_05 5, log_kernel_total_06 6, log_kernel_total_07 7,
-    log_kernel_total_08 8, log_kernel_total_09 9, log_kernel_total_10 10, log_kernel_total_11 11,
-    log_kernel_total_12 12, log_kernel_total_13 13, log_kernel_total_14 14, log_kernel_total_15 15,
-    log_kernel_total_16 16, log_kernel_total_17 17, log_kernel_total_18 18, log_kernel_total_19 19,
-    log_kernel_total_20 20, log_kernel_total_21 21, log_kernel_total_22 22, log_kernel_total_23 23,
-    log_kernel_total_24 24, log_kernel_total_25 25, log_kernel_total_26 26, log_kernel_total_27 27,
-    log_kernel_total_28 28, log_kernel_total_29 29, log_kernel_total_30 30, log_kernel_total_31 31,
-}
-
+/// Kissat, not the default solver: the ten nested 64-bit products of the
+/// polynomial make this the slowest harness, and with CaDiCaL its time
+/// went from seven minutes to more than an hour on the same code.
 #[kani::proof]
 #[kani::unwind(12)]
 #[kani::solver(kissat)]
-fn tmp_log_kissat() {
+fn log_kernel_total() {
     let a: u32 = kani::any();
-    kani::assume(a >> 30 == 1);
+    kani::assume(a >= 1 && a <= i32::MAX as u32);
     assert!(log2_int(a) < 31 << 59);
 }
 
@@ -1406,6 +1379,7 @@ fn log_round_total() {
 /// established by the tests.)
 #[kani::proof]
 #[kani::unwind(10)]
+#[kani::solver(kissat)]
 fn pow_log_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= 1 << 31);
