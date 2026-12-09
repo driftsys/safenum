@@ -32,10 +32,18 @@ exclude = [
 ]
 
 [features]
+# Conversions to and from `f32` and `f64`. Off by default: without it the
+# crate does not name a floating-point type. With it, the conversions still
+# run on integers only, from and to the bits of the float.
+float = []
+
 # `Serialize` and `Deserialize` for the four numeric types. Off by default:
 # without it the crate has no dependency. With it, serde is built without
 # its standard-library and allocation features, and nothing here allocates.
 serde = ["dep:serde"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 serde = { version = "1", default-features = false, optional = true }

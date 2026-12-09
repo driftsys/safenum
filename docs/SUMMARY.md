@@ -44,4 +44,5 @@
   - [Dec64 and Fx64](reference/wide.md)
   - [Signals](reference/signal.md)
   - [Filters](reference/filter.md)
+  - [Floating point](reference/float.md)
   - [serde](reference/serde.md)
