@@ -46,4 +46,7 @@ signal_decode               0        5        9
 signal_encode               4       67      104
 low_pass_update             9       12       14
 moving_average              9       30       36
-integrator_update           6        9       11
+integrator_update           6        9       17
+dec32_text                 13      162      229
+dec64_text                 15      477      683
+fx32_display_text         231      291      421

@@ -267,6 +267,31 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // Text into a byte buffer, of a length the compiler cannot know.
+    let mut text = [0u8; 24];
+    if let Some(buf) = text.get_mut(..bb(8usize)) {
+        bb(Dec32::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec32::<9>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<18>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        let shown = Fx32::<24>::from_raw(bb(1));
+        bb(shown
+            .display::<0>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(shown
+            .display::<9>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+    }
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 
