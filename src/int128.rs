@@ -146,22 +146,39 @@ pub(crate) const fn interp_round_wide(
 /// a reciprocal computed without a division. `y0` for `den = 0`, which the
 /// callers exclude.
 ///
-/// Under the model checker the division is the plain one, as for
+/// Under the model checker the division is the plain one
+/// ([`div_rem_plain`]), as for
 /// [`div_round_wide_run`](crate::convert::div_round_wide_run).
 #[inline]
 pub(crate) const fn interp_round_run(y0: i64, y1: i64, num: u64, den: u64, mode: Rounding) -> i64 {
+    if den == 0 {
+        return y0;
+    }
     let m = interp_product(y0, y1, num);
     #[cfg(kani)]
-    let (q, r) = match (m.checked_div(den as u128), m.checked_rem(den as u128)) {
-        (Some(q), Some(r)) => (q, r as u64),
-        _ => return y0,
-    };
+    let (q, r) = div_rem_plain(m, den);
     #[cfg(not(kani))]
     let (q, r) = match Reciprocal::of(den) {
         Some(by) => by.div_rem_wide(m),
+        // Unreachable: the divisor is not zero.
         None => return y0,
     };
     interp_round_wide(y0, y1, q, r, den, mode)
+}
+
+/// `(floor(n / d), n mod d)` by the division of the language, and zeros for
+/// `d = 0`: what the model checker reads in place of the reciprocal, and
+/// what the tests compare the reciprocal with.
+#[cfg(any(test, kani))]
+pub(crate) const fn div_rem_plain(n: u128, d: u64) -> (u128, u64) {
+    match (n.checked_div(d as u128), n.checked_rem(d as u128)) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a remainder is below its divisor, a u64"
+        )]
+        (Some(q), Some(r)) => (q, r as u64),
+        _ => (0, 0),
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +382,28 @@ mod tests {
                     "{y0} {y1} {num}/{den} {mode:?}"
                 );
             }
+        }
+    }
+
+    /// The plain division is the one the reciprocal computes.
+    #[test]
+    fn div_rem_plain_is_the_reciprocal_division() {
+        assert_eq!(div_rem_plain(7, 0), (0, 0));
+        assert_eq!(div_rem_plain(7, 2), (3, 1));
+        assert_eq!(div_rem_plain(u128::MAX, 1), (u128::MAX, 0));
+        assert_eq!(div_rem_plain(u128::MAX, u64::MAX), ((1 << 64) + 1, 0));
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..2_000 {
+            let n = (next() as u128) << 64 | next() as u128;
+            let d = (next() >> (next() % 64)).max(1);
+            let want = Reciprocal::of(d).map(|by| by.div_rem_wide(n));
+            assert_eq!(Some(div_rem_plain(n, d)), want, "{n} / {d}");
         }
     }
 
