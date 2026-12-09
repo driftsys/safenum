@@ -1,0 +1,16 @@
+# The instruction count (`just insn-count`): a bare-metal program that runs
+# each operation of safenum on a fixed set of inputs, under an emulator that
+# logs every instruction it executes. It is its own workspace, so the build of
+# the crate never sees it.
+[package]
+name = "insn-count"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+safenum = { path = "../.." }
+
+# The default release profile, as a user of the crate gets it.

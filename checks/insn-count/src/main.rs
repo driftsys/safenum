@@ -1,0 +1,205 @@
+//! Runs each operation on a fixed set of inputs, for `just insn-count`.
+//!
+//! The program is built for the bare-metal target and run by `qemu-arm`,
+//! which logs one line per executed instruction. Each operation is a function
+//! of its own, named after it, that calls `mark` before each input and once
+//! at the end: the recipe counts the lines between two marks.
+//!
+//! The rounding mode is a constant, as it is in ordinary use. The operands
+//! come through `black_box`, so nothing is computed at compile time.
+#![no_std]
+#![no_main]
+
+use core::hint::black_box as bb;
+use safenum::Rounding::NearestTiesEven as MODE;
+use safenum::{Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage};
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    exit(1)
+}
+
+/// Ends the program with the Linux `exit` call, which `qemu-arm` serves.
+fn exit(code: u32) -> ! {
+    // SAFETY: the call does not return and touches no memory. Its number goes
+    // in r7, the frame pointer of Thumb code, which cannot be named as an
+    // operand and is set by hand; nothing runs after the call.
+    unsafe { core::arch::asm!("movs r7, #1", "svc 0", in("r0") code, options(noreturn)) }
+}
+
+/// The boundary between two measured calls.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn mark() {
+    bb(());
+}
+
+/// How many inputs each operation runs on.
+const INPUTS: usize = 64;
+
+/// The input pairs: the ends of the range and small values first, then a
+/// fixed pseudo-random sequence over every magnitude.
+fn inputs() -> [(i32, i32); INPUTS] {
+    let mut pairs = [(0i32, 0i32); INPUTS];
+    let edges = [
+        (0, 1),
+        (1, 1),
+        (-1, 3),
+        (65_536, 65_536),
+        (i32::MAX, 1),
+        (i32::MIN, -1),
+        (i32::MAX, i32::MAX),
+        (i32::MIN, i32::MAX),
+    ];
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        // SplitMix64.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let mut i = 0;
+    while i < INPUTS {
+        pairs[i] = if i < edges.len() {
+            edges[i]
+        } else {
+            // A random magnitude: a random value shifted by a random count.
+            let (x, y) = (next(), next());
+            ((x as i32) >> (x >> 59), (y as i32) >> (y >> 59))
+        };
+        i += 1;
+    }
+    pairs
+}
+
+/// One measured function per operation: `name: |a, b| expression;`, where
+/// `a` and `b` are the two raw `i32` inputs.
+macro_rules! operations {
+    ($($name:ident: |$a:ident, $b:ident| $body:expr;)*) => {
+        $(
+            #[unsafe(no_mangle)]
+            #[inline(never)]
+            pub extern "C" fn $name(pairs: &[(i32, i32); INPUTS]) {
+                for &($a, $b) in pairs {
+                    let ($a, $b) = (bb($a), bb($b));
+                    mark();
+                    bb($body);
+                }
+                mark();
+            }
+        )*
+
+        fn run(pairs: &[(i32, i32); INPUTS]) {
+            $($name(bb(pairs));)*
+        }
+    };
+}
+
+type F = Fx32<16>;
+type D = Dec32<4>;
+type F64 = Fx64<32>;
+type D64 = Dec64<4>;
+
+/// A 64-bit raw value from two 32-bit ones.
+fn wide(a: i32, b: i32) -> i64 {
+    ((a as i64) << 20) ^ b as i64
+}
+
+/// A raw value of magnitude below 16 in `Fx32<16>`, or below 105 in
+/// `Dec32<4>`: inside the domain of the exponentials and of the powers.
+fn small(a: i32) -> i32 {
+    a >> 11
+}
+
+/// A positive raw value.
+fn positive(a: i32) -> i32 {
+    (a & i32::MAX) | 1
+}
+
+operations! {
+    // The cost of the loop and of the marks alone, to subtract.
+    baseline: |a, b| (a, b);
+
+    // A sum is the same code for the decimal and the binary type.
+    add32: |a, b| F::from_raw(a).checked_add(F::from_raw(b));
+    fx32_mul: |a, b| F::from_raw(a).checked_mul(F::from_raw(b), MODE);
+    fx32_mul_to: |a, b| F::from_raw(a).checked_mul_to::<24, 12>(Fx32::from_raw(b), MODE);
+    fx32_div: |a, b| F::from_raw(a).checked_div(F::from_raw(b), MODE);
+    fx32_div_int: |a, b| F::from_raw(a).checked_div_int(b, MODE);
+    fx32_rescale: |a, b| (F::from_raw(a).checked_rescale::<8>(MODE), b);
+    fx32_to_dec: |a, b| (F::from_raw(a).checked_to_dec::<4>(MODE), b);
+    fx32_sqrt: |a, b| (F::from_raw(positive(a)).checked_sqrt(MODE), b);
+    fx32_recip: |a, b| (F::from_raw(a).checked_recip(MODE), b);
+    fx32_hypot: |a, b| F::from_raw(a).checked_hypot(F::from_raw(b), MODE);
+    fx32_exp: |a, b| (F::from_raw(small(a)).checked_exp(MODE), b);
+    fx32_exp2: |a, b| (F::from_raw(small(a)).checked_exp2(MODE), b);
+    fx32_ln: |a, b| (F::from_raw(positive(a)).checked_ln(MODE), b);
+    fx32_log2: |a, b| (F::from_raw(positive(a)).checked_log2(MODE), b);
+    fx32_powi: |a, b| F::from_raw(small(a)).checked_powi(b & 7, MODE);
+    fx32_pow: |a, b| F::from_raw(positive(small(a))).checked_pow(F::from_raw(small(b)), MODE);
+    fx32_sin: |a, b| (F::from_raw(a).sin(MODE), b);
+    fx32_cos: |a, b| (F::from_raw(a).cos(MODE), b);
+    fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
+    fx32_lerp: |a, b| F::from_raw(a).checked_lerp(F::from_raw(b), Fx32::<16>::from_raw(a & 0xffff), MODE);
+
+    dec32_mul_to: |a, b| D::from_raw(a).checked_mul_to::<4, 4>(D::from_raw(b), MODE);
+    dec32_div: |a, b| D::from_raw(a).checked_div(D::from_raw(b), MODE);
+    dec32_div_int: |a, b| D::from_raw(a).checked_div_int(b, MODE);
+    dec32_rescale: |a, b| (D::from_raw(a).checked_rescale::<2>(MODE), b);
+    dec32_round_to_int: |a, b| (D::from_raw(a).round_to_int(MODE), b);
+    dec32_to_fx: |a, b| (D::from_raw(a).checked_to_fx::<16>(MODE), b);
+    dec32_sqrt: |a, b| (D::from_raw(positive(a)).checked_sqrt(MODE), b);
+    dec32_recip: |a, b| (D::from_raw(a).checked_recip(MODE), b);
+    dec32_exp: |a, b| (D::from_raw(small(a)).checked_exp(MODE), b);
+    dec32_ln: |a, b| (D::from_raw(positive(a)).checked_ln(MODE), b);
+    dec32_pow: |a, b| D::from_raw(positive(small(a))).checked_pow(D::from_raw(small(b)), MODE);
+    dec32_sin: |a, b| (D::from_raw(a).sin(MODE), b);
+    dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
+
+    add64: |a, b| F64::from_raw(wide(a, b)).checked_add(F64::from_raw(wide(b, a)));
+    fx64_mul: |a, b| F64::from_raw(wide(a, b)).checked_mul(F64::from_raw(wide(b, a)), MODE);
+    fx64_div: |a, b| F64::from_raw(wide(a, b)).checked_div(F64::from_raw(wide(b, a)), MODE);
+    fx64_to_dec: |a, b| F64::from_raw(wide(a, b)).checked_to_dec::<4>(MODE);
+
+    dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
+    dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
+    dec64_div_int: |a, b| D64::from_raw(wide(a, b)).checked_div_int(b as i64, MODE);
+    dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
+
+    signal_decode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
+        Some(coding) => coding.checked_decode((a >> 16) as i64),
+        None => None,
+    };
+    signal_encode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
+        Some(coding) => coding.encode(Dec32::from_raw(a), MODE),
+        None => 0,
+    };
+    low_pass_update: |a, b| match LowPass::<16>::new(4, F::from_raw(b), MODE) {
+        Some(mut filter) => filter.update(F::from_raw(a)).raw(),
+        None => 0,
+    };
+    moving_average: |a, b| {
+        let mut filter = MovingAverage::<16, 8>::new();
+        filter.update(F::from_raw(a));
+        filter.update(F::from_raw(b));
+        filter.value(MODE)
+    };
+    integrator_update: |a, b| match Integrator::<16>::new(Fx32::<10>::from_raw(1), F::MIN, F::MAX) {
+        Some(mut filter) => {
+            filter.saturating_update(F::from_raw(a));
+            filter.saturating_update(F::from_raw(b));
+            filter.value(MODE).raw()
+        }
+        None => 0,
+    };
+}
+
+/// The entry point.
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    let pairs = inputs();
+    run(&pairs);
+    exit(0)
+}

@@ -52,7 +52,8 @@ binary format with a lossless round trip. Either accept a bounded loss, keep the
 computation in decimal, or use the 64-bit types `Dec64<D>` and `Fx64<F>`
 ([The 64-bit types](../math/wide.md)): up to 18 digits or 62 bits, for the
 arithmetic and the conversions but not for the mathematical functions, and at
-the cost of 128-bit operations.
+the cost of 128-bit operations ([What an operation costs](cost.md) gives the
+figures).
 
 ## Worked choices
 

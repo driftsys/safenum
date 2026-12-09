@@ -28,6 +28,7 @@
 # Using the library
 
 - [Choosing a format](guide/choosing.md)
+- [What an operation costs](guide/cost.md)
 - [How the claims are checked](guide/verification.md)
 - [Proofs and their limits](guide/proofs.md)
 

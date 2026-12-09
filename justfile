@@ -18,6 +18,7 @@ fmt:
     prim .
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
+    cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
 check:
@@ -28,6 +29,7 @@ check:
 fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
 
 # Clippy with warnings denied.
 lint:
@@ -62,6 +64,32 @@ no-panic:
         exit 1
     fi
     echo "no-panic: no panic path in the public operations."
+
+# Instruction counts: checks/insn-count runs each operation on 64 fixed
+# inputs for the bare-metal target, under qemu-arm, which logs every
+# instruction it executes; the table gives the fewest, the mean and the most
+# per call (needs qemu-arm, from the qemu-user package).
+insn-count:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add {{ no_std_target }} >&2
+    cd checks/insn-count
+    cargo build --release --locked --target {{ no_std_target }} >&2
+    qemu-arm -cpu max -one-insn-per-tb -d exec,nochain -D target/trace.log \
+        target/{{ no_std_target }}/release/insn-count
+    awk -f count.awk target/trace.log
+
+# Fail when the counts differ from the recorded table. After a change that
+# is meant to move them, record the new table: `just insn-count >
+# checks/insn-count/counts.txt`.
+insn-count-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! just insn-count | diff -u checks/insn-count/counts.txt -; then
+        echo "insn-count-check: the counts differ from checks/insn-count/counts.txt" >&2
+        exit 1
+    fi
+    echo "insn-count-check: the counts match the recorded table."
 
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
