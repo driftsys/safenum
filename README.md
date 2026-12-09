@@ -120,6 +120,12 @@ errors add up through a computation. Its [reference part](docs/reference/) gives
 the contract of each operation and names the tests and Kani harnesses behind it.
 Build it with `just book`; every example in it is run by `cargo test`.
 
+The [`examples/`](examples/) directory holds four complete programs, each with
+its formats and its error bound stated: decode and filter a signal
+(`signal_filter`), a ratio with an error budget (`ratio_budget`), a format
+chosen for a lossless round trip (`round_trip`), and text in and out
+(`log_text`). Run one with `cargo run --example signal_filter`.
+
 [What a version promises](docs/guide/stability.md) says which changes are
 breaking for this crate, values and domains included, and what a 1.0 requires.
 
