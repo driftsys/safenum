@@ -18,8 +18,8 @@ mod float;
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
-    powi_spec,
+    check_atan2, check_atan2_wide, check_faithful, check_faithful_signed, check_trig,
+    check_trig_wide, exp_window, log_eta, pow_spec, powi_spec,
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round,
@@ -2683,6 +2683,252 @@ fn grid_conv64() {
 
 /// The float conversions (feature `float`): every `D` and every `F`, on the
 /// grid, with the floats around each grid value and around each midpoint.
+/// Arguments for the 64-bit sine and cosine in a format of scale `den`:
+/// the smallest values, the values beside each multiple of a quarter turn
+/// up to three turns (to the 17 digits of the constant), the ends of the
+/// range, and a few random ones.
+fn trig_args64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        100,
+        d / 2,
+        d,
+        3 * d / 2,
+        7 * d,
+        i32::MAX as i128,
+        i64::MAX as i128,
+    ];
+    for k in 1..=12i128 {
+        // k * pi / 2.
+        let q = k * d * 15_707_963_267_948_966 / 10_000_000_000_000_000;
+        v.extend([q - 1, q, q + 1, q + 2]);
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..12 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// [`trig_modes_chk`] for the 64-bit types.
+fn trig_modes_chk64(what: &str, raw: i64, call: impl Fn(Rounding) -> i64) {
+    let (lo, hi) = (call(Floor), call(Ceil));
+    if raw == 0 {
+        assert_eq!(lo, hi, "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+    }
+}
+
+fn fx64_trig_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in trig_args64(den, F as u64 * 1723 + 11) {
+        let x = Fx64::<F>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig_wide(got.raw(), raw, den, cosine, m) {
+                    panic!("Fx64<{F}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk64(&format!("Fx64<{F}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk64(&format!("Fx64<{F}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+fn dec64_trig_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in trig_args64(den, D as u64 * 3313 + 13) {
+        let x = Dec64::<D>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig_wide(got.raw(), raw, den, cosine, m) {
+                    panic!("Dec64<{D}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk64(&format!("Dec64<{D}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk64(&format!("Dec64<{D}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+/// The 64-bit sine and cosine in every format and every mode, against
+/// their contract; and the six results of one call against each other.
+#[test]
+fn grid_trig64() {
+    each!(
+        fx64_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Coordinates for the 64-bit arctangent in a format of scale `den`: zero,
+/// the smallest values, one, the ends of the range, values whose quotients
+/// fall on the ends of the table intervals, and a few random ones.
+fn atan_coords64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        127,
+        128,
+        129,
+        d,
+        d + 1,
+        2 * d,
+        i32::MAX as i128,
+        i64::MAX as i128,
+    ];
+    let mut r = Rng(seed | 1);
+    for _ in 0..4 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// [`atan_modes_chk`] for the 64-bit types.
+fn atan_modes_chk64(what: &str, exact: bool, call: impl Fn(Rounding) -> Option<i64>) {
+    let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) else {
+        return;
+    };
+    if exact {
+        assert_eq!((lo, hi), (0, 0), "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(
+            n.is_some_and(|n| lo <= n && n <= hi),
+            "{what} {m:?}: {n:?} outside [{lo}, {hi}]"
+        );
+    }
+}
+
+fn fx64_atan_chk<const F: u32>() {
+    let den = 1u64 << F;
+    let coords = atan_coords64(den, F as u64 * 2741 + 17);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Fx64::<F>::from_raw(y)
+                    .checked_atan2(Fx64::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_wide(call(m), y, x, den, m) {
+                    panic!("Fx64<{F}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk64(&format!("Fx64<{F}> atan2({y}, {x})"), y == 0 && x > 0, call);
+            }
+        }
+        for m in MODES {
+            let got = Fx64::<F>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Fx64::<F>::from_raw(y).checked_atan2(Fx64::ONE, m),
+                "Fx64<{F}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+fn dec64_atan_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    let coords = atan_coords64(den, D as u64 * 4099 + 19);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Dec64::<D>::from_raw(y)
+                    .checked_atan2(Dec64::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_wide(call(m), y, x, den, m) {
+                    panic!("Dec64<{D}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk64(
+                    &format!("Dec64<{D}> atan2({y}, {x})"),
+                    y == 0 && x > 0,
+                    call,
+                );
+            }
+        }
+        for m in MODES {
+            let got = Dec64::<D>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Dec64::<D>::from_raw(y).checked_atan2(Dec64::ONE, m),
+                "Dec64<{D}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+/// The 64-bit arctangent in every format and every mode, against its
+/// contract; and the six results of one call against each other.
+#[test]
+fn grid_atan64() {
+    each!(
+        fx64_atan_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_atan_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
 #[cfg(feature = "float")]
 mod float_grid {
     use super::*;

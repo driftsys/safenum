@@ -81,7 +81,9 @@ Proved for all inputs:
   operands; the value of the exact operations (sums, negation, integers,
   rescaling to more bits or digits, narrowing) for every 64-bit operand; the
   absence of panic of the binary product, of the integer factors and of
-  `round_to_int` for every pair of 64-bit values.
+  `round_to_int` for every pair of 64-bit values. Their sine, cosine and
+  arctangent: the fixed cases; the absence of panic of the reduction for every
+  argument, and of the kernels on arguments of 8 significant bits.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -146,7 +148,9 @@ Not proved, tested only:
   nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
   bound is derived in the text; the tests recompute every constant, assert the
   measured error against the derived bound, and check results against a 256-bit
-  reference.
+  reference. The same holds for the sine, the cosine and the arctangent of the
+  64-bit types, whose kernels chain about forty 64-bit products: their absence
+  of panic as a whole is proved for small arguments only.
 
 ## Other targets
 

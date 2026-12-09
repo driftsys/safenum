@@ -2,7 +2,7 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, atan2_ref, pow_ref, powr_ref, sin_cos_ref};
+use super::big::{Big, FRAC, atan2_ref, atan2_ref_wide, pow_ref, powr_ref, sin_cos_ref};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -488,4 +488,155 @@ pub fn check_atan2(
         return Err(format!("{got:?} has the sign opposite to the ordinate"));
     }
     check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
+}
+
+/// Allowance for the error of the reference on a result of the 64-bit
+/// types, which is below 2^64: far below their `eta`.
+const SLACK_WIDE_LOG2: u32 = 120;
+
+/// [`check_faithful_signed`] for a result of the 64-bit types: the same
+/// contract, with `None` only when a result allowed by the bounds is
+/// outside `i64`. A magnitude above 2^66 is far out of range: the result
+/// is then `None`.
+pub fn check_faithful_wide(
+    got: Option<i64>,
+    neg: bool,
+    y: &Big,
+    mode: Rounding,
+    eta: &Big,
+) -> Result<(), String> {
+    if y.cmp(&Big::real(1).shl(66)) == Ordering::Greater {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a result far out of range"))
+        };
+    }
+    // Everything is shifted up by 2^70, so that the comparisons are between
+    // positive numbers.
+    let at = |v: i128| {
+        let x = ((1i128 << 70) + v) as u128;
+        Big(std::vec![x as u64, (x >> 64) as u64]).shl(FRAC)
+    };
+    let y = if neg { at(0).sub(y) } else { at(0).add(y) };
+    let slack = pow2(SLACK_WIDE_LOG2);
+    let near = pow2(1).add(eta);
+    let far = pow2(0).add(eta).add(eta);
+    let trunc = mode == Rounding::Trunc;
+    // Trunc is Floor or Ceil, by the sign of the true result.
+    let mode = match mode {
+        Rounding::Trunc if neg => Rounding::Ceil,
+        Rounding::Trunc => Rounding::Floor,
+        m => m,
+    };
+    // The interval of the reals whose integers are allowed results.
+    let (lo, hi) = match mode {
+        Rounding::Floor => (y.sub(&far), y.clone()),
+        Rounding::Ceil => (y.clone(), y.add(&far)),
+        _ => (y.sub(&near), y.add(&near)),
+    };
+    let Some(r) = got else {
+        let below = le(&lo, &at(i64::MIN as i128 - 1).add(&slack));
+        let above = le(&at(i64::MAX as i128 + 1), &hi.add(&slack));
+        return if below || above {
+            Ok(())
+        } else {
+            Err(format!("None for a result that fits ({mode:?})"))
+        };
+    };
+    if trunc && r != 0 && (r < 0) != neg {
+        return Err(format!("Trunc returned {r}, of the opposite sign"));
+    }
+    let r_real = at(r as i128);
+    let ok = match mode {
+        // The open end of the interval is strict.
+        Rounding::Floor => {
+            lo.cmp(&r_real.add(&slack)) == Ordering::Less && le(&r_real, &hi.add(&slack))
+        }
+        Rounding::Ceil => {
+            le(&lo, &r_real.add(&slack)) && r_real.cmp(&hi.add(&slack)) == Ordering::Less
+        }
+        _ => le(&lo, &r_real.add(&slack)) && le(&r_real, &hi.add(&slack)),
+    };
+    if ok {
+        Ok(())
+    } else {
+        let dist = r_real.abs_diff(&y);
+        Err(format!(
+            "{r} is outside the bound for {mode:?} (distance {:e} steps)",
+            dist.shr(FRAC - 64).low_u128() as f64 / 2f64.powi(64)
+        ))
+    }
+}
+
+/// The bound of the 64-bit sine and cosine in a format of scale `den`:
+/// `2^-108` of the scale, and `2^-61` of a step.
+pub fn trig_eta_wide(den: u64) -> Big {
+    Big::real(den).shr(108).add(&pow2(61))
+}
+
+/// [`check_trig`] for the 64-bit types: the same contract, with the bound
+/// [`trig_eta_wide`].
+pub fn check_trig_wide(
+    got: i64,
+    raw: i64,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    if raw == 0 {
+        let want = if cosine { den as i64 } else { 0 };
+        return if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got}, expected exactly {want}"))
+        };
+    }
+    if got.unsigned_abs() > den {
+        return Err(format!("{got} is above one"));
+    }
+    if !cosine && got.unsigned_abs() > raw.unsigned_abs() {
+        return Err(format!("{got} is above the argument"));
+    }
+    let (negative, y) = sin_cos_ref(raw, den, den, cosine);
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+}
+
+/// The bound of the 64-bit arctangent in a format of scale `den`: `2^-122`
+/// of the scale, and `2^-61` of a step.
+pub fn atan_eta_wide(den: u64) -> Big {
+    Big::real(den).shr(122).add(&pow2(61))
+}
+
+/// [`check_atan2`] for the 64-bit types: the same contract, with the bound
+/// [`atan_eta_wide`].
+pub fn check_atan2_wide(
+    got: Option<i64>,
+    y: i64,
+    x: i64,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    if y == 0 && x == 0 {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for the origin"))
+        };
+    }
+    if y == 0 && x > 0 {
+        return if got == Some(0) {
+            Ok(())
+        } else {
+            Err(format!("{got:?}, expected exactly 0"))
+        };
+    }
+    let (negative, v) = atan2_ref_wide(y, x, den);
+    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
+        return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
+    check_faithful_wide(got, negative, &v, mode, &atan_eta_wide(den))
 }

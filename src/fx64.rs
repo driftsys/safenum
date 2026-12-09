@@ -1,7 +1,9 @@
 use crate::{
     Dec64, Fx32, Rounding,
+    atan64::fx_atan2,
     convert::{div_round, div_round_wide_run, shr_round},
     int128::{fit_i64, sat_i64, shr_round_wide},
+    trig64::fx_sin_cos,
 };
 
 /// Binary fixed-point on 64 bits: `value = raw * 2^-F`, stored in an `i64`.
@@ -13,8 +15,10 @@ use crate::{
 /// It is the wide companion of [`Fx32`], for values that need more range
 /// or more resolution than 32 bits hold: an accumulated distance, a time in
 /// nanoseconds, an intermediate result. Products and quotients go through
-/// 128-bit integers and are rounded once. The mathematical functions
-/// (square root, exponentials, ...) exist for the 32-bit types only.
+/// 128-bit integers and are rounded once. The sine, the cosine and the
+/// arctangent have their own 64-bit kernels; the other mathematical
+/// functions (square root, exponentials, ...) exist for the 32-bit types
+/// only.
 ///
 /// ```
 /// use safenum::{Fx64, Rounding};
@@ -272,6 +276,105 @@ impl<const F: u32> Fx64<F> {
     /// The nearest decimal per `mode`, clamped to the range of `Dec64<D>`.
     pub const fn saturating_to_dec<const D: u32>(self, mode: Rounding) -> Dec64<D> {
         Dec64(sat_i64(self.to_dec_wide::<D>(mode)))
+    }
+}
+
+/// Trigonometry.
+impl<const F: u32> Fx64<F> {
+    /// The sine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-45)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-44)` of a step. `sin(0)` is
+    /// zero, and the magnitude never exceeds one nor that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let x = Fx64::<32>::checked_from_int(1).unwrap();
+    /// // sin(1) = 0.84147098..., that is 3614090360.28 steps.
+    /// assert_eq!(x.sin(Rounding::Floor).raw(), 3_614_090_360);
+    /// assert_eq!(x.sin(Rounding::Ceil).raw(), 3_614_090_361);
+    /// assert_eq!(Fx64::<32>::ZERO.sin(Rounding::Floor), Fx64::ZERO);
+    /// ```
+    pub const fn sin(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos(self.0, F, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in radians. Never `None`: the result
+    /// is within one in magnitude.
+    ///
+    /// The result is faithful, with the bound of [`sin`](Self::sin).
+    /// `cos(0)` is one, and the magnitude never exceeds one.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let x = Fx64::<32>::checked_from_int(1).unwrap();
+    /// // cos(1) = 0.54030230..., that is 2320580733.66 steps.
+    /// assert_eq!(x.cos(Rounding::Floor).raw(), 2_320_580_733);
+    /// assert_eq!(x.cos(Rounding::Ceil).raw(), 2_320_580_734);
+    /// assert_eq!(Fx64::<32>::ZERO.cos(Rounding::Floor), Fx64::ONE);
+    /// ```
+    pub const fn cos(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos(self.0, F, true, mode))
+    }
+
+    /// The angle of the point `(x, self)`, in radians: `atan2(self, x)`, in
+    /// `(-pi, pi]`, with `self` the ordinate. `None` when both are zero,
+    /// and when the angle does not fit (only in
+    /// `Fx64<62>`, beyond 2 radians).
+    ///
+    /// The result is faithful: a nearest mode is within `(1/2 + 2^-59)` of
+    /// a step of the true value; `Floor` never returns a value above it and
+    /// `Ceil` never one below, within `(1 + 2^-58)` of a step. The angle of
+    /// a point of the positive `x` axis is zero, exactly.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |n| Fx64::<32>::checked_from_int(n).unwrap();
+    /// // pi / 4 = 0.78539816..., that is 3373259426.15 steps.
+    /// assert_eq!(q(1).checked_atan2(q(1), Rounding::Floor).unwrap().raw(), 3_373_259_426);
+    /// assert_eq!(q(1).checked_atan2(q(1), Rounding::Ceil).unwrap().raw(), 3_373_259_427);
+    /// // -pi / 2 = -1.57079632..., that is -6746518852.26 steps.
+    /// assert_eq!(q(-3).checked_atan2(q(0), Rounding::Floor).unwrap().raw(), -6_746_518_853);
+    /// assert_eq!(q(0).checked_atan2(q(5), Rounding::Ceil), Some(q(0)));
+    /// assert_eq!(q(0).checked_atan2(q(0), Rounding::Floor), None);
+    /// // pi is not a value of Fx64<62>.
+    /// let one = Fx64::<62>::ONE;
+    /// assert_eq!(Fx64::<62>::ZERO.checked_atan2(one.checked_neg().unwrap(), Rounding::Floor), None);
+    /// ```
+    pub const fn checked_atan2(self, x: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_atan2(self.0, x.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The arctangent of `self`, in radians, in `(-pi/2, pi/2)`. Never
+    /// `None`: the result is below `pi / 2` in magnitude, which fits in
+    /// every format.
+    ///
+    /// The result is faithful, with the bound of
+    /// [`checked_atan2`](Self::checked_atan2). `atan(0)` is zero, and the
+    /// magnitude never exceeds that of `self`.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let one = Fx64::<32>::ONE;
+    /// // atan(1) = pi / 4, that is 3373259426.15 steps.
+    /// assert_eq!(one.atan(Rounding::Floor).raw(), 3_373_259_426);
+    /// assert_eq!(one.checked_neg().unwrap().atan(Rounding::Floor).raw(), -3_373_259_427);
+    /// assert_eq!(Fx64::<32>::ZERO.atan(Rounding::Ceil), Fx64::ZERO);
+    /// ```
+    pub const fn atan(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        match fx_atan2(self.0, Self::SCALE, F, mode) {
+            Some(raw) => Self(raw),
+            None => Self(0),
+        }
     }
 }
 
@@ -633,6 +736,411 @@ mod tests {
                 Fx64::<62>::MIN.checked_to_dec::<18>(mode),
                 Some(Dec64::from_raw(-2_000_000_000_000_000_000))
             );
+        }
+    }
+
+    /// The sine and the cosine through the type: values from an independent
+    /// computation with 760 bits, one column per mode. The last rows are the
+    /// raw values beside a multiple of pi / 2 and the ends of the range.
+    #[test]
+    fn trig_known_values() {
+        type T = Fx64<32>;
+        let rows: &[(i64, [i64; 6], [i64; 6])] = &[
+            (
+                1,
+                [0, 1, 0, 1, 1, 1],
+                [
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_296,
+                    4_294_967_296,
+                ],
+            ),
+            (
+                100,
+                [99, 100, 99, 100, 100, 100],
+                [
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_296,
+                    4_294_967_296,
+                ],
+            ),
+            (
+                2_147_483_648,
+                [
+                    2_059_117_009,
+                    2_059_117_010,
+                    2_059_117_009,
+                    2_059_117_009,
+                    2_059_117_009,
+                    2_059_117_009,
+                ],
+                [
+                    3_769_188_402,
+                    3_769_188_403,
+                    3_769_188_402,
+                    3_769_188_403,
+                    3_769_188_403,
+                    3_769_188_403,
+                ],
+            ),
+            (
+                4_294_967_296,
+                [
+                    3_614_090_360,
+                    3_614_090_361,
+                    3_614_090_360,
+                    3_614_090_360,
+                    3_614_090_360,
+                    3_614_090_360,
+                ],
+                [
+                    2_320_580_733,
+                    2_320_580_734,
+                    2_320_580_733,
+                    2_320_580_734,
+                    2_320_580_734,
+                    2_320_580_734,
+                ],
+            ),
+            (
+                6_442_450_944,
+                [
+                    4_284_208_345,
+                    4_284_208_346,
+                    4_284_208_345,
+                    4_284_208_345,
+                    4_284_208_345,
+                    4_284_208_345,
+                ],
+                [
+                    303_813_967,
+                    303_813_968,
+                    303_813_967,
+                    303_813_968,
+                    303_813_968,
+                    303_813_968,
+                ],
+            ),
+            (
+                -4_294_967_296,
+                [
+                    -3_614_090_361,
+                    -3_614_090_360,
+                    -3_614_090_360,
+                    -3_614_090_360,
+                    -3_614_090_360,
+                    -3_614_090_360,
+                ],
+                [
+                    2_320_580_733,
+                    2_320_580_734,
+                    2_320_580_733,
+                    2_320_580_734,
+                    2_320_580_734,
+                    2_320_580_734,
+                ],
+            ),
+            (
+                13_498_468_644,
+                [
+                    -5_430_939, -5_430_938, -5_430_938, -5_430_938, -5_430_938, -5_430_938,
+                ],
+                [
+                    -4_294_963_863,
+                    -4_294_963_862,
+                    -4_294_963_862,
+                    -4_294_963_862,
+                    -4_294_963_862,
+                    -4_294_963_862,
+                ],
+            ),
+            (
+                2_774_851_117_601_566_901,
+                [
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_296,
+                    4_294_967_296,
+                ],
+                [0, 1, 0, 0, 0, 0],
+            ),
+            (
+                2_774_851_117_601_566_902,
+                [
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_295,
+                    4_294_967_296,
+                    4_294_967_296,
+                    4_294_967_296,
+                ],
+                [-1, 0, 0, -1, -1, -1],
+            ),
+            (
+                -2_774_851_117_601_566_901,
+                [
+                    -4_294_967_296,
+                    -4_294_967_295,
+                    -4_294_967_295,
+                    -4_294_967_296,
+                    -4_294_967_296,
+                    -4_294_967_296,
+                ],
+                [0, 1, 0, 0, 0, 0],
+            ),
+            (
+                9_223_372_036_854_775_807,
+                [
+                    -4_171_745_440,
+                    -4_171_745_439,
+                    -4_171_745_439,
+                    -4_171_745_440,
+                    -4_171_745_440,
+                    -4_171_745_440,
+                ],
+                [
+                    1_021_412_777,
+                    1_021_412_778,
+                    1_021_412_777,
+                    1_021_412_777,
+                    1_021_412_777,
+                    1_021_412_777,
+                ],
+            ),
+            (
+                -9_223_372_036_854_775_808,
+                [
+                    4_171_745_439,
+                    4_171_745_440,
+                    4_171_745_439,
+                    4_171_745_439,
+                    4_171_745_439,
+                    4_171_745_439,
+                ],
+                [
+                    1_021_412_778,
+                    1_021_412_779,
+                    1_021_412_778,
+                    1_021_412_778,
+                    1_021_412_778,
+                    1_021_412_778,
+                ],
+            ),
+        ];
+        for &(raw, sin, cos) in rows {
+            let x = T::from_raw(raw);
+            for ((mode, s), c) in MODES.into_iter().zip(sin).zip(cos) {
+                assert_eq!(x.sin(mode).raw(), s, "sin {raw} {mode:?}");
+                assert_eq!(x.cos(mode).raw(), c, "cos {raw} {mode:?}");
+            }
+        }
+    }
+
+    /// The arctangent through the type: values from an independent
+    /// computation with 400 bits, one column per mode; every quadrant, the
+    /// axes and the ends of the range.
+    #[test]
+    fn atan_known_values() {
+        type T = Fx64<32>;
+        let rows: &[(i64, i64, [Option<i64>; 6])] = &[
+            (
+                4_294_967_296,
+                4_294_967_296,
+                [
+                    Some(3_373_259_426),
+                    Some(3_373_259_427),
+                    Some(3_373_259_426),
+                    Some(3_373_259_426),
+                    Some(3_373_259_426),
+                    Some(3_373_259_426),
+                ],
+            ),
+            (
+                -4_294_967_296,
+                4_294_967_296,
+                [
+                    Some(-3_373_259_427),
+                    Some(-3_373_259_426),
+                    Some(-3_373_259_426),
+                    Some(-3_373_259_426),
+                    Some(-3_373_259_426),
+                    Some(-3_373_259_426),
+                ],
+            ),
+            (
+                4_294_967_296,
+                -4_294_967_296,
+                [
+                    Some(10_119_778_278),
+                    Some(10_119_778_279),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                ],
+            ),
+            (
+                -4_294_967_296,
+                -4_294_967_296,
+                [
+                    Some(-10_119_778_279),
+                    Some(-10_119_778_278),
+                    Some(-10_119_778_278),
+                    Some(-10_119_778_278),
+                    Some(-10_119_778_278),
+                    Some(-10_119_778_278),
+                ],
+            ),
+            (
+                4_294_967_296,
+                0,
+                [
+                    Some(6_746_518_852),
+                    Some(6_746_518_853),
+                    Some(6_746_518_852),
+                    Some(6_746_518_852),
+                    Some(6_746_518_852),
+                    Some(6_746_518_852),
+                ],
+            ),
+            (
+                -4_294_967_296,
+                0,
+                [
+                    Some(-6_746_518_853),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                ],
+            ),
+            (
+                0,
+                -4_294_967_296,
+                [
+                    Some(13_493_037_704),
+                    Some(13_493_037_705),
+                    Some(13_493_037_704),
+                    Some(13_493_037_705),
+                    Some(13_493_037_705),
+                    Some(13_493_037_705),
+                ],
+            ),
+            (
+                1,
+                4_294_967_296,
+                [Some(0), Some(1), Some(0), Some(1), Some(1), Some(1)],
+            ),
+            (
+                9_223_372_036_854_775_807,
+                -9_223_372_036_854_775_808,
+                [
+                    Some(10_119_778_278),
+                    Some(10_119_778_279),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                    Some(10_119_778_278),
+                ],
+            ),
+            (
+                -9_223_372_036_854_775_808,
+                1,
+                [
+                    Some(-6_746_518_853),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                    Some(-6_746_518_852),
+                ],
+            ),
+        ];
+        for &(y, x, want) in rows {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                let got = T::from_raw(y).checked_atan2(T::from_raw(x), mode);
+                assert_eq!(got.map(|v| v.raw()), w, "atan2({y}, {x}) {mode:?}");
+            }
+        }
+        for mode in MODES {
+            assert_eq!(T::ZERO.checked_atan2(T::ZERO, mode), None);
+            assert_eq!(T::ZERO.checked_atan2(T::ONE, mode), Some(T::ZERO));
+            assert_eq!(T::ZERO.atan(mode), T::ZERO);
+        }
+        // atan(x) is the angle of the point (1, x).
+        let rows: &[(i64, [i64; 6])] = &[
+            (1, [0, 1, 0, 1, 1, 1]),
+            (-1, [-1, 0, 0, -1, -1, -1]),
+            (1_000, [999, 1_000, 999, 1_000, 1_000, 1_000]),
+            (
+                2_147_483_648,
+                [
+                    1_991_351_317,
+                    1_991_351_318,
+                    1_991_351_317,
+                    1_991_351_318,
+                    1_991_351_318,
+                    1_991_351_318,
+                ],
+            ),
+            (
+                4_294_967_296,
+                [
+                    3_373_259_426,
+                    3_373_259_427,
+                    3_373_259_426,
+                    3_373_259_426,
+                    3_373_259_426,
+                    3_373_259_426,
+                ],
+            ),
+            (
+                -4_294_967_296,
+                [
+                    -3_373_259_427,
+                    -3_373_259_426,
+                    -3_373_259_426,
+                    -3_373_259_426,
+                    -3_373_259_426,
+                    -3_373_259_426,
+                ],
+            ),
+            (
+                9_223_372_036_854_775_807,
+                [
+                    6_746_518_850,
+                    6_746_518_851,
+                    6_746_518_850,
+                    6_746_518_850,
+                    6_746_518_850,
+                    6_746_518_850,
+                ],
+            ),
+            (
+                -9_223_372_036_854_775_808,
+                [
+                    -6_746_518_851,
+                    -6_746_518_850,
+                    -6_746_518_850,
+                    -6_746_518_850,
+                    -6_746_518_850,
+                    -6_746_518_850,
+                ],
+            ),
+        ];
+        for &(raw, want) in rows {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(T::from_raw(raw).atan(mode).raw(), w, "atan({raw}) {mode:?}");
+            }
         }
     }
 }

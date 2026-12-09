@@ -67,6 +67,7 @@
 )]
 
 mod atan;
+mod atan64;
 mod convert;
 mod dec;
 mod dec64;
@@ -84,6 +85,7 @@ mod pow;
 mod rounding;
 mod signal;
 mod trig;
+mod trig64;
 mod wide;
 
 pub use convert::div_round;

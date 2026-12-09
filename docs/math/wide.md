@@ -134,9 +134,12 @@ width.
 
 ## Limits
 
-- The mathematical functions (square root, exponentials, logarithms, powers,
-  interpolation) exist for the 32-bit types only. Narrow a value, compute, and
-  widen the result, when its range allows.
+- The sine, the cosine and the arctangent exist on 64 bits, with their own
+  kernels and bounds: [The 64-bit sine and cosine](wide-trig.md) and
+  [The 64-bit arctangent](wide-atan.md). The other mathematical functions
+  (square root, exponentials, logarithms, powers, interpolation) exist for the
+  32-bit types only. Narrow a value, compute, and widen the result, when its
+  range allows.
 - There is no mixed-format product or quotient (`checked_mul_to`) on 64 bits:
   rescale an operand first. There is no reciprocal, and no decimal text of a
   binary value (`display`): convert to a `Dec64` and print that.
