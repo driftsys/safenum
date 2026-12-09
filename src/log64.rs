@@ -315,8 +315,9 @@ pub(crate) const fn log2_int(a: u64) -> U128 {
         return ZERO;
     };
     let x = w(p.hi * d as u64, 0).add(U128::mul(p.lo, d as u64));
-    // r as a fraction of 2^128.
-    let r = x.sub(w(1 << 30, 0)).shl(34);
+    // r as a fraction of 2^128: the shift is modulo 2^128, and drops the
+    // leading one of 1 + r.
+    let r = x.shl(34);
     // log2(1 + r) = r * (q1 - r * (q2 - r * (q3 - ...))), by Horner's
     // rule. The terms of degree 5 to 8 are below 2^-54 together: their
     // factor is computed on 64 bits, in units of 2^-62.
