@@ -1,4 +1,5 @@
-//! Writes decimal text into a byte buffer, and nothing else.
+//! Writes decimal text into a byte buffer, logs each type through `defmt`,
+//! and nothing else.
 //!
 //! `checks/no-fmt/check.sh` builds this program for the bare-metal target
 //! and searches its symbols: none may come from `core::fmt`. The panic
@@ -10,7 +11,8 @@
 #![no_main]
 
 use core::hint::black_box as bb;
-use safenum::{Dec32, Dec64, Fx32, Rounding};
+use defmt::Format;
+use safenum::{Dec32, Dec64, Fx32, Fx64, ParseDecError, Rounding, Signal};
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
@@ -46,6 +48,20 @@ pub extern "C" fn _start() -> ! {
         .map(<[u8]>::len));
     bb(&buf);
 
+    // The `defmt` feature: every type that logs.
+    log(&Dec32::<0>::from_raw(bb(1)));
+    log(&Dec32::<9>::from_raw(bb(1)));
+    log(&Dec64::<0>::from_raw(bb(1)));
+    log(&Dec64::<18>::from_raw(bb(1)));
+    log(&Fx32::<24>::from_raw(bb(1)));
+    log(&Fx64::<40>::from_raw(bb(1)));
+    log(&x.display::<0>(Rounding::Floor));
+    log(&x.display::<9>(Rounding::NearestTiesEven));
+    log(&bb(Rounding::Floor));
+    log(&bb(ParseDecError::Invalid));
+    log(&bb(Signal::Valid(Dec32::<2>::from_raw(bb(1)))));
+    log(&bb(Signal::<Fx32<16>>::NotAvailable));
+
     #[cfg(feature = "canary")]
     {
         use core::fmt::Write;
@@ -53,6 +69,25 @@ pub extern "C" fn _start() -> ! {
     }
 
     loop {}
+}
+
+/// What a `defmt` log macro does with an argument.
+fn log<T: Format>(value: &T) {
+    value.format(defmt::export::make_formatter());
+}
+
+/// A `defmt` logger that discards its input.
+#[defmt::global_logger]
+struct Quiet;
+
+// SAFETY: the logger keeps no state, so no call can break an invariant.
+unsafe impl defmt::Logger for Quiet {
+    fn acquire() {}
+    unsafe fn flush() {}
+    unsafe fn release() {}
+    unsafe fn write(bytes: &[u8]) {
+        bb(bytes);
+    }
 }
 
 /// A writer that discards its input.

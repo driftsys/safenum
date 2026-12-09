@@ -34,7 +34,8 @@
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
-//! in the public API, no dependency. Overflow is never silent wrapping:
+//! in the public API, no dependency (the optional `defmt` feature adds
+//! `defmt::Format`, and defmt with it). Overflow is never silent wrapping:
 //! arithmetic and conversions are `checked_*` (return `None`) or
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
@@ -71,6 +72,8 @@ mod buffer;
 mod convert;
 mod dec;
 mod dec64;
+#[cfg(feature = "defmt")]
+mod defmt;
 mod exp;
 mod filter;
 mod fx;

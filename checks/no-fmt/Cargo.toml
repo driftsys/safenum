@@ -1,6 +1,6 @@
 # The check that the text written into a byte buffer does not need
 # `core::fmt` (`checks/no-fmt/check.sh`): a bare-metal program that calls
-# only `checked_text`, whose symbols are then searched for the formatting
+# only `checked_text` and the `defmt` implementations, whose symbols are then searched for the formatting
 # machinery. It is its own workspace, so the build of the crate never sees it.
 [package]
 name = "no-fmt"
@@ -16,6 +16,8 @@ publish = false
 canary = []
 
 [dependencies]
-safenum = { path = "../.." }
+# The `defmt` feature too: logging through `defmt` must not need `core::fmt`.
+safenum = { path = "../..", features = ["defmt"] }
+defmt = "1"
 
 # The default release profile, as a user of the crate gets it.

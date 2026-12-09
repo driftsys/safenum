@@ -228,6 +228,21 @@ that takes a mode.
 | `dec64_parse_total`         | `Dec64<2>`                                                                                              | every text of up to four bytes                                                                             | no panic; the value or the error of `Dec32<2>`                                                                                                                                                                                             |
 | `text_bytes_wide_total`     | the 64-bit text kernel of `checked_text` (`Dec64`, `FxDisplay`)                                         | all magnitudes of an `i64` (up to `2^63`), both signs, 0 to 18 fractional digits, buffers of 0 to 22 bytes | no panic; `None` exactly when the buffer is too short; the sign first, the point in its place, digits elsewhere; 21 bytes suffice. **Value of the digits not proved here**                                                                 |
 
+### The `defmt` feature
+
+Run with `cargo kani --features defmt`. A `Format` implementation hands its
+bytes to the logger of the program, which a proof does not have: the harnesses
+cover the text a decimal type hands over.
+
+| Harness            | Operation                                       | Input domain   | Proves                                                                                                   |
+| ------------------ | ----------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
+| `defmt_text_total` | the text `Dec32<2>` logs, in its 12-byte buffer | all raw values | no panic; the buffer suffices and the bytes are a `str`: the text logged is the one `checked_text` wrote |
+
+The 21-byte buffer of `Dec64` and `FxDisplay` has no such harness: validating 21
+bytes as a `str` did not finish, even on 16-bit values. `text_bytes_wide_total`
+proves for every value that 21 bytes suffice and that each byte written is a
+digit, the sign or the point; that such bytes are a `str` rests on the tests.
+
 ## Where the proofs stop
 
 | Not proved                                                                                                                                                                                                    | Established by                                                                                                                                                                    |
