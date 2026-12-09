@@ -3,7 +3,7 @@
 //! error bound. See `docs/math/exp.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::at;
+use crate::convert::{at, to_i32};
 use crate::wide::U128;
 
 /// `round(2^(i/32) * 2^62)` for `i` in `0..32`.
@@ -149,13 +149,15 @@ const fn exp2_reduce(neg: bool, mag: u32, mant: u64, shift: u32) -> (i64, u64) {
     let prod = U128::mul(mag as u64, mant);
     let int = prod.shr(shift);
     let rest = prod.sub(int.shl(shift));
+    // int < 2^34: it keeps its value as an i64.
+    let whole = int.lo.cast_signed();
     let (k, rest) = if !neg {
-        (int.lo as i64, rest)
+        (whole, rest)
     } else if rest.hi == 0 && rest.lo == 0 {
-        (-(int.lo as i64), rest)
+        (-whole, rest)
     } else {
         // -(int + rest) = -(int + 1) + (1 - rest).
-        (-(int.lo as i64) - 1, U128::ONE.shl(shift).sub(rest))
+        (-whole - 1, U128::ONE.shl(shift).sub(rest))
     };
     let frac = if shift >= 64 {
         rest.shr(shift - 64).lo
@@ -175,7 +177,7 @@ pub(crate) const fn exp2_round(
     mode: Rounding,
 ) -> Option<i32> {
     match exp2_magnitude(k, frac, scale, exact, mode) {
-        Some(r) if r <= i32::MAX as u64 => Some(r as i32),
+        Some(r) if r <= i32::MAX as u64 => to_i32(r.cast_signed()),
         _ => None,
     }
 }
@@ -221,7 +223,13 @@ pub(crate) const fn exp2_magnitude(
         Rounding::Ceil => wide.add(err),
         _ => wide,
     };
-    let r = wide.shr_round((62 - k) as u32, mode);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "-64 <= k <= 31 after the two returns above: 62 - k is in 31..=126"
+    )]
+    let places = (62 - k) as u32;
+    let r = wide.shr_round(places, mode);
     if r.hi == 0 { Some(r.lo) } else { None }
 }
 
@@ -238,7 +246,8 @@ pub(crate) const fn fx_exp2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
     let frac = if f == 0 {
         0
     } else {
-        ((raw as u32 as u64) & ((1 << f) - 1)) << (64 - f)
+        // The bits of raw: its low f bits are the fraction, whatever its sign.
+        ((raw.cast_unsigned() as u64) & ((1 << f) - 1)) << (64 - f)
     };
     exp2_round((raw >> f) as i64, frac, 1 << f, frac == 0, mode)
 }
@@ -260,8 +269,9 @@ pub(crate) const fn fx_exp10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
         if n > 9 {
             return None;
         }
-        return match at(&POW10, n as usize) {
-            Some(p) if (p as u64) << f <= i32::MAX as u64 => Some((p << f) as i32),
+        // 0 <= n <= 9, and the product is tested against i32::MAX.
+        return match at(&POW10, n.unsigned_abs() as usize) {
+            Some(p) if (p as u64) << f <= i32::MAX as u64 => Some((p << f).cast_signed()),
             _ => None,
         };
     }
@@ -274,9 +284,11 @@ pub(crate) const fn dec_exp2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&INV_POW10, d)) else {
         return None;
     };
-    if raw % scale as i32 == 0 {
+    // The scale is at most 10^9: it keeps its value as an i32.
+    let step = scale.cast_signed();
+    if raw % step == 0 {
         // An integer n: 2^n * 10^d, rounded from its exact value.
-        return exp2_round((raw / scale as i32) as i64, 0, scale, true, mode);
+        return exp2_round((raw / step) as i64, 0, scale, true, mode);
     }
     exp2_scaled(raw, mant, shift, scale, mode)
 }
@@ -287,7 +299,8 @@ pub(crate) const fn dec_exp(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
         return None;
     };
     if raw == 0 {
-        return Some(scale as i32);
+        // The scale is at most 10^9: it keeps its value as an i32.
+        return Some(scale.cast_signed());
     }
     exp2_scaled(raw, mant, shift, scale, mode)
 }
@@ -297,16 +310,25 @@ pub(crate) const fn dec_exp10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&LOG2_10_POW10, d)) else {
         return None;
     };
-    if raw % scale as i32 == 0 {
+    // The scale is at most 10^9: it keeps its value as an i32.
+    let step = scale.cast_signed();
+    if raw % step == 0 {
         // An integer n: 10^(n + d). Exact when 0 <= n + d <= 9; above, out
         // of range; below, the general path rounds a value under 1/10.
-        let e = (raw / scale as i32) as i64 + d as i64;
+        // d <= 9, an index of POW10.
+        let e = (raw / step) as i64 + d.cast_signed() as i64;
         if e > 9 {
             return None;
         }
         if e >= 0 {
-            return match at(&POW10, e as usize) {
-                Some(p) => Some(p as i32),
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "0 <= e <= 9 in this branch"
+            )]
+            let index = e.unsigned_abs() as usize;
+            // A power of ten below 2^31.
+            return match at(&POW10, index) {
+                Some(p) => Some(p.cast_signed()),
                 None => None,
             };
         }
@@ -315,7 +337,10 @@ pub(crate) const fn dec_exp10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)]
+#[allow(
+    clippy::indexing_slicing,
+    reason = "test code: an index out of range fails the test"
+)]
 mod tests {
     use super::*;
     use crate::big::{self, Base, Big, FRAC, exp_ref, ln2, ln10};

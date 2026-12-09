@@ -184,8 +184,10 @@ impl<const F: u32, const N: usize> MovingAverage<F, N> {
         if self.len == 0 {
             return None;
         }
-        // A mean lies between the smallest and the largest sample.
-        let mean = div_round_pos(self.sum, self.len as i64, mode);
+        // A mean lies between the smallest and the largest sample. The
+        // length is at most N, a count of samples held in memory: far
+        // below 2^63.
+        let mean = div_round_pos(self.sum, self.len.cast_signed() as i64, mode);
         Some(Fx32::from_raw(sat_i32(mean)))
     }
 

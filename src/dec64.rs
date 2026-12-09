@@ -46,7 +46,7 @@ impl<const D: u32> Dec64<D> {
     pub const ONE: Self = Self::from_raw(Self::SCALE);
 
     /// The multiplier that divides by [`SCALE`](Self::SCALE).
-    const BY_SCALE: Divisor = Divisor::new(Self::SCALE as u64);
+    const BY_SCALE: Divisor = Divisor::new(Self::SCALE.cast_unsigned());
     /// The smallest value, `i64::MIN * 10^-D`.
     pub const MIN: Self = Self::from_raw(i64::MIN);
     /// The largest value, `i64::MAX * 10^-D`.
@@ -153,14 +153,10 @@ impl<const D: u32> Dec64<D> {
         }
         // |a * 10^D| <= 2^63 * 10^18 < 2^123. A negative divisor negates
         // both terms: the same rational, over a positive integer.
-        let (num, den) = ((self.0 as i128) * (Self::SCALE as i128), rhs.0 as i128);
-        let (num, den) = if den.is_negative() {
-            (-num, -den)
-        } else {
-            (num, den)
-        };
-        // 0 < den <= 2^63: it fits a u64.
-        Some(div_round_wide_run(num, den as u64, mode))
+        let num = (self.0 as i128) * (Self::SCALE as i128);
+        let num = if rhs.0.is_negative() { -num } else { num };
+        // The divisor is |rhs|, at most 2^63: the magnitude of the i64.
+        Some(div_round_wide_run(num, rhs.0.unsigned_abs(), mode))
     }
 
     /// Quotient rounded once per `mode`; `None` for a zero divisor or a
@@ -242,11 +238,7 @@ impl<const D: u32> Dec64<D> {
     /// ```
     #[inline]
     pub const fn checked_to_dec32(self) -> Option<Dec32<D>> {
-        if self.0 >= i32::MIN as i64 && self.0 <= i32::MAX as i64 {
-            Some(Dec32::from_raw(self.0 as i32))
-        } else {
-            None
-        }
+        Dec32::from_wide(self.0)
     }
 
     /// The exact numerator of the binary conversion, rounded per `mode`,
@@ -364,7 +356,7 @@ impl<const D: u32> core::str::FromStr for Dec64<D> {
 impl<const D: u32> fmt::Display for Dec64<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs();
-        let scale = Self::SCALE as u64;
+        let scale = Self::SCALE.cast_unsigned();
         let (int, frac) = (mag / scale, mag % scale);
         let sign = if self.0 < 0 { "-" } else { "" };
         if D == 0 {

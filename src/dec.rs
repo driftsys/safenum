@@ -5,7 +5,7 @@ use crate::{
     atan::dec_atan2,
     convert::{
         Divisor, at, div_round, div_round_by, div_round_pos, fits_i32, interp_round, sat_i32,
-        sqrt_round,
+        sqrt_round, to_i32,
     },
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
@@ -49,14 +49,28 @@ impl<const D: u32> Dec32<D> {
     /// The value 0.
     pub const ZERO: Self = Self::from_raw(0);
     /// The value 1 (`10^D` always fits in an `i32` for `D <= 9`).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "SCALE is 10^D <= 10^9 < 2^31, for D <= 9"
+    )]
     pub const ONE: Self = Self::from_raw(Self::SCALE as i32);
 
     /// The multiplier that divides by [`SCALE`](Self::SCALE).
-    const BY_SCALE: Divisor = Divisor::new(Self::SCALE as u64);
+    const BY_SCALE: Divisor = Divisor::new(Self::SCALE.cast_unsigned());
     /// The smallest value, `i32::MIN * 10^-D`.
     pub const MIN: Self = Self::from_raw(i32::MIN);
     /// The largest value, `i32::MAX * 10^-D`.
     pub const MAX: Self = Self::from_raw(i32::MAX);
+
+    /// The value of raw integer `wide`, or `None` if it does not fit 32 bits.
+    #[inline]
+    pub(crate) const fn from_wide(wide: i64) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match to_i32(wide) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
 
     /// Build from the raw scaled integer: `from_raw(1234)` is 12.34 for
     /// `D = 2`.
@@ -81,11 +95,7 @@ impl<const D: u32> Dec32<D> {
     pub const fn checked_from_int(int: i32) -> Option<Self> {
         // |int| <= 2^31 and SCALE <= 10^9: the product stays below 2^61.
         let wide = (int as i64) * Self::SCALE;
-        if wide >= i32::MIN as i64 && wide <= i32::MAX as i64 {
-            Some(Self(wide as i32))
-        } else {
-            None
-        }
+        Self::from_wide(wide)
     }
 
     /// Exact sum, or `None` on overflow.
@@ -149,7 +159,7 @@ impl<const D: u32> Dec32<D> {
     /// the result does not fit (only `MIN / -1`).
     pub const fn checked_div_int(self, k: i32, mode: Rounding) -> Option<Self> {
         match div_round(self.0 as i64, k as i64, mode) {
-            Some(v) if v >= i32::MIN as i64 && v <= i32::MAX as i64 => Some(Self(v as i32)),
+            Some(v) => Self::from_wide(v),
             _ => None,
         }
     }
@@ -177,10 +187,9 @@ impl<const D: u32> Dec32<D> {
             return None;
         }
         // raw < 2^31 and SCALE <= 10^9: the radicand is below 2^61, its root
-        // below 2^31 even when rounded up.
-        Some(Self(
-            sqrt_round(self.0 as u64 * Self::SCALE as u64, mode) as i32
-        ))
+        // below 2^31 even when rounded up, so the result always fits.
+        let radicand = self.0.unsigned_abs() as u64 * Self::SCALE.cast_unsigned();
+        Self::from_wide(sqrt_round(radicand, mode).cast_signed())
     }
 
     /// The reciprocal `1 / self`, correctly rounded per `mode`. `None` for
@@ -198,7 +207,7 @@ impl<const D: u32> Dec32<D> {
         let () = Self::SCALE_OK;
         // The raw result is 10^(2D) / raw, and 10^(2D) <= 10^18 < 2^63.
         match div_round(Self::SCALE * Self::SCALE, self.0 as i64, mode) {
-            Some(v) if v >= i32::MIN as i64 && v <= i32::MAX as i64 => Some(Self(v as i32)),
+            Some(v) => Self::from_wide(v),
             _ => None,
         }
     }
@@ -226,11 +235,8 @@ impl<const D: u32> Dec32<D> {
             (rhs.0 as i64).unsigned_abs(),
         );
         let r = sqrt_round(a * a + b * b, mode);
-        if r <= i32::MAX as u64 {
-            Some(Self(r as i32))
-        } else {
-            None
-        }
+        // r < 2^32: it keeps its value as an i64.
+        Self::from_wide(r.cast_signed())
     }
 
     /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
@@ -529,7 +535,7 @@ impl<const D: u32> Dec32<D> {
     /// ```
     pub const fn atan(self, mode: Rounding) -> Self {
         let () = Self::SCALE_OK;
-        match dec_atan2(self.0, Self::SCALE as i32, D as usize, mode) {
+        match dec_atan2(self.0, Self::ONE.0, D as usize, mode) {
             Some(raw) => Self(raw),
             None => Self(0),
         }
@@ -564,8 +570,15 @@ impl<const D: u32> Dec32<D> {
         if t.0 < 0 || t.0 as i64 > Dec32::<T>::SCALE {
             return None;
         }
-        let den = Dec32::<T>::SCALE as u32;
-        Some(Self(interp_round(self.0, to.0, t.0 as u32, den, mode)))
+        // 0 <= t <= 1: both are their own magnitude.
+        let den = Dec32::<T>::ONE.0.unsigned_abs();
+        Some(Self(interp_round(
+            self.0,
+            to.0,
+            t.0.unsigned_abs(),
+            den,
+            mode,
+        )))
     }
 
     /// Piecewise-linear table lookup: the value at `self` of the function
@@ -640,8 +653,9 @@ impl<const D: u32> Dec32<D> {
         let (Some(x1), Some(y1)) = (at(xs, lo + 1), at(ys, lo + 1)) else {
             return None;
         };
-        let den = (x1.0 as i64 - x0.0 as i64) as u32;
-        let num = (self.0 as i64 - x0.0 as i64) as u32;
+        // x0 <= self < x1: both differences are distances, below 2^32.
+        let den = x1.0.abs_diff(x0.0);
+        let num = self.0.abs_diff(x0.0);
         Some(Dec32(interp_round(y0.0, y1.0, num, den, mode)))
     }
 
@@ -669,11 +683,7 @@ impl<const D: u32> Dec32<D> {
             // Factor <= 10^9 and |raw| <= 2^31: the product stays below 2^61.
             // The power is a compile-time constant of this instantiation.
             let wide = (self.0 as i64) * const { 10i64.pow(D2.saturating_sub(D)) };
-            if wide >= i32::MIN as i64 && wide <= i32::MAX as i64 {
-                Some(Dec32(wide as i32))
-            } else {
-                None
-            }
+            Dec32::<D2>::from_wide(wide)
         } else {
             // A 32-bit dividend: the plain division is already short.
             let step = const { 10i64.pow(D.saturating_sub(D2)) };
@@ -724,11 +734,7 @@ impl<const D: u32> Dec32<D> {
             // Scaling up by at least 10 only moves further out.
             return None;
         };
-        if fits_i32(wide) {
-            Some(Dec32(wide as i32))
-        } else {
-            None
-        }
+        Dec32::<OUT>::from_wide(wide)
     }
 
     /// Quotient of two decimals into a third format:
@@ -777,7 +783,7 @@ impl<const D: u32> Dec32<D> {
             div_round(self.0 as i64, (rhs.0 as i64) * down, mode)
         };
         match quotient {
-            Some(v) if fits_i32(v) => Some(Dec32(v as i32)),
+            Some(v) => Dec32::<OUT>::from_wide(v),
             _ => None,
         }
     }
@@ -836,11 +842,7 @@ impl<const D: u32> Dec32<D> {
     /// ```
     pub const fn checked_to_fx<const F: u32>(self, mode: Rounding) -> Option<Fx32<F>> {
         let wide = self.to_fx_wide::<F>(mode);
-        if fits_i32(wide) {
-            Some(Fx32(wide as i32))
-        } else {
-            None
-        }
+        Fx32::<F>::from_wide(wide)
     }
 
     /// Parse exact decimal text: an optional `-`, at least one digit, then
@@ -926,10 +928,9 @@ impl<const D: u32> Dec32<D> {
             pad -= 1;
         }
         let raw = if negative { -mag } else { mag };
-        if fits_i32(raw) {
-            Ok(Self(raw as i32))
-        } else {
-            Err(ParseDecError::OutOfRange)
+        match Self::from_wide(raw) {
+            Some(value) => Ok(value),
+            None => Err(ParseDecError::OutOfRange),
         }
     }
 }
@@ -979,7 +980,7 @@ impl<const D: u32> Default for Dec32<D> {
 impl<const D: u32> fmt::Display for Dec32<D> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mag = self.0.unsigned_abs() as u64;
-        let scale = Self::SCALE as u64;
+        let scale = Self::SCALE.cast_unsigned();
         let (int, frac) = (mag / scale, mag % scale);
         let sign = if self.0 < 0 { "-" } else { "" };
         if D == 0 {

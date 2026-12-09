@@ -6,7 +6,10 @@
 //! from Newton's iteration. No table, no polynomial fit and no constant is
 //! shared with the implementation.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared by the unit tests and the integration tests: each uses a part"
+)]
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
