@@ -150,7 +150,12 @@ Not proved, tested only:
   measured error against the derived bound, and check results against a 256-bit
   reference. The same holds for the exponentials and logarithms of the 64-bit
   types, whose kernels chain forty to fifty 64-bit products; the rounding of a
-  64-bit exponential is proved free of panic for an integer argument only.
+  64-bit exponential is proved free of panic for an integer argument only. And
+  for the powers of the 64-bit types on both paths: the exact one ends in a
+  128-bit division, and the approximate one chains the logarithm, the exponent
+  and that same rounding. Their fixed cases, the square on 8-bit values, and the
+  absence of panic of the logarithm (at two scales) and of the exponent are
+  proved.
 
 ## Other targets
 

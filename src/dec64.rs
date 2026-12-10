@@ -496,7 +496,9 @@ impl<const D: u32> Dec64<D> {
     ///
     /// The result is correctly rounded whenever it is a value of the format
     /// or halfway between two, and whenever the powers of the numerator and
-    /// of the denominator of `self`, in lowest terms, are below 2^63.
+    /// of the denominator of `self`, in lowest terms, are below 2^63. A
+    /// square is always correctly rounded: it is the product of the value
+    /// by itself.
     /// Otherwise it is faithful, with the guarantees of
     /// [`checked_exp`](Self::checked_exp).
     ///

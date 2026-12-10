@@ -4,9 +4,9 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_pow, check_powi, check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta,
-    log_eta_wide, pow_spec_wide, powi_spec_wide,
+    PowiSpec, check_atan2, check_exp_wide, check_faithful, check_faithful_signed,
+    check_faithful_wide, check_pow, check_powi, check_trig, exp_ref_wide, exp_window,
+    exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use common::{
     MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
@@ -2192,6 +2192,18 @@ macro_rules! powi64 {
                     prop_assert_eq!(powi_spec_wide(r, n as i64, DEC).check(got, m), Ok(()));
                 }
 
+                /// A square is the product of the value by itself, rounded
+                /// once, over the whole range.
+                #[test]
+                fn square_is_the_product(r in raw64(), (b, _) in powi_arg64(FX), m in mode()) {
+                    for r in [r, b] {
+                        let x = Fx64::<$f>::from_raw(r);
+                        prop_assert_eq!(x.checked_powi(2, m), x.checked_mul(x, m));
+                        let x = Dec64::<$d>::from_raw(r);
+                        prop_assert_eq!(x.checked_powi(2, m), x.checked_mul(x, m));
+                    }
+                }
+
                 /// A negative base gives the result of its opposite, with
                 /// the sign of an odd power and the mode mirrored.
                 #[test]
@@ -2306,6 +2318,70 @@ pow64!(pow64_dec18_fx62, 18, 62);
 pow64!(pow64_dec9_fx32, 9, 32);
 pow64!(pow64_dec1_fx1, 1, 1);
 pow64!(pow64_dec15_fx56, 15, 56);
+
+/// The 64-bit powers against the 32-bit ones, on arguments of 32 bits: the
+/// same result where the contract of the 32-bit power is a correct rounding
+/// or a fixed case, and at most one step apart elsewhere (neither is
+/// correctly rounded there, and the 64-bit one has the smaller allowance).
+/// Where the 32-bit result leaves its range, the 64-bit one is at an end of
+/// that range or beyond.
+macro_rules! pow64_narrow {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            fn same(spec: PowiSpec, n: Option<i32>, w: Option<i64>) -> Result<(), String> {
+                let exact = !matches!(spec, PowiSpec::Faithful(..));
+                match (n, w) {
+                    (Some(n), Some(w)) if w == n as i64 => Ok(()),
+                    (Some(n), Some(w)) if !exact && (w - n as i64).abs() <= 1 => Ok(()),
+                    (None, Some(w)) if exact && (w > i32::MAX as i64 || w < i32::MIN as i64) => Ok(()),
+                    (None, Some(w)) if !exact && (w >= i32::MAX as i64 || w <= i32::MIN as i64) => Ok(()),
+                    (None, None) => Ok(()),
+                    _ => Err(format!("32 bits: {n:?}, 64 bits: {w:?}, exact: {exact}")),
+                }
+            }
+            proptest! {
+                #[test]
+                fn fx_powi((r, n) in powi_arg(FX), m in mode()) {
+                    let narrow = Fx32::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let wide = Fx64::<$f>::from_raw(r as i64).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(same(powi_spec(r, n, FX), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn dec_powi((r, n) in powi_arg(DEC), m in mode()) {
+                    let narrow = Dec32::<$d>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let wide = Dec64::<$d>::from_raw(r as i64).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(same(powi_spec(r, n, DEC), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn fx_pow((r, e) in pow_arg(FX), m in mode()) {
+                    let narrow = Fx32::<$f>::from_raw(r).checked_pow(Fx32::from_raw(e), m).map(|x| x.raw());
+                    let wide = Fx64::<$f>::from_raw(r as i64)
+                        .checked_pow(Fx64::from_raw(e as i64), m)
+                        .map(|x| x.raw());
+                    prop_assert_eq!(same(pow_spec(r, e, FX), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn dec_pow((r, e) in pow_arg(DEC), m in mode()) {
+                    let narrow = Dec32::<$d>::from_raw(r).checked_pow(Dec32::from_raw(e), m).map(|x| x.raw());
+                    let wide = Dec64::<$d>::from_raw(r as i64)
+                        .checked_pow(Dec64::from_raw(e as i64), m)
+                        .map(|x| x.raw());
+                    prop_assert_eq!(same(pow_spec(r, e, DEC), narrow, wide), Ok(()));
+                }
+            }
+        }
+    };
+}
+pow64_narrow!(pow64_narrow_dec2_fx24, 2, 24);
+pow64_narrow!(pow64_narrow_dec0_fx0, 0, 0);
+pow64_narrow!(pow64_narrow_dec9_fx30, 9, 30);
+pow64_narrow!(pow64_narrow_dec4_fx16, 4, 16);
 
 /// Where both widths hold the argument and the result, the 64-bit function
 /// returns a value the 32-bit one could have returned: they agree whenever

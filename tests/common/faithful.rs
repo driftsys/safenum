@@ -668,9 +668,16 @@ pub fn check_power_wide(
 }
 
 /// `den * (u / v)^e`, with its sign, when the contract asks for its
-/// correct rounding: `u^e` and `v^e` below 2^63, or a result that is a
-/// value of the format or halfway between two.
-fn rational_spec_wide(u: u128, v: u128, e: u64, negative: bool, den: u64) -> Option<PowSpecWide> {
+/// correct rounding: `u^e` and `v^e` below 2^63, a square (`square`), or a
+/// result that is a value of the format or halfway between two.
+fn rational_spec_wide(
+    u: u128,
+    v: u128,
+    e: u64,
+    negative: bool,
+    den: u64,
+    square: bool,
+) -> Option<PowSpecWide> {
     let power = |x: u128| match x {
         0 | 1 => Some(x),
         _ if e > 127 => None,
@@ -680,7 +687,7 @@ fn rational_spec_wide(u: u128, v: u128, e: u64, negative: bool, den: u64) -> Opt
     let num = ue.checked_mul(den as u128)?;
     let g = gcd(num, ve);
     let (num, d) = (num / g, ve / g);
-    if d <= 2 || (ue < 1 << 63 && ve < 1 << 63) {
+    if d <= 2 || square || (ue < 1 << 63 && ve < 1 << 63) {
         let num = num.min(1 << 126) as i128;
         return Some(PowSpecWide::Exact(
             if negative { -num } else { num },
@@ -692,7 +699,7 @@ fn rational_spec_wide(u: u128, v: u128, e: u64, negative: bool, den: u64) -> Opt
 
 /// The contract of the 64-bit `checked_powi` for `(raw / den)^n`: that of
 /// [`powi_spec`], with correct rounding when `p^|n|` and `q^|n|` are below
-/// 2^63.
+/// 2^63, and for every square.
 pub fn powi_spec_wide(raw: i64, n: i64, den: u64) -> PowSpecWide {
     if n == 0 {
         return PowSpecWide::Fixed(Some(den as i64));
@@ -705,7 +712,7 @@ pub fn powi_spec_wide(raw: i64, n: i64, den: u64) -> PowSpecWide {
     let g = gcd(a, den as u128);
     let (p, q) = (a / g, den as u128 / g);
     let (u, v) = if n > 0 { (p, q) } else { (q, p) };
-    match rational_spec_wide(u, v, e, negative, den) {
+    match rational_spec_wide(u, v, e, negative, den, n == 2) {
         Some(spec) => spec,
         None => PowSpecWide::Faithful(negative, pow_ref(a as u64, den, n, den)),
     }
@@ -741,7 +748,7 @@ pub fn pow_spec_wide(raw: i64, exp: i64, den: u64) -> PowSpecWide {
     let (p, q) = (raw as u128 / g, den as u128 / g);
     if let Some((s, t)) = exact_root_wide(p, b).zip(exact_root_wide(q, b)) {
         let (u, v) = if exp > 0 { (s, t) } else { (t, s) };
-        if let Some(spec) = rational_spec_wide(u, v, e, false, den) {
+        if let Some(spec) = rational_spec_wide(u, v, e, false, den, false) {
             return spec;
         }
     }

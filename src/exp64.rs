@@ -722,6 +722,48 @@ mod tests {
         assert_eq!(exp2_reduce(true, 1000, w(1 << 63, 0), 127).0, -1001);
     }
 
+    /// The magnitude 2^63, of the lowest value only, is returned by the
+    /// kernel and refused for a positive result.
+    #[test]
+    fn magnitude_of_the_lowest_value() {
+        use Rounding::*;
+        let top = w(u64::MAX, u64::MAX);
+        for mode in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            for (k, scale) in [(63, 1), (1, 1 << 62), (33, 1 << 30)] {
+                assert_eq!(exp2_magnitude(k, ZERO, scale, true, mode), Some(1 << 63));
+                assert_eq!(exp2_round(k, ZERO, scale, true, mode), None);
+            }
+            assert_eq!(
+                exp2_magnitude(62, ZERO, 1, true, mode),
+                Some(1 << 62),
+                "{mode:?}"
+            );
+            // Within the allowance of 2^63, below it and above it: the
+            // nearest modes reach it, and the upper end of the interval
+            // leaves the range.
+            let below = match mode {
+                Floor | Trunc => Some((1 << 63) - 1),
+                Ceil => None,
+                _ => Some(1 << 63),
+            };
+            assert_eq!(exp2_magnitude(62, top, 1, false, mode), below);
+            let above = match mode {
+                Floor | Trunc => Some((1 << 63) - 1),
+                Ceil => None,
+                _ => Some(1 << 63),
+            };
+            assert_eq!(exp2_magnitude(63, w(0, 5), 1, false, mode), above);
+            assert_eq!(exp2_magnitude(64, ZERO, 1, true, mode), None);
+        }
+    }
+
     #[test]
     fn round_table() {
         use Rounding::*;

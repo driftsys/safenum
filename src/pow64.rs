@@ -69,7 +69,7 @@ const LOG2_POW10: [(u64, U128); 19] = [
 
 /// The scale of a format, with what the two paths read of it.
 #[derive(Clone, Copy)]
-struct Scale {
+pub(crate) struct Scale {
     /// The scale itself: `2^f` or `10^d`, below 2^63.
     value: u64,
     /// The power of two in the scale.
@@ -91,7 +91,7 @@ struct Scale {
     clippy::arithmetic_side_effects,
     reason = "f is at most 62, by the check of the type"
 )]
-const fn fx_scale(f: u32) -> Scale {
+pub(crate) const fn fx_scale(f: u32) -> Scale {
     Scale {
         value: 1 << f,
         twos: f,
@@ -104,7 +104,7 @@ const fn fx_scale(f: u32) -> Scale {
 }
 
 /// The scale `10^d`, for `d` in `0..=18`.
-const fn dec_scale(d: usize) -> Option<Scale> {
+pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
     let (Some(value), Some((log_int, log_frac)), Some((inv, inv_shift))) =
         (at(&POW10, d), at(&LOG2_POW10, d), at(&INV_POW10, d))
     else {
@@ -168,7 +168,7 @@ const fn power(base: u64, e: u64) -> Option<u64> {
     clippy::arithmetic_side_effects,
     reason = "b is in 2..64 at the shift, so the count is at most 31; mask <= 2^31 and s holds only higher bits of the same word: s + mask < 2^32"
 )]
-const fn root(p: u64, b: u64) -> Option<u64> {
+pub(crate) const fn root(p: u64, b: u64) -> Option<u64> {
     if p == 1 {
         return Some(1);
     }
@@ -194,15 +194,54 @@ const fn root(p: u64, b: u64) -> Option<u64> {
     }
 }
 
-/// `scale * (u / v)^e` rounded per `mode`, when `u^e` fits in 64 bits and
-/// the denominator, once reduced against the scale, is at most 2^63 with a
-/// numerator below 2^127: `Some(None)` if the rounded value does not fit,
-/// and `None` if the fraction is not that small.
+/// `base^e` when it is below 2^128, for `e >= 1`.
+pub(crate) const fn power_wide(base: u64, e: u64) -> Option<U128> {
+    if base <= 1 {
+        return Some(w(0, base));
+    }
+    // base^e = h * h * base^(e mod 2) with h = base^(e / 2), which is
+    // below 2^64 whenever the power is below 2^128. For e = 1, h = 1.
+    let half = e >> 1;
+    let h = if half == 0 {
+        1
+    } else {
+        match power(base, half) {
+            Some(h) => h,
+            None => return None,
+        }
+    };
+    let square = U128::mul(h, h);
+    if e & 1 == 0 {
+        Some(square)
+    } else {
+        times(square, base)
+    }
+}
+
+/// `x * m` when it is below 2^128.
+pub(crate) const fn times(x: U128, m: u64) -> Option<U128> {
+    let low = U128::mul(x.lo, m);
+    let high = U128::mul(x.hi, m);
+    if high.hi != 0 {
+        return None;
+    }
+    match high.lo.checked_add(low.hi) {
+        Some(top) => Some(w(top, low.lo)),
+        None => None,
+    }
+}
+
+/// `scale * (u / v)^e` rounded per `mode`, for `u` and `v` at least one
+/// with no common factor and `e >= 1`, when the fraction, reduced, has a
+/// numerator below 2^127 and a denominator of at most 2^63: `Some(None)`
+/// if the rounded value does not fit, and `None` if the fraction is not
+/// that small. The factors two and five of `v^e` are reduced against the
+/// scale by their exponents, so `v^e` itself is never formed.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "0 <= num < 2^127 after the test above: its opposite fits"
+    reason = "v is not zero: at most 63 trailing zeros; k > 0 in the loop; the shifts are tested to be at most 63, or are an exponent of the scale, at most 62; mult divides the scale, below 2^63; 0 <= num < 2^127 after its test: its opposite fits"
 )]
-const fn exact(
+pub(crate) const fn exact(
     u: u64,
     v: u64,
     e: u64,
@@ -210,23 +249,47 @@ const fn exact(
     scale: Scale,
     mode: Rounding,
 ) -> Option<Option<i64>> {
-    let Some(den) = power(v, e) else {
-        return None;
-    };
-    let Some(num) = power(u, e) else {
-        return None;
-    };
-    // u and v have no common factor: the fraction is reduced by the
-    // common divisor of the scale and the denominator.
-    let g = common(den, scale);
-    let den = div_nz(den, g);
-    if den > 1 << 63 {
+    // v = 2^a * 5^b * rest, where b counts at most the fives of the scale.
+    let a = v.trailing_zeros();
+    let mut rest = v >> a;
+    let mut b = 0u32;
+    let mut k = scale.fives;
+    while k > 0 {
+        k -= 1;
+        if !rest.is_multiple_of(5) {
+            break;
+        }
+        rest = div_nz(rest, 5);
+        b += 1;
+    }
+    // v^e = 2^(a e) * 5^(b e) * rest^e against scale = 2^twos * 5^fives:
+    // each prime stays on one side only. When b stopped at the fives of
+    // the scale, b e is at least that count and the scale keeps none.
+    let (ae, be) = ((a as u64).saturating_mul(e), (b as u64).saturating_mul(e));
+    let (twos, fives) = (scale.twos as u64, scale.fives as u64);
+    let den_twos = ae.saturating_sub(twos);
+    if den_twos > 63 {
         return None;
     }
-    let num = U128::mul(num, div_nz(scale.value, g));
-    if num.hi >> 63 != 0 {
+    let den = match (power(5, be.saturating_sub(fives)), power(rest, e)) {
+        (Some(x), Some(y)) => match x.checked_mul(y) {
+            Some(odd) if odd <= (1 << 63) >> den_twos => odd << den_twos,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    // The part of the scale that is left: at most 5^18 * 2^62.
+    let Some(fives_left) = power(5, fives.saturating_sub(be)) else {
         return None;
-    }
+    };
+    let mult = fives_left << twos.saturating_sub(ae);
+    let num = match power_wide(u, e) {
+        Some(x) => match times(x, mult) {
+            Some(n) if n.hi >> 63 == 0 => n,
+            _ => return None,
+        },
+        None => return None,
+    };
     let num = (((num.hi as u128) << 64) | num.lo as u128).cast_signed();
     let num = if negative { -num } else { num };
     Some(fit_i64(div_round_wide_run(num, den, mode)))
@@ -284,7 +347,7 @@ const fn series(frac: U128, negative: bool) -> U128 {
 /// negative logarithm) and its magnitude `mant / 2^shift`, with `mant` in
 /// `[2^127, 2^128)`: a relative error below 2^-109. Zero for `a = scale`,
 /// which no caller passes, as a zero mantissa.
-const fn log2_ratio(a: u64, scale: Scale) -> (bool, U128, u32) {
+pub(crate) const fn log2_ratio(a: u64, scale: Scale) -> (bool, U128, u32) {
     let d = a.abs_diff(scale.value);
     if d == 0 {
         return (false, ZERO, 128);
@@ -389,7 +452,7 @@ const fn away_from_one(a: u64, scale: Scale) -> (bool, U128, u32) {
     clippy::arithmetic_side_effects,
     reason = "the high half of a 64-bit product is at most 2^64 - 2, so the carry fits; each shift count is taken in the branch where it is in range; whole <= 1000"
 )]
-const fn exponent(negative: bool, mag: u64, mant: U128, shift: u32) -> (i64, U128) {
+pub(crate) const fn exponent(negative: bool, mag: u64, mant: U128, shift: u32) -> (i64, U128) {
     // The product, below 2^192, as three limbs p2, p1, p0.
     let a = U128::mul(mag, mant.hi);
     let b = U128::mul(mag, mant.lo);
@@ -939,13 +1002,37 @@ mod tests {
                 _ => 11_057_332,
             };
             assert_eq!(exact(3, 2, 40, false, one, mode), Some(Some(want)));
-            // A numerator of 2^64 or more is not taken.
-            assert_eq!(exact(3, 1, 41, false, one, mode), None);
-            assert_eq!(exact(2, 1, 64, false, one, mode), None);
-            // The numerator times the scale must stay below 2^127.
+            // A numerator of 2^64 or more is taken, and found out of range.
+            assert_eq!(exact(3, 1, 41, false, one, mode), Some(None));
+            assert_eq!(exact(2, 1, 64, false, one, mode), Some(None));
+            assert_eq!(exact(2, 1, 126, false, one, mode), Some(None));
+            // From 2^127 it is not.
+            assert_eq!(exact(2, 1, 127, false, one, mode), None);
+            assert_eq!(exact(2, 1, 128, false, one, mode), None);
+            assert_eq!(exact(3, 1, 81, false, one, mode), None);
+            // The same limit with the scale.
             assert_eq!(exact(1 << 63, 1, 1, false, fx_scale(62), mode), Some(None));
             assert_eq!(exact(3, 1, 40, false, fx_scale(62), mode), Some(None));
             assert_eq!(exact(3, 1, 40, false, dec(18), mode), Some(None));
+            assert_eq!(exact(2, 1, 64, false, fx_scale(62), mode), Some(None));
+            assert_eq!(exact(1 << 13, 1, 5, false, fx_scale(62), mode), None);
+            assert_eq!(exact(1 << 33, 1, 2, false, fx_scale(62), mode), None);
+            // The scale absorbs the denominator: 2^-62 and 10^-18 are one
+            // step, 2^-63 half a step, 5^-27 = 2^27 / 10^27 far less.
+            assert_eq!(exact(1, 2, 62, false, fx_scale(62), mode), Some(Some(1)));
+            assert_eq!(exact(1, 10, 18, false, dec(18), mode), Some(Some(1)));
+            assert_eq!(exact(1, 5, 27, false, dec(18), mode), Some(Some(tiny)));
+            // 5^28 is above 2^63 once the scale has taken its part.
+            assert_eq!(exact(1, 5, 46, false, dec(18), mode), None);
+            assert_eq!(exact(1, 25, 22, false, dec(18), mode), Some(Some(tiny)));
+            assert_eq!(exact(1, 25, 23, false, dec(18), mode), None);
+            assert_eq!(
+                exact(1, 2, 125, false, fx_scale(62), mode),
+                Some(Some(tiny))
+            );
+            assert_eq!(exact(1, 2, 126, false, fx_scale(62), mode), None);
+            assert_eq!(exact(1, 6, 24, false, one, mode), Some(Some(tiny)));
+            assert_eq!(exact(1, 6, 25, false, one, mode), None);
             // Both ends of the range, exactly.
             assert_eq!(exact(2, 1, 63, true, one, mode), Some(Some(i64::MIN)));
             assert_eq!(exact(2, 1, 63, false, one, mode), Some(None));
@@ -954,14 +1041,100 @@ mod tests {
                 Some(Some(i64::MAX))
             );
         }
-        // 2^127 is refused, and (2^127 - 2^63) taken: the scale 2^63 does
-        // not exist, so the numerator is reached with 2^62 and an even base.
-        let top = fx_scale(62);
-        assert_eq!(exact(1 << 32, 1, 2, false, top, Rounding::Floor), None);
+    }
+
+    /// A square beside one is exact: the numerator has up to 127 bits.
+    #[test]
+    fn squares_beside_one_round_once() {
+        for s in [fx_scale(62), dec(18), fx_scale(40), dec(11)] {
+            let one = s.value.cast_signed();
+            // (1 + k / S)^2 S = S + 2 k + k^2 / S.
+            let rows: [(i64, [i64; 6]); 4] = [
+                (1, [2, 3, 2, 2, 2, 2]),
+                (-1, [-2, -1, -2, -2, -2, -2]),
+                (3, [6, 7, 6, 6, 6, 6]),
+                (-3, [-6, -5, -6, -6, -6, -6]),
+            ];
+            for (k, want) in rows {
+                for (mode, want) in MODES.into_iter().zip(want) {
+                    let got = powi(one + k, 2, true, s, mode);
+                    assert_eq!(got, Some(one + want), "(1 + {k})^2 {mode:?}");
+                    // The opposite base has the same square.
+                    let got = powi(-one - k, 2, true, s, mode);
+                    assert_eq!(got, Some(one + want), "(-1 - {k})^2 {mode:?}");
+                }
+            }
+        }
+    }
+
+    /// Beside one, a cube and an inverse square lie just above a value of
+    /// the format: within the allowance in the finest formats, where
+    /// `Floor` and `Trunc` return the value below, and outside it in the
+    /// others, where they are correctly rounded. `Ceil` and the nearest
+    /// modes are correctly rounded in both.
+    #[test]
+    fn directed_modes_beside_one() {
+        let fine = (54..=62).map(fx_scale).chain((17..=18).map(dec));
+        let coarse = (4..=49).map(fx_scale).chain((1..=14).map(dec));
+        for (outward, s) in fine.map(|s| (1, s)).chain(coarse.map(|s| (0, s))) {
+            let one = s.value.cast_signed();
+            // (1 + 1/S)^3 S = S + 3 + 3/S + ..., and
+            // (1 + 1/S)^-2 S = S - 2 + 3/S - ...
+            for (e, positive, floor) in [(3, true, one + 3), (2, false, one - 2)] {
+                let want = [
+                    floor - outward,
+                    floor + 1,
+                    floor - outward,
+                    floor,
+                    floor,
+                    floor,
+                ];
+                for (mode, want) in MODES.into_iter().zip(want) {
+                    let got = powi(one + 1, e, positive, s, mode);
+                    assert_eq!(got, Some(want), "{} {e} {positive} {mode:?}", s.value);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_powers_fit_or_not() {
+        assert_eq!(power_wide(0, 5), Some(ZERO));
+        assert_eq!(power_wide(1, u64::MAX), Some(w(0, 1)));
+        assert_eq!(power_wide(7, 1), Some(w(0, 7)));
+        assert_eq!(power_wide(7, 2), Some(w(0, 49)));
+        assert_eq!(power_wide(7, 3), Some(w(0, 343)));
+        assert_eq!(power_wide(u64::MAX, 1), Some(w(0, u64::MAX)));
+        assert_eq!(power_wide(u64::MAX, 2), Some(w(u64::MAX - 1, 1)));
+        assert_eq!(power_wide(u64::MAX, 3), None);
+        assert_eq!(power_wide(2, 127), Some(w(1 << 63, 0)));
+        assert_eq!(power_wide(2, 128), None);
+        assert_eq!(power_wide(2, 129), None);
+        assert_eq!(power_wide(2, 1 << 40), None);
+        // 3^80 and 3^81 = 2^128.4.
         assert_eq!(
-            exact((1 << 32) - 1, 1, 2, false, top, Rounding::Floor),
-            Some(None)
+            power_wide(3, 80),
+            Some(wide(147_808_829_414_345_923_316_083_210_206_383_297_601))
         );
+        assert_eq!(power_wide(3, 81), None);
+        // 2^43 cubed is 2^129: the last product overflows by one bit.
+        assert_eq!(power_wide(1 << 43, 3), None);
+        assert_eq!(power_wide((1 << 43) - 1, 3), None);
+        assert_eq!(power_wide(1 << 42, 3), Some(w(1 << 62, 0)));
+    }
+
+    #[test]
+    fn product_by_a_word() {
+        let top = w(u64::MAX, u64::MAX);
+        assert_eq!(times(top, 0), Some(ZERO));
+        assert_eq!(times(top, 1), Some(top));
+        assert_eq!(times(top, 2), None);
+        assert_eq!(times(w(0, u64::MAX), u64::MAX), Some(w(u64::MAX - 1, 1)));
+        // The carry of the low product overflows the high limb.
+        assert_eq!(times(w(1, u64::MAX), u64::MAX), None);
+        assert_eq!(times(w(1, 1), u64::MAX), Some(w(u64::MAX, u64::MAX)));
+        assert_eq!(times(w(1, 2), u64::MAX), None);
+        assert_eq!(times(w(3, 5), 7), Some(w(21, 35)));
     }
 
     #[test]

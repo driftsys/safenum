@@ -134,11 +134,12 @@ width.
 
 ## Limits
 
-- The exponentials and the logarithms exist on 64 bits, with their own kernels
-  and bounds: [The 64-bit exponentials](wide-exp.md) and
-  [The 64-bit logarithms](wide-log.md). The other mathematical functions (square
-  root, powers, trigonometry, interpolation) exist for the 32-bit types only.
-  Narrow a value, compute, and widen the result, when its range allows.
+- The exponentials, the logarithms and the powers exist on 64 bits, with their
+  own kernels and bounds: [The 64-bit exponentials](wide-exp.md),
+  [The 64-bit logarithms](wide-log.md) and [The 64-bit powers](wide-pow.md). The
+  other mathematical functions (square root, trigonometry, interpolation) exist
+  for the 32-bit types only. Narrow a value, compute, and widen the result, when
+  its range allows.
 - There is no mixed-format product or quotient (`checked_mul_to`) on 64 bits:
   rescale an operand first. There is no reciprocal, and no decimal text of a
   binary value (`display`): convert to a `Dec64` and print that.
