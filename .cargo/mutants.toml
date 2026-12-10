@@ -24,4 +24,10 @@ exclude_re = [
   "LowPass<F>::state",
   "Integrator<F>::sums",
   "Integrator<F>::with_sum",
+  # The same accessors of the 64-bit filters, compiled only under
+  # `cargo kani`.
+  "LowPass64<F>::with_state",
+  "LowPass64<F>::state",
+  "Integrator64<F>::sums",
+  "Integrator64<F>::with_sum",
 ]
