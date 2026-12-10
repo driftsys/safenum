@@ -37,7 +37,7 @@ fx64_mul                   10       62       67
 fx64_div                   10      365      377
 fx64_to_dec                11       33       38
 fx64_lerp                   8       47       56
-fx64_interp                10      461      489
+fx64_interp                10      473      502
 dec64_mul                  10      183      186
 dec64_div                   9      385      396
 dec64_div_int              10      131      310

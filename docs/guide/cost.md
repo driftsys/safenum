@@ -56,7 +56,7 @@ instruction pays more for every division.
 | Wide products and divisions | arctangent (four software divisions), powers                                                                        | 1,300 to 2,900 |
 | Four 64-bit multiplications | the 64-bit decimal product and conversion from decimal to binary                                                    | 180 to 200     |
 | A reciprocal, then the same | the quotients of the 64-bit types                                                                                   | 360 to 410     |
-| A 128-bit product, divided  | the 64-bit interpolation: shifted (binary weight), by a constant (decimal weight), by a run-time reciprocal (table) | 50, 130, 460   |
+| A 128-bit product, divided  | the 64-bit interpolation: shifted (binary weight), by a constant (decimal weight), by a run-time reciprocal (table) | 50, 130, 470   |
 
 Three points follow for the choice of a format and of an operation.
 
