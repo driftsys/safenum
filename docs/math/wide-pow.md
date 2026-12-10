@@ -282,14 +282,14 @@ Monotonicity is not claimed for these functions.
 - Unit tests in `src/pow64.rs`: every constant is recomputed by the reference
   (`tables_are_the_documented_values`, `scales_are_consistent`); the measurement
   above is asserted against the derived bound
-  (`logarithm_is_within_its_derived_bound`);
-  `exponent_is_split_into_integer_and_fraction`; the exact path with one column
-  per mode (`exact_path_rounds_once`, `squares_beside_one_round_once`) and at
-  its limits (`exact_path_limits`, `wide_powers_fit_or_not`,
-  `product_by_a_word`, `exact_powers_fit_or_not`, `exact_roots`,
-  `common_divisor_with_the_scale`); `trivial_cases`, `lowest_value`, and
-  `directed_modes_beside_one`, which pins the table above at \\( k = 1 \\) with
-  one column per mode.
+  (`logarithm_is_within_its_derived_bound`); `change_of_method`,
+  `leading_zeros_of_two_limbs`, `exponent_is_split_into_integer_and_fraction`;
+  the exact path with one column per mode (`exact_path_rounds_once`,
+  `squares_beside_one_round_once`) and at its limits (`exact_path_limits`,
+  `wide_powers_fit_or_not`, `product_by_a_word`, `exact_powers_fit_or_not`,
+  `exact_roots`, `common_divisor_with_the_scale`); `trivial_cases`,
+  `lowest_value`, and `directed_modes_beside_one`, which pins the table above at
+  \\( k = 1 \\) with one column per mode.
 - Unit test `magnitude_of_the_lowest_value` in `src/exp64.rs`: the kernel at the
   magnitude \\( 2^{63} \\).
 - Unit tests `powi_known_values` and `pow_known_values` (`src/fx64.rs`,
