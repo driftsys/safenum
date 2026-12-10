@@ -98,7 +98,8 @@ nearest mode, strictly less than one step for a directed mode.
 ## Cost
 
 The reciprocal is one 64-bit division by the raw value. The hypotenuse is two
-multiplications, one addition and the 32 fixed steps of the integer root.
+multiplications, one addition and the steps of the integer root, one per bit of
+the result (32 at most).
 
 ## Checked by
 

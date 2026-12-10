@@ -649,11 +649,25 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
     if up { q + 1 } else { q }
 }
 
+/// The highest power of four that is at most `n`, the bit the square root
+/// starts from; zero for `n = 0`. Its position is the bit length of `n`
+/// less one, rounded down to an even number.
+pub(crate) const fn sqrt_start(n: u64) -> u64 {
+    // A shift by 64, for n = 0, has no result: no bit to start from.
+    match (1u64 << 62).checked_shr(n.leading_zeros() & !1) {
+        Some(bit) => bit,
+        None => 0,
+    }
+}
+
 /// Integer square root with remainder: the largest `q` with `q * q <= n`,
 /// and `n - q * q` (which is at most `2 * q`).
 ///
-/// Digit-by-digit method: 32 iterations whatever `n`, no division and no
-/// multiplication.
+/// Digit-by-digit method, no division and no multiplication. The loop
+/// starts at the highest power of four in `n` ([`sqrt_start`]): the steps
+/// above it would subtract nothing, since their bit alone exceeds `n`. It
+/// runs once per bit of the root: half the bit length of `n`, rounded up,
+/// so 32 times at most and not at all for zero.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "q is below 2^63 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction"
@@ -661,7 +675,7 @@ const fn round_tie(n: i64, q: i64, mode: Rounding) -> i64 {
 pub(crate) const fn isqrt_rem(n: u64) -> (u64, u64) {
     let mut rem = n;
     let mut q = 0u64;
-    let mut bit = 1u64 << 62;
+    let mut bit = sqrt_start(n);
     while bit != 0 {
         let t = q + bit;
         q >>= 1;
@@ -807,6 +821,45 @@ mod tests {
             (u64::MAX, u32::MAX as u64, 2 * u32::MAX as u64),
         ] {
             assert_eq!(isqrt_rem(n), (q, rem), "{n}");
+        }
+    }
+
+    /// The loop starts at the highest power of four in the radicand, so it
+    /// runs once per bit of the root.
+    #[test]
+    fn sqrt_start_is_the_highest_power_of_four() {
+        for (n, start) in [
+            (0u64, 0u64),
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 4),
+            (15, 4),
+            (16, 16),
+            (63, 16),
+            (64, 64),
+            ((1 << 32) - 1, 1 << 30),
+            (1 << 32, 1 << 32),
+            (1 << 61, 1 << 60),
+            ((1 << 62) - 1, 1 << 60),
+            (1 << 62, 1 << 62),
+            (1 << 63, 1 << 62),
+            (u64::MAX, 1 << 62),
+        ] {
+            assert_eq!(sqrt_start(n), start, "{n}");
+        }
+        // Every bit length: the start is a power of four, at most n, and
+        // four times it is above n.
+        for k in 0..64 {
+            for n in [1u64 << k, (1 << k) | 1, ((1u128 << (k + 1)) - 1) as u64] {
+                let start = sqrt_start(n);
+                assert!(start.is_power_of_two() && start.trailing_zeros() & 1 == 0);
+                assert!(start <= n && n / 4 < start, "{n}");
+                // The steps of the loop: one per bit of the root.
+                let steps = start.trailing_zeros() / 2 + 1;
+                assert_eq!(steps, (k + 2) / 2, "{n}");
+                assert_eq!(64 - isqrt_rem(n).0.leading_zeros(), steps, "{n}");
+            }
         }
     }
 
