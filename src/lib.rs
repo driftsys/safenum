@@ -72,6 +72,7 @@ mod dec;
 mod dec64;
 mod exp;
 mod filter;
+mod filter64;
 // Kani always builds the conversions, so that its harness list does not
 // depend on a feature flag (`just kani-shard`).
 #[cfg(any(feature = "float", kani))]
@@ -83,6 +84,7 @@ mod log;
 mod pow;
 mod rounding;
 mod signal;
+mod signal64;
 mod trig;
 mod wide;
 
@@ -90,10 +92,12 @@ pub use convert::div_round;
 pub use dec::{Dec32, ParseDecError};
 pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
+pub use filter64::{Integrator64, LowPass64, MovingAverage64};
 pub use fx::{Fx32, FxDisplay};
 pub use fx64::Fx64;
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
+pub use signal64::{Linear64, SignalDef64};
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]

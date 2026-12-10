@@ -2313,3 +2313,310 @@ mod float {
         assert!(lo <= near && near <= hi);
     }
 }
+
+fn any_linear64<const D: u32>() -> crate::Linear64<D> {
+    let (factor, offset): (i64, i64) = (kani::any(), kani::any());
+    kani::assume(factor != 0);
+    match crate::Linear64::new(Dec64::from_raw(factor), Dec64::from_raw(offset)) {
+        Some(coding) => coding,
+        None => unreachable!(),
+    }
+}
+
+/// Decoding a 64-bit signal, every raw integer with every coding: no
+/// panic. With a 32-bit raw integer and a 16-bit factor: `Some` exactly
+/// when `raw * factor + offset` fits, and then that value.
+#[kani::proof]
+fn signal64_decode_exact() {
+    let _ = any_linear64::<2>().checked_decode(kani::any());
+    let (raw, factor, offset): (i32, i16, i64) = (kani::any(), kani::any(), kani::any());
+    if let Some(coding) =
+        crate::Linear64::<2>::new(Dec64::from_raw(factor as i64), Dec64::from_raw(offset))
+    {
+        let exact = (raw as i128) * (factor as i128) + offset as i128;
+        match coding.checked_decode(raw as i64) {
+            Some(v) => assert!(v.raw() as i128 == exact),
+            None => assert!(exact > i64::MAX as i128 || exact < i64::MIN as i128),
+        }
+    } else {
+        assert!(factor == 0);
+    }
+}
+
+/// Encoding on 64 bits is the rounded division of `value - offset` by the
+/// factor, for either sign of the factor, and it fits: every 8-bit value,
+/// factor and offset.
+#[kani::proof]
+fn signal64_encode_8() {
+    let (value, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let coding = crate::Linear64::<1>::new(
+        Dec64::from_raw(factor as i64),
+        Dec64::from_raw(offset as i64),
+    );
+    if let Some(coding) = coding {
+        let want = div_round(value as i64 - offset as i64, factor as i64, mode);
+        assert!(want.is_some());
+        assert!(coding.checked_encode(Dec64::from_raw(value as i64), mode) == want);
+    }
+}
+
+/// Encoding a decoded value gives the raw integer back, in every mode:
+/// every 8-bit raw integer, non-zero factor and offset.
+#[kani::proof]
+fn signal64_round_trip_8() {
+    let (raw, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    kani::assume(factor != 0);
+    let coding = crate::Linear64::<1>::new(
+        Dec64::from_raw(factor as i64),
+        Dec64::from_raw(offset as i64),
+    );
+    if let Some(coding) = coding {
+        match coding.checked_decode(raw as i64) {
+            Some(v) => assert!(coding.checked_encode(v, any_mode()) == Some(raw as i64)),
+            None => unreachable!(),
+        }
+    }
+}
+
+/// A 64-bit signal with any range and any reserved codes, every raw
+/// integer. The answer of `decode` is the one of the specification, case
+/// by case: the codes first, then the range, then the exact value or
+/// `OutOfRange` when it does not fit.
+#[kani::proof]
+fn signal64_def_total() {
+    let def = crate::SignalDef64 {
+        coding: any_linear64::<2>(),
+        raw_min: kani::any(),
+        raw_max: kani::any(),
+        not_available: kani::any(),
+        error: kani::any(),
+    };
+    let raw: i64 = kani::any();
+    let in_range = def.raw_min <= raw && raw <= def.raw_max;
+    let value = def.coding.checked_decode(raw);
+    match def.decode(raw) {
+        Signal::NotAvailable => assert!(def.not_available == Some(raw)),
+        Signal::Error => assert!(def.error == Some(raw) && def.not_available != Some(raw)),
+        Signal::Valid(v) => {
+            assert!(def.not_available != Some(raw) && def.error != Some(raw));
+            assert!(in_range && value == Some(v));
+        }
+        Signal::OutOfRange => {
+            assert!(def.not_available != Some(raw) && def.error != Some(raw));
+            assert!(!in_range || value.is_none());
+        }
+    }
+}
+
+/// A 64-bit value is encoded exactly when the rounded raw integer reads
+/// back as a value: any range and any reserved codes, every 8-bit value,
+/// factor and offset.
+#[kani::proof]
+fn signal64_def_encode_8() {
+    let (value, factor, offset): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let coding = crate::Linear64::<1>::new(
+        Dec64::from_raw(factor as i64),
+        Dec64::from_raw(offset as i64),
+    );
+    if let Some(coding) = coding {
+        let def = crate::SignalDef64 {
+            coding,
+            raw_min: kani::any(),
+            raw_max: kani::any(),
+            not_available: kani::any(),
+            error: kani::any(),
+        };
+        let (x, mode) = (Dec64::from_raw(value as i64), any_mode());
+        let Some(sent) = def.coding.checked_encode(x, mode) else {
+            unreachable!()
+        };
+        match def.checked_encode(x, mode) {
+            Some(q) => assert!(q == sent && def.decode(q).is_valid()),
+            None => assert!(!def.decode(sent).is_valid()),
+        }
+    }
+}
+
+/// The 64-bit low-pass filter, from any state it can be in, for the shifts
+/// 0, 1, 31 and 62 (a symbolic shift takes a quarter of an hour): with
+/// every sample and the state between two bounds, the output and the next
+/// state stay between them. By induction the output never leaves the range
+/// of the initial value and of the samples, and the state never leaves 126
+/// bits.
+#[kani::proof]
+fn low_pass64_stays_between_its_inputs() {
+    let shift: u32 = match kani::any::<u8>() % 4 {
+        0 => 0,
+        1 => 1,
+        2 => 31,
+        _ => 62,
+    };
+    let (lo, hi, x): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    kani::assume(lo <= x && x <= hi);
+    let state: i128 = kani::any();
+    kani::assume((lo as i128) << shift <= state && state <= (hi as i128) << shift);
+    let mut filter = crate::LowPass64::<32>::with_state(state, shift, any_mode());
+    let before = filter.value().raw();
+    assert!(lo <= before && before <= hi);
+    let y = filter.update(Fx64::from_raw(x)).raw();
+    assert!(lo <= y && y <= hi);
+    assert!((lo as i128) << shift <= filter.state() && filter.state() <= (hi as i128) << shift);
+}
+
+/// The 64-bit low-pass filter under a constant input, for the shifts 0, 1,
+/// 4 and 62: the distance of the state to the input never grows nor
+/// changes side, it shrinks whenever the output is not yet the input, and
+/// an output equal to the input stays.
+#[kani::proof]
+fn low_pass64_approaches_a_constant_input() {
+    let shift: u32 = match kani::any::<u8>() % 4 {
+        0 => 0,
+        1 => 1,
+        2 => 4,
+        _ => 62,
+    };
+    let (y0, x): (i64, i64) = (kani::any(), kani::any());
+    let (lo, hi) = (if y0 < x { y0 } else { x }, if y0 < x { x } else { y0 });
+    let state: i128 = kani::any();
+    kani::assume((lo as i128) << shift <= state && state <= (hi as i128) << shift);
+    let target = (x as i128) << shift;
+    let mut filter = crate::LowPass64::<32>::with_state(state, shift, any_mode());
+    let before = filter.value().raw();
+    let after = filter.update(Fx64::from_raw(x)).raw();
+    let (e0, e1) = (state - target, filter.state() - target);
+    if before == x {
+        assert!(e1 == e0 && after == x);
+    } else if e0 > 0 {
+        assert!(0 <= e1 && e1 < e0 && x <= after && after <= before);
+    } else {
+        assert!(e0 < e1 && e1 <= 0 && before <= after && after <= x);
+    }
+}
+
+/// Building and resetting the 64-bit low-pass filter, for every shift,
+/// value and mode: refused exactly above a shift of 62; the output is the
+/// value given, and the state is that value times `2^shift`, the base case
+/// of the two proofs above.
+#[kani::proof]
+fn low_pass64_new_total() {
+    let (shift, y0, y1): (u32, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let Some(mut filter) = crate::LowPass64::<32>::new(shift, Fx64::from_raw(y0), any_mode())
+    else {
+        assert!(shift > 62);
+        return;
+    };
+    assert!(shift <= 62);
+    assert!(filter.state() == (y0 as i128) << shift && filter.value().raw() == y0);
+    filter.reset(Fx64::from_raw(y1));
+    assert!(filter.state() == (y1 as i128) << shift && filter.value().raw() == y1);
+}
+
+/// The 64-bit moving average over three samples, for five samples: before
+/// the window is full it is the mean of what was received, then the mean
+/// of the last three, rounded as the mode defines.
+#[kani::proof]
+#[kani::unwind(6)]
+fn moving_average64_window_3() {
+    let xs: [i16; 5] = kani::any();
+    let far: i64 = if kani::any() { 0 } else { 1 << 40 };
+    let mode = any_mode();
+    let mut mean = crate::MovingAverage64::<32, 3>::new();
+    assert!(mean.value(mode).is_none());
+    let mut k = 0;
+    while k < 5 {
+        mean.update(Fx64::from_raw(xs[k] as i64 + far));
+        k += 1;
+        let (count, sum) = match k {
+            1 => (1i128, xs[0] as i128),
+            2 => (2, xs[0] as i128 + xs[1] as i128),
+            _ => (3, xs[k - 3] as i128 + xs[k - 2] as i128 + xs[k - 1] as i128),
+        };
+        assert!(mean.len() as i128 == count);
+        let Some(q) = mean.value(mode) else {
+            unreachable!()
+        };
+        assert!(is_rounded_wide(
+            sum + count * far as i128,
+            count,
+            mode,
+            q.raw() as i128
+        ));
+    }
+}
+
+/// The 64-bit integrator with limits of any value, for the step one: from
+/// any sum it can hold and for any sample, the sum stays within its limits
+/// and the value read is the sum, within the limits given.
+#[kani::proof]
+fn integrator64_within_limits() {
+    let (min, max, x): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    kani::assume(min <= 0 && 0 <= max);
+    let (min, max) = (Fx64::<32>::from_raw(min), Fx64::<32>::from_raw(max));
+    let Some(integral) = crate::Integrator64::new(Fx64::<0>::from_raw(1), min, max) else {
+        assert!(min.raw() == 0 && max.raw() == 0);
+        return;
+    };
+    let (zero, lo, hi) = integral.sums();
+    assert!(zero == 0 && lo == min.raw() as i128 && hi == max.raw() as i128 && lo < hi);
+    let sum: i128 = kani::any();
+    kani::assume(lo <= sum && sum <= hi);
+    let mut integral = integral.with_sum(sum);
+    integral.saturating_update(Fx64::from_raw(x));
+    let (sum, _, _) = integral.sums();
+    assert!(lo <= sum && sum <= hi);
+    assert!(integral.value(any_mode()).raw() as i128 == sum);
+}
+
+/// The 64-bit integrator on small operands, for the steps 1/1024, 0.75 and
+/// 1: 8-bit limits, any sum it can hold and any 8-bit sample. The limits
+/// of the sum are the extreme sums inside the limits given, the sum stays
+/// within them, and the value read is the product of the sum and of the
+/// step, rounded as the mode defines and within the limits given.
+#[kani::proof]
+fn integrator64_small() {
+    let (min, max, x): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    kani::assume(min <= 0 && 0 <= max);
+    let (min, max) = (
+        Fx64::<32>::from_raw(min as i64),
+        Fx64::<32>::from_raw(max as i64),
+    );
+    let (built, step, bits) = match kani::any::<u8>() % 3 {
+        0 => (
+            crate::Integrator64::new(Fx64::<10>::from_raw(1), min, max),
+            1i128,
+            10u32,
+        ),
+        1 => (
+            crate::Integrator64::new(Fx64::<2>::from_raw(3), min, max),
+            3,
+            2,
+        ),
+        _ => (
+            crate::Integrator64::new(Fx64::<0>::from_raw(1), min, max),
+            1,
+            0,
+        ),
+    };
+    let (low, high) = ((min.raw() as i128) << bits, (max.raw() as i128) << bits);
+    // Refused exactly when no whole step fits on either side.
+    let room = high >= step || low <= -step;
+    let Some(integral) = built else {
+        assert!(!room);
+        return;
+    };
+    let (zero, lo, hi) = integral.sums();
+    assert!(room && zero == 0 && lo <= 0 && 0 <= hi && lo < hi);
+    assert!(lo * step >= low && (lo - 1) * step < low);
+    assert!(hi * step <= high && (hi + 1) * step > high);
+    let sum: i128 = kani::any();
+    kani::assume(lo <= sum && sum <= hi);
+    let mut integral = integral.with_sum(sum);
+    integral.saturating_update(Fx64::from_raw(x as i64));
+    let (sum, _, _) = integral.sums();
+    assert!(lo <= sum && sum <= hi);
+    let mode = any_mode();
+    let y = integral.value(mode).raw();
+    assert!(min.raw() <= y && y <= max.raw());
+    assert!(is_rounded_wide(sum * step, 1i128 << bits, mode, y as i128));
+}

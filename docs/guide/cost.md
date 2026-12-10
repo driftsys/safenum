@@ -44,18 +44,20 @@ instruction pays more for every division.
 
 ## Reading the table
 
-| Kind of cost                | Operations                                                                             | Instructions   |
-| --------------------------- | -------------------------------------------------------------------------------------- | -------------- |
-| Additions and comparisons   | sums, differences, signal decoding, the update of a filter                             | about 10       |
-| One multiplication, a shift | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product | 10 to 60       |
-| A hardware 32-bit division  | division by an integer, the reading of a moving average                                | 20 to 40       |
-| Two 64-bit multiplications  | decimal product, decimal to binary                                                     | 60 to 70       |
-| A software 64-bit division  | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
-| A loop of 32 steps          | square root, hypotenuse                                                                | about 580      |
-| Wide products               | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
-| Wide products and divisions | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
-| Four 64-bit multiplications | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
-| A reciprocal, then the same | the quotients of the 64-bit types                                                      | 360 to 410     |
+| Kind of cost                              | Operations                                                                             | Instructions   |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- | -------------- |
+| Additions and comparisons                 | sums, differences, signal decoding, the update of a filter                             | about 10       |
+| One multiplication, a shift               | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product | 10 to 60       |
+| A hardware 32-bit division                | division by an integer, the reading of a moving average                                | 20 to 40       |
+| Two 64-bit multiplications                | decimal product, decimal to binary                                                     | 60 to 70       |
+| A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                             | 100 to 250     |
+| A loop of 32 steps                        | square root, hypotenuse                                                                | about 580      |
+| Wide products                             | exponentials, logarithms, sine and cosine                                              | 300 to 800     |
+| Wide products and divisions               | arctangent (four software divisions), powers                                           | 1,300 to 2,900 |
+| Four 64-bit multiplications               | the 64-bit decimal product and conversion from decimal to binary                       | 180 to 200     |
+| A reciprocal, then the same               | the quotients of the 64-bit types                                                      | 360 to 410     |
+| Sums and shifts on 128 bits               | the 64-bit signal decoding, low-pass filter and integrator                             | 30 to 40       |
+| A reciprocal, then a division of 128 bits | the 64-bit signal encoding; the reading of the 64-bit moving average                   | 90 to 290      |
 
 Three points follow for the choice of a format and of an operation.
 
