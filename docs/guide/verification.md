@@ -165,6 +165,34 @@ such as Miri was not retained for this: it executes the tests about a hundred
 times slower, which leaves a fraction of the suite, and its own purpose,
 undefined behaviour in `unsafe` code, has no object here.
 
+## Coverage
+
+`just coverage` runs the whole test suite under `cargo llvm-cov` and reports the
+lines of library code that no test executes. On the code of this release every
+function is entered, and about thirty lines of library code are not run.
+`checks/coverage/uncovered.txt` lists them, by file and text, and
+`just coverage-check` fails in CI when the list changes: a new line that no test
+runs is either covered or recorded with its reason.
+
+Every line recorded today is of one kind: the fallback of a guard that replaced
+a possible panic.
+
+| Text of the line                                         | What it is                                                                                                           |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
+| `None => 0,`, `None => None,`, `None => Self(0),`        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
+| `}` in `src/filter.rs`                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
+
+These branches exist so that the compiled code holds no panic
+([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
+can. The comment at each one says why, and the Kani harnesses that end in
+`_total` run the same functions on every input without reaching an assertion in
+them.
+
+The figure is line coverage. Branch coverage needs a nightly compiler and is not
+measured; the mutation testing above is the stronger statement about branches,
+since it requires that changing each condition changes a test result.
+
 ## What is outside the claims
 
 - The range check on `D` and `F` happens when code is generated. `cargo build`
