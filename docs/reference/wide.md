@@ -158,3 +158,8 @@ and interpolation exist for the 32-bit types only.
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of
   `src/log64.rs`; oracle tests `log64_*`; grid test `grid_log64`; exhaustive
   test `log64_small_arguments`.
+- Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
+  fits 32 bits, in four formats of each type: the two results are at most one
+  step apart, since both are faithful to the same value and neither is correctly
+  rounded; where the 32-bit result leaves its range the 64-bit one is at that
+  end or beyond).

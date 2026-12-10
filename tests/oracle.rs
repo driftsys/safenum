@@ -1981,6 +1981,71 @@ macro_rules! exp64 {
         }
     };
 }
+/// An exponent that fits 32 bits: any, or one near the arguments whose
+/// exponential is in the range of the 32-bit format.
+fn narrow_exp_arg(den: u64) -> impl Strategy<Value = i32> {
+    let span = (24 * den as i64).min(i32::MAX as i64) as i32;
+    prop_oneof![raw(), -span..=span, -70_000i32..70_000]
+}
+
+/// A value that fits 32 bits, through both widths. The functions are
+/// faithful, not correctly rounded, so the two results are not always the
+/// same integer: both are faithful to the same true value, so they are at
+/// most one step apart (the 64-bit one has the smaller allowance). Where the
+/// 32-bit result leaves its range, at either end, the 64-bit one is at that
+/// end or beyond.
+macro_rules! explog64_narrow {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            fn same(n: Option<i32>, w: Option<i64>) -> Result<(), String> {
+                match (n, w) {
+                    (Some(n), Some(w)) if (w - n as i64).abs() <= 1 => Ok(()),
+                    (None, Some(w)) if w >= i32::MAX as i64 - 1 || w <= i32::MIN as i64 + 1 => Ok(()),
+                    (None, None) => Ok(()),
+                    _ => Err(format!("32 bits: {n:?}, 64 bits: {w:?}")),
+                }
+            }
+            proptest! {
+                #[test]
+                fn fx(r in narrow_exp_arg(1 << $f), p in raw(), m in mode()) {
+                    let (n, w) = (Fx32::<$f>::from_raw(r), Fx64::<$f>::from_raw(r as i64));
+                    let raw = |x: Fx32<$f>| x.raw();
+                    let wide = |x: Fx64<$f>| x.raw();
+                    prop_assert_eq!(same(n.checked_exp(m).map(raw), w.checked_exp(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp2(m).map(raw), w.checked_exp2(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp10(m).map(raw), w.checked_exp10(m).map(wide)), Ok(()));
+                    for r in [r, p] {
+                        let (n, w) = (Fx32::<$f>::from_raw(r), Fx64::<$f>::from_raw(r as i64));
+                        prop_assert_eq!(same(n.checked_ln(m).map(raw), w.checked_ln(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log2(m).map(raw), w.checked_log2(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log10(m).map(raw), w.checked_log10(m).map(wide)), Ok(()));
+                    }
+                }
+
+                #[test]
+                fn dec(r in narrow_exp_arg(10u64.pow($d)), p in raw(), m in mode()) {
+                    let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                    let raw = |x: Dec32<$d>| x.raw();
+                    let wide = |x: Dec64<$d>| x.raw();
+                    prop_assert_eq!(same(n.checked_exp(m).map(raw), w.checked_exp(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp2(m).map(raw), w.checked_exp2(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp10(m).map(raw), w.checked_exp10(m).map(wide)), Ok(()));
+                    for r in [r, p] {
+                        let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                        prop_assert_eq!(same(n.checked_ln(m).map(raw), w.checked_ln(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log2(m).map(raw), w.checked_log2(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log10(m).map(raw), w.checked_log10(m).map(wide)), Ok(()));
+                    }
+                }
+            }
+        }
+    };
+}
+explog64_narrow!(explog64_narrow_dec2_fx24, 2, 24);
+explog64_narrow!(explog64_narrow_dec0_fx0, 0, 0);
+explog64_narrow!(explog64_narrow_dec9_fx30, 9, 30);
+explog64_narrow!(explog64_narrow_dec4_fx16, 4, 16);
 exp64!(exp64_dec2_fx24, 2, 24);
 exp64!(exp64_dec0_fx0, 0, 0);
 exp64!(exp64_dec18_fx62, 18, 62);
