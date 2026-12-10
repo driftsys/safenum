@@ -166,6 +166,7 @@ operations! {
     fx64_mul: |a, b| F64::from_raw(wide(a, b)).checked_mul(F64::from_raw(wide(b, a)), MODE);
     fx64_div: |a, b| F64::from_raw(wide(a, b)).checked_div(F64::from_raw(wide(b, a)), MODE);
     fx64_to_dec: |a, b| F64::from_raw(wide(a, b)).checked_to_dec::<4>(MODE);
+    fx64_display: |a, b| F64::from_raw(wide(a, b)).display::<4>(MODE).scaled();
 
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);

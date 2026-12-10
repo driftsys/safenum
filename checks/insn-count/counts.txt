@@ -35,7 +35,8 @@ dec32_atan2                10     1348     1829
 add64                       6       11       11
 fx64_mul                   11       62       67
 fx64_div                   10      356      368
-fx64_to_dec                10       33       38
+fx64_to_dec                 9       33       38
+fx64_display               10       39       44
 dec64_mul                  10      183      186
 dec64_div                  10      372      383
 dec64_div_int              11      130      309

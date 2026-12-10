@@ -155,6 +155,26 @@ assert_eq!(big.checked_to_dec::<9>(Rounding::Floor), None);
 assert_eq!(big.display::<9>(Rounding::Floor).to_string(), "1000.000000000");
 ```
 
+`Fx64::display` is the same on 64 bits, with up to eighteen digits. There the
+rounded integer is kept on 128 bits: \\( \lvert r \cdot 10^{18} \rvert \le
+2^{63} \cdot 10^{18} \lt 2^{123} \\), within the range of the wide shift.
+Writing it splits the magnitude by \\( 10^D \\) with the exact reciprocal
+division of [the division page](division.md); the integer part is at most \\(
+2^{63} \\) and the fraction is below \\( 10^D \\), so each is written from 64
+bits. A value that fits 32 bits has the same rounded integer on both widths,
+hence the same text.
+
+```rust
+use safenum::{Fx64, Rounding};
+
+let x = Fx64::<32>::from_raw(1_431_655_765); // 0.33333333325572...
+assert_eq!(x.display::<12>(Rounding::Floor).to_string(), "0.333333333255");
+// Beyond what Dec64<18> holds, still printed.
+let ten = Fx64::<0>::from_raw(10);
+assert_eq!(ten.checked_to_dec::<18>(Rounding::Floor), None);
+assert_eq!(ten.display::<18>(Rounding::Floor).to_string(), "10.000000000000000000");
+```
+
 ## Summary
 
 | Direction        | Raw computation                  | Error, directed     | Error, nearest                         | Exact when                    | Can leave the range                                   |

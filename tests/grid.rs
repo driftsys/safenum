@@ -2641,6 +2641,82 @@ fn conv64_chk<const D: u32, const F: u32>() {
     }
 }
 
+/// The decimal text of a 64-bit binary value: the exact value rounded once
+/// to DIGITS digits, written as an integer with a point DIGITS from the end.
+fn fx64_display_chk<const DIGITS: u32, const F: u32>() {
+    let g = grid64(0xD15 + (DIGITS * 64 + F) as u64);
+    for m in MODES {
+        for &r in &g {
+            let shown = Fx64::<F>::from_raw(r).display::<DIGITS>(m);
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            assert_eq!(shown.scaled(), exact, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            let mag = exact.unsigned_abs();
+            let sign = if exact < 0 { "-" } else { "" };
+            let ten = 10u128.pow(DIGITS);
+            let want = if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                let frac = format!("{:018}", mag % ten);
+                let frac = &frac[18 - DIGITS as usize..];
+                format!("{sign}{}.{frac}", mag / ten)
+            };
+            assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            if DIGITS >= F {
+                // Exact: the text holds the value itself.
+                assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
+            }
+            // The text of the 32-bit type, where both exist.
+            if let (true, Ok(n)) = (F <= 30 && DIGITS <= 9, i32::try_from(r)) {
+                assert_eq!(
+                    fx32_text::<DIGITS, F>(n, m),
+                    want,
+                    "F={F} DIGITS={DIGITS} {r}"
+                );
+            }
+        }
+    }
+}
+
+/// `Fx32::display` for a format the 32-bit type has; never called otherwise.
+fn fx32_text<const DIGITS: u32, const F: u32>(r: i32, m: Rounding) -> String {
+    match (F, DIGITS) {
+        (0, 0) => Fx32::<0>::from_raw(r).display::<0>(m).to_string(),
+        (0, 9) => Fx32::<0>::from_raw(r).display::<9>(m).to_string(),
+        (1, 0) => Fx32::<1>::from_raw(r).display::<0>(m).to_string(),
+        (16, 4) => Fx32::<16>::from_raw(r).display::<4>(m).to_string(),
+        (30, 9) => Fx32::<30>::from_raw(r).display::<9>(m).to_string(),
+        (30, 0) => Fx32::<30>::from_raw(r).display::<0>(m).to_string(),
+        _ => {
+            // Every other pair: the definition, which `grid_fx_display` holds
+            // the 32-bit text to.
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            let (mag, sign) = (exact.unsigned_abs(), if exact < 0 { "-" } else { "" });
+            let ten = 10u128.pow(DIGITS);
+            if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                format!("{sign}{}.{:0w$}", mag / ten, mag % ten, w = DIGITS as usize)
+            }
+        }
+    }
+}
+
+/// Every `DIGITS` with every `F`: 19 by 63 pairs.
+#[test]
+fn grid_fx64_display() {
+    cross2!(
+        fx64_display_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+}
+
 /// Every `F` of `Fx64`.
 #[test]
 fn grid_fx64() {

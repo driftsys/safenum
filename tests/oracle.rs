@@ -1858,6 +1858,69 @@ macro_rules! conv64 {
     };
 }
 
+/// The decimal text of a 64-bit binary value: the exact value rounded once,
+/// its text, and the text of `Fx32::display` when the value fits 32 bits.
+macro_rules! fx64_display {
+    ($name:ident, $f:literal, $digits:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw64(), m in mode()) {
+                let shown = Fx64::<$f>::from_raw(r).display::<$digits>(m);
+                let want = round64((r as i128) * 10i128.pow($digits), 1i128 << $f, m);
+                prop_assert_eq!(shown.scaled(), want);
+                // Independent check of the text: without the point it is
+                // the rounded integer, and the point sits DIGITS from the end.
+                let text = shown.to_string();
+                let digits: String = text.chars().filter(|c| *c != '.').collect();
+                prop_assert_eq!(digits.parse::<i128>().ok(), Some(want));
+                match text.find('.') {
+                    Some(i) => {
+                        prop_assert_eq!(text.len() - i - 1, $digits as usize);
+                        prop_assert!(i > usize::from(want < 0), "an integer digit precedes the point");
+                    }
+                    None => prop_assert_eq!($digits, 0),
+                }
+                prop_assert_eq!(text.starts_with('-'), want < 0);
+                // Reading the text as a decimal gives the same number.
+                if let Ok(back) = text.parse::<Dec64<$digits>>() {
+                    prop_assert_eq!(back.raw() as i128, want);
+                } else {
+                    prop_assert!(fit64(want).is_none());
+                }
+            }
+        }
+    };
+}
+
+/// A value that fits 32 bits: the text of `Fx32::display`.
+macro_rules! fx64_display_narrow {
+    ($name:ident, $f:literal, $digits:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw(), m in mode()) {
+                let narrow = Fx32::<$f>::from_raw(r);
+                let wide = narrow.to_fx64().display::<$digits>(m);
+                prop_assert_eq!(wide.scaled(), narrow.display::<$digits>(m).scaled() as i128);
+                prop_assert_eq!(wide.to_string(), narrow.display::<$digits>(m).to_string());
+            }
+        }
+    };
+}
+
+fx64_display!(fx64_display_32_12, 32u32, 12u32);
+fx64_display!(fx64_display_62_18, 62u32, 18u32);
+fx64_display!(fx64_display_62_0, 62u32, 0u32);
+fx64_display!(fx64_display_0_0, 0u32, 0u32);
+fx64_display!(fx64_display_0_18, 0u32, 18u32);
+fx64_display!(fx64_display_1_0, 1u32, 0u32);
+fx64_display!(fx64_display_16_16, 16u32, 16u32);
+fx64_display!(fx64_display_48_9, 48u32, 9u32);
+fx64_display!(fx64_display_3_1, 3u32, 1u32);
+fx64_display_narrow!(fx64_display_narrow_16_4, 16u32, 4u32);
+fx64_display_narrow!(fx64_display_narrow_30_9, 30u32, 9u32);
+fx64_display_narrow!(fx64_display_narrow_0_9, 0u32, 9u32);
+fx64_display_narrow!(fx64_display_narrow_24_0, 24u32, 0u32);
+
 conv64!(conv64_0_0, 0u32, 0u32);
 conv64!(conv64_2_32, 2u32, 32u32);
 conv64!(conv64_18_62, 18u32, 62u32);

@@ -48,11 +48,23 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 ## Fx64 only
 
-| Function                       | Result                                                                                  |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                    |
-| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                    |
-| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30` |
+| Function                       | Result                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                        |
+| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                        |
+| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30`     |
+| `display::<DIGITS>(mode)`      | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay64<DIGITS>` that implements `Display` |
+
+`display` is the 64-bit form of [`Fx32::display`](fx.md): the value rounded once
+to `DIGITS` decimal digits (`DIGITS <= 18`, checked at compile time), written
+with the sign, the integer part and exactly `DIGITS` fractional digits. A value
+that rounds to zero is written without a sign, and the formatter flags are
+ignored. The rounded value is held on 128 bits (`scaled()` returns it, at most
+`2^63 * 10^DIGITS` in magnitude), so the function cannot fail, where
+`checked_to_dec` returns `None` once the decimal leaves `i64`. The text is exact
+when `DIGITS >= F`. A value that fits 32 bits gives the text of `Fx32::display`.
+Writing the text divides the magnitude once by `10^DIGITS`, with a reciprocal
+prepared when the program is compiled.
 
 ## On the 32-bit types
 
@@ -61,9 +73,8 @@ exact, never fails.
 
 ## Not provided
 
-Mixed-format products and quotients, the reciprocal, the decimal text of a
-binary value (`display`), the mathematical functions and interpolation exist for
-the 32-bit types only.
+Mixed-format products and quotients, the reciprocal, the mathematical functions
+and interpolation exist for the 32-bit types only.
 
 ## Checked by
 
@@ -80,7 +91,10 @@ the 32-bit types only.
   saturating forms agree), `wide_mul_div_small` (products and quotients of both
   types on 8-bit raw values, against the definition), `wide_conversions_small`
   (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
-  to four bytes: no panic, and the value or the error of `Dec32`).
+  to four bytes: no panic, and the value or the error of `Dec32`),
+  `fx64_display_bound` (`display`: every `i64` without a dropped bit and with no
+  digit, against the exact value; 16-bit raw values against the definition of
+  each mode).
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit
@@ -94,7 +108,8 @@ the 32-bit types only.
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
-  `parse_grammar`, `parse_reads_back_display`).
+  `parse_grammar`, `parse_reads_back_display`; `display_rounds_once` with one
+  column per mode and `display_is_the_32_bit_text` for the binary).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
