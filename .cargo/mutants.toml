@@ -24,4 +24,16 @@ exclude_re = [
   "LowPass<F>::state",
   "Integrator<F>::sums",
   "Integrator<F>::with_sum",
+  # Equivalent: the count of fives stripped from the denominator is capped
+  # at that of the scale only to bound the loop. Stripping more moves the
+  # same factor from `rest^e` to the power of five: the fraction is the same.
+  "pow64.rs.* replace -= with \\+= in exact",
+  "pow64.rs.* replace -= with /= in exact",
+  # Equivalent: the two limbs of a 128-bit value have no bit in common.
+  "pow64.rs.* replace \\| with \\^ in exact",
+  # Equivalent: `a == scale` has returned above, so `<` and `<=` agree.
+  "pow64.rs:\\d+:25: replace < with <= in log2_ratio",
+  # Equivalent: at a shift of exactly 128 both branches return the low
+  # 128 bits unchanged (a shift by zero, plus a term shifted out).
+  "pow64.rs:\\d+:21: replace > with >= in exponent",
 ]

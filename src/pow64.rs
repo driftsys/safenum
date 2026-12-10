@@ -813,6 +813,34 @@ mod tests {
     }
 
     #[test]
+    fn leading_zeros_of_two_limbs() {
+        assert_eq!(leading_zeros(ZERO), 128);
+        assert_eq!(leading_zeros(w(0, 1)), 127);
+        assert_eq!(leading_zeros(w(0, 1 << 63)), 64);
+        assert_eq!(leading_zeros(w(1, 0)), 63);
+        assert_eq!(leading_zeros(w(1, u64::MAX)), 63);
+        assert_eq!(leading_zeros(w(1 << 63, 0)), 0);
+    }
+
+    /// The series beside one is taken strictly below the distance
+    /// `scale / 2^14`, and the tables from it on.
+    #[test]
+    fn change_of_method() {
+        for s in [fx_scale(32), fx_scale(62), dec(9), dec(18)] {
+            let edge = s.value >> 14;
+            for a in [s.value + edge, s.value - edge] {
+                assert_eq!(log2_ratio(a, s), away_from_one(a, s));
+                // The two methods differ there, within the bound.
+                let below = a < s.value;
+                assert_ne!(away_from_one(a, s), beside_one(edge, below, s));
+            }
+            for (a, below) in [(s.value + edge - 1, false), (s.value - edge + 1, true)] {
+                assert_eq!(log2_ratio(a, s), beside_one(edge - 1, below, s));
+            }
+        }
+    }
+
+    #[test]
     fn logarithm_of_the_scale_is_zero() {
         for (name, s) in scales() {
             assert_eq!(log2_ratio(s.value, s), (false, ZERO, 128), "{name}");
