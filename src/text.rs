@@ -218,13 +218,17 @@ impl<const D: u32> Dec32<D> {
     }
 }
 
-/// Why [`Dec32::parse`] or [`Dec64::parse`](crate::Dec64::parse) rejected a text.
+/// Why a text was rejected by [`Dec32::parse`],
+/// [`Dec64::parse`](crate::Dec64::parse), [`Fx32::parse`](crate::Fx32::parse)
+/// or [`Fx64::parse`](crate::Fx64::parse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParseDecError {
     /// Not of the form `-?digits(.digits)?`.
     Invalid,
-    /// More fractional digits than the format holds; parsing never rounds.
+    /// More fractional digits than the format holds; parsing a decimal
+    /// type never rounds. The binary types round with a mode and do not
+    /// return this.
     TooManyDigits,
     /// Well formed, but outside the range of the format.
     OutOfRange,

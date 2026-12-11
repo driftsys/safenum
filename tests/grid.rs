@@ -20,7 +20,8 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
+    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
+    check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec,
     powi_spec,
 };
 use safenum::{
@@ -824,6 +825,114 @@ fn flags_chk<T: std::fmt::Display>(x: &T, plain: &str, negative: bool, digits: u
     };
     assert_eq!(format!("{x:.p$}"), longer, "{at}");
     assert_eq!(format!("{x:>w$.p$}"), format!("{longer:>w$}"), "{at}");
+}
+
+/// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
+/// has `f` decimal digits, found one at a time. Written here a second
+/// time, apart from the oracle's.
+fn binary_text(raw: i128, f: u32) -> String {
+    let (mag, mut text) = (raw.unsigned_abs(), String::new());
+    if raw < 0 {
+        text.push('-');
+    }
+    text.push_str(&(mag >> f).to_string());
+    let mut rem = mag & ((1u128 << f) - 1);
+    for i in 0..f {
+        if i == 0 {
+            text.push('.');
+        }
+        rem *= 10;
+        text.push_str(&(rem >> f).to_string());
+        rem &= (1u128 << f) - 1;
+    }
+    text
+}
+
+/// Decimal text into `Fx32<F>`: the exact text of a value is read back in
+/// every mode; the text of a decimal with `D` digits gives the rounded
+/// quotient of the definition; a tie written out exactly goes where the
+/// mode sends a half.
+fn fx_parse_chk<const F: u32>() {
+    let s = singles(F as u64 * 131 + 7);
+    for (k, &r) in s.iter().enumerate() {
+        let x = Fx32::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        // A decimal with D digits, as Dec32 writes it.
+        let d = (k % 10) as u32;
+        let text = disp(r, d);
+        for m in MODES {
+            assert_eq!(Fx32::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx32::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            let want = rnd(r as i128 * p2(F), p10(d), m);
+            assert_eq!(
+                Fx32::<F>::parse(&text, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} D={d} {text} {m:?}"
+            );
+        }
+    }
+}
+#[test]
+fn grid_fx_parse() {
+    each!(
+        fx_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// The same for `Fx64<F>`, with the decimal written by `Dec64`.
+fn fx64_parse_chk<const F: u32>() {
+    let g = grid64(0x64A0 + F as u64);
+    for (k, &r) in g.iter().enumerate() {
+        let x = Fx64::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        let d = (k % 19) as u32;
+        let text = Dec64::<18>::from_raw(r).to_string();
+        // Keep D digits of the 18: the same digits read as a shorter decimal.
+        let text = &text[..text.len() - (18 - d as usize) - usize::from(d == 0)];
+        let digits: String = text.chars().filter(|c| *c != '.').collect();
+        let num: i128 = digits.parse().expect("an integer");
+        for m in MODES {
+            assert_eq!(Fx64::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx64::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits64(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            // |num| < 10^(1 + d) here and F <= 62: the product fits i128.
+            let want = rnd(num << F, p10(d), m);
+            let negative_zero = num == 0 && text.starts_with('-');
+            if !negative_zero {
+                assert_eq!(
+                    Fx64::<F>::parse(text, m).ok().map(|v| v.raw() as i128),
+                    fits64(want).then_some(want),
+                    "F={F} D={d} {text} {m:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn grid_fx64_parse() {
+    each!(
+        fx64_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
 }
 
 #[test]
@@ -2729,6 +2838,295 @@ fn grid_conv64() {
     );
 }
 
+/// Arguments for the 64-bit exponentials of a format with scale `den`:
+/// small values, every integer and its neighbours, and a sample of the
+/// window in which the result is neither zero nor out of range.
+fn exp_args64(base: Base, den: u64, seed: u64) -> Vec<i64> {
+    let mut v: Vec<i64> = small_grid().into_iter().map(i64::from).collect();
+    v.extend([i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX]);
+    for k in -140i128..=70 {
+        for o in [-1, 0, 1] {
+            if let Ok(x) = i64::try_from(k * den as i128 + o) {
+                v.push(x);
+            }
+        }
+    }
+    let (lo, hi) = exp_window_wide(base, den);
+    let span = (hi as i128 - lo as i128) as u128 + 1;
+    let mut r = Rng(seed | 1);
+    for _ in 0..120 {
+        v.push((lo as i128 + (r.next() as u128 % span) as i128) as i64);
+        v.push(r.i64());
+    }
+    v.extend([lo, hi]);
+    v
+}
+
+/// The six results for one argument, checked against the contract and
+/// against each other.
+fn exp_results_chk64(what: &str, y: &big::Big, call: impl Fn(Rounding) -> Option<i64>) {
+    for m in MODES {
+        if let Err(e) = check_exp_wide(call(m), y, m) {
+            panic!("{what} {m:?}: {e}");
+        }
+    }
+    assert_eq!(
+        call(Trunc),
+        call(Floor),
+        "{what}: a positive value truncates down"
+    );
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+    }
+}
+
+fn fx_exp_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for base in BASES {
+        for raw in exp_args64(base, den, F as u64 * 977 + base as u64) {
+            let y = exp_ref_wide(base, raw, den);
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| match base {
+                Base::Two => x.checked_exp2(m).map(|r| r.raw()),
+                Base::E => x.checked_exp(m).map(|r| r.raw()),
+                Base::Ten => x.checked_exp10(m).map(|r| r.raw()),
+            };
+            exp_results_chk64(&format!("Fx64<{F}> {base:?} {raw}"), &y, call);
+            // Exact points: every mode returns the value itself.
+            let n = raw >> F;
+            let exact = match base {
+                _ if raw != n << F => None,
+                Base::Two if (0..=62).contains(&(n + F as i64)) => Some(1i128 << (n + F as i64)),
+                Base::E if raw == 0 => Some(1 << F),
+                Base::Ten if (0..=18).contains(&n) => Some(10i128.pow(n as u32) << F),
+                _ => None,
+            };
+            if let Some(v) = exact.filter(|&v| v <= i64::MAX as i128) {
+                for m in MODES {
+                    assert_eq!(call(m), Some(v as i64), "Fx64<{F}> {base:?} {raw} {m:?}");
+                }
+            }
+        }
+    }
+}
+
+fn dec_exp_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for base in BASES {
+        for raw in exp_args64(base, den, D as u64 * 7919 + base as u64) {
+            let y = exp_ref_wide(base, raw, den);
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| match base {
+                Base::Two => x.checked_exp2(m).map(|r| r.raw()),
+                Base::E => x.checked_exp(m).map(|r| r.raw()),
+                Base::Ten => x.checked_exp10(m).map(|r| r.raw()),
+            };
+            exp_results_chk64(&format!("Dec64<{D}> {base:?} {raw}"), &y, call);
+            // Integer arguments of 2^x: the exact power, rounded once. Of
+            // 10^x: exact when representable. e^0 = 1.
+            if raw % den as i64 == 0 {
+                let n = raw / den as i64;
+                for m in MODES {
+                    let want = match base {
+                        Base::Two if (0..64).contains(&n) => Some(p10(D) << n),
+                        Base::Two if (-120..0).contains(&n) => Some(rnd(p10(D), 1 << -n, m)),
+                        Base::E if n == 0 => Some(p10(D)),
+                        Base::Ten if (0..=18).contains(&(n + D as i64)) => {
+                            Some(p10((n + D as i64) as u32))
+                        }
+                        _ => None,
+                    };
+                    if let Some(w) = want {
+                        let w = (w <= i64::MAX as i128).then_some(w as i64);
+                        assert_eq!(call(m), w, "Dec64<{D}> {base:?} {raw} {m:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grid_exp64() {
+    each!(
+        fx_exp_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_exp_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Arguments for the 64-bit logarithms of a format with scale `den`: small
+/// values, the neighbours of every power of two and of ten of the format,
+/// the values around one, and pseudo-random values of every size.
+fn log_args64(den: u64, seed: u64) -> Vec<i64> {
+    let mut v: Vec<i128> = small_grid().into_iter().map(i128::from).collect();
+    v.extend(1..=100);
+    for k in 0..63u32 {
+        for o in -2i128..=2 {
+            // den * 2^k, den / 2^k, den * 10^j and den / 10^j, and the same
+            // for the raw integer itself.
+            v.push(((den as i128) << k) + o);
+            v.push((den >> k) as i128 + o);
+            v.push((1i128 << k) + o);
+            if k < 19 {
+                v.push(den as i128 * 10i128.pow(k) + o);
+                v.push((den / 10u64.pow(k)) as i128 + o);
+                v.push(10i128.pow(k) + o);
+            }
+        }
+    }
+    for o in -60i128..=60 {
+        v.push(den as i128 + o);
+    }
+    v.extend([i64::MAX as i128 - 1, i64::MAX as i128]);
+    let mut r = Rng(seed | 1);
+    for _ in 0..150 {
+        let x = r.next();
+        v.push(((x >> 1) >> (x % 63)) as i128);
+    }
+    v.retain(|&x| x >= 1 && x <= i64::MAX as i128);
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// The six results for one argument, checked against the contract and
+/// against each other.
+fn log_results_chk64(
+    what: &str,
+    (neg, y): &(bool, Big),
+    eta: &Big,
+    call: impl Fn(Rounding) -> Option<i64>,
+) {
+    for m in MODES {
+        if let Err(e) = check_faithful_wide(call(m), *neg, y, m, eta) {
+            panic!("{what} {m:?}: {e}");
+        }
+    }
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(
+            hi as i128 - lo as i128 <= 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+        for m in NEAREST.into_iter().chain([Trunc]) {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+    }
+}
+
+fn fx_log_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in log_args64(den, F as u64 * 4409 + 3) {
+        let x = Fx64::<F>::from_raw(raw);
+        for base in BASES {
+            let y = log_ref(base, raw as u64, den, den);
+            let call = |m| match base {
+                Base::Two => x.checked_log2(m).map(|r| r.raw()),
+                Base::E => x.checked_ln(m).map(|r| r.raw()),
+                Base::Ten => x.checked_log10(m).map(|r| r.raw()),
+            };
+            log_results_chk64(
+                &format!("Fx64<{F}> {base:?} {raw}"),
+                &y,
+                &log_eta_wide(den),
+                call,
+            );
+        }
+    }
+    for m in MODES {
+        for raw in [0, -1, -(1 << F), i64::MIN] {
+            let x = Fx64::<F>::from_raw(raw);
+            assert_eq!(x.checked_ln(m), None);
+            assert_eq!(x.checked_log2(m), None);
+            assert_eq!(x.checked_log10(m), None);
+        }
+        // Exact points: every mode returns the value itself, or None when
+        // it is not a value of the format.
+        assert_eq!(Fx64::<F>::ONE.checked_ln(m), Some(Fx64::ZERO));
+        for e in 0..=62i128 {
+            let want = i64::try_from((e - F as i128) << F).ok();
+            let got = Fx64::<F>::from_raw(1 << e).checked_log2(m).map(|r| r.raw());
+            assert_eq!(got, want, "Fx64<{F}> log2(2^{e}/2^{F}) {m:?}");
+        }
+        for k in 0..=18u32 {
+            let Some(x) = Fx64::<F>::checked_from_int(10i64.pow(k)) else {
+                continue;
+            };
+            let want = i64::try_from((k as i128) << F).ok();
+            assert_eq!(
+                x.checked_log10(m).map(|r| r.raw()),
+                want,
+                "Fx64<{F}> log10(10^{k}) {m:?}"
+            );
+        }
+    }
+}
+
+fn dec_log_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in log_args64(den, D as u64 * 2203 + 5) {
+        let x = Dec64::<D>::from_raw(raw);
+        for base in BASES {
+            let y = log_ref(base, raw as u64, den, den);
+            let call = |m| match base {
+                Base::Two => x.checked_log2(m).map(|r| r.raw()),
+                Base::E => x.checked_ln(m).map(|r| r.raw()),
+                Base::Ten => x.checked_log10(m).map(|r| r.raw()),
+            };
+            log_results_chk64(
+                &format!("Dec64<{D}> {base:?} {raw}"),
+                &y,
+                &log_eta_wide(den),
+                call,
+            );
+        }
+    }
+    for m in MODES {
+        for raw in [0, -1, -(den as i64), i64::MIN] {
+            let x = Dec64::<D>::from_raw(raw);
+            assert_eq!(x.checked_ln(m), None);
+            assert_eq!(x.checked_log2(m), None);
+            assert_eq!(x.checked_log10(m), None);
+        }
+        assert_eq!(Dec64::<D>::ONE.checked_ln(m), Some(Dec64::ZERO));
+        for k in 0..=18i128 {
+            let want = i64::try_from((k - D as i128) * den as i128).ok();
+            let got = Dec64::<D>::from_raw(10i64.pow(k as u32)).checked_log10(m);
+            assert_eq!(
+                got.map(|r| r.raw()),
+                want,
+                "Dec64<{D}> log10(10^{k}/10^{D}) {m:?}"
+            );
+        }
+        // 2^k for k from -D up: 2^k * 10^D is an integer.
+        for k in -(D as i128)..=62 {
+            let raw = if k >= 0 {
+                (den as i128) << k
+            } else {
+                5i128.pow(-k as u32) * 10i128.pow(D - (-k) as u32)
+            };
+            let Ok(raw) = i64::try_from(raw) else {
+                continue;
+            };
+            let want = i64::try_from(k * den as i128).ok();
+            let got = Dec64::<D>::from_raw(raw).checked_log2(m).map(|r| r.raw());
+            assert_eq!(got, want, "Dec64<{D}> log2(2^{k}) {m:?}");
+        }
+    }
+}
+
 /// A result of the 256-bit reference in the `i64` range, where `FAR` never
 /// is.
 fn fit_far(x: i128) -> Option<i64> {
@@ -2786,6 +3184,24 @@ fn roots64_chk(
     }
 }
 
+#[test]
+fn grid_log64() {
+    each!(
+        fx_log_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_log_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
 fn fx64_roots_chk<const F: u32>() {
     roots64_chk(
         1 << F,
@@ -2821,6 +3237,69 @@ fn grid_roots64() {
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]
     );
+}
+
+/// The wide checker itself: it accepts the results the contract allows
+/// and rejects their neighbours, at the size of a 64-bit result.
+#[test]
+fn wide_checker_rejects_what_the_contract_forbids() {
+    let eta = Big::real(1).shr(37);
+    let ok = |got, neg, y: &Big, m| check_faithful_wide(got, neg, y, m, &eta).is_ok();
+    let base = 1i64 << 62;
+    let y = Big::real(base as u64).add(&Big::real(23).div_u64(10)); // 2^62 + 2.3
+    for (neg, m, good) in [
+        (false, Floor, 2),
+        (false, Ceil, 3),
+        (false, Trunc, 2),
+        (false, NearestTiesEven, 2),
+        (true, Floor, -3),
+        (true, Ceil, -2),
+        (true, Trunc, -2),
+        (true, NearestTiesUp, -2),
+    ] {
+        for r in -5i64..=5 {
+            let v = if neg { r - base } else { r + base };
+            assert_eq!(ok(Some(v), neg, &y, m), r == good, "{neg} {m:?} {r}");
+        }
+        assert!(!ok(None, neg, &y, m), "None for a result that fits {m:?}");
+    }
+    // Within eta of a boundary, the two neighbours pass; outside, one.
+    let tiny = Big::real(1).shr(40);
+    let wide = Big::real(1).shr(30);
+    let three = Big::real(3);
+    for (y, floor, ceil) in [
+        (three.sub(&tiny), vec![2], vec![3, 4]),
+        (three.add(&tiny), vec![2, 3], vec![4]),
+        (three.sub(&wide), vec![2], vec![3]),
+        (three.add(&wide), vec![3], vec![4]),
+    ] {
+        for r in 0..=6 {
+            assert_eq!(
+                ok(Some(r), false, &y, Floor),
+                floor.contains(&r),
+                "floor {r}"
+            );
+            assert_eq!(ok(Some(r), false, &y, Ceil), ceil.contains(&r), "ceil {r}");
+        }
+    }
+    // The ends of the range.
+    let top = Big::real(1 << 63);
+    assert!(ok(None, false, &top, NearestTiesEven));
+    assert!(ok(None, false, &top, Ceil));
+    assert!(!ok(None, false, &top.sub(&Big::real(1)), Floor));
+    assert!(ok(Some(i64::MAX), false, &top.sub(&wide), Floor));
+    assert!(ok(Some(i64::MIN), true, &top, NearestTiesEven));
+    assert!(!ok(None, true, &top, NearestTiesEven));
+    assert!(ok(None, true, &top.add(&Big::real(1)), Floor));
+    assert!(ok(None, false, &Big::real(1).shl(80), Floor));
+    assert!(!ok(Some(5), false, &Big::real(1).shl(80), Floor));
+    // The exponential checker beside zero.
+    let dust = Big::real(1).shr(90);
+    assert!(check_exp_wide(Some(0), &dust, Floor).is_ok());
+    assert!(check_exp_wide(Some(1), &dust, Ceil).is_ok());
+    assert!(check_exp_wide(Some(1), &dust, Floor).is_err());
+    assert!(check_exp_wide(Some(0), &dust, Ceil).is_err());
+    assert!(check_exp_wide(Some(0), &Big::zero(), NearestTiesEven).is_ok());
 }
 
 /// Fewer values, for the operations of two operands whose reference

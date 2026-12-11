@@ -44,6 +44,7 @@ rounding mode either way.
 | `round_to_int(mode)`                  | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
 | `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
 | `display::<DIGITS>(mode)`             | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay<DIGITS>` that implements `Display`                                                          | never; `DIGITS <= 9` at compile time                                                                               |
+| `parse(text, mode)` (a `const fn`)    | `round(v * 2^F, mode)` for the exact decimal value `v` of the whole text                                                                           | `Err(Invalid)` outside the grammar, `Err(OutOfRange)` if the rounded value does not fit                            |
 | `display(..).checked_text(&mut buf)`  | the bytes of that text at the start of `buf`, without `core::fmt` (a `const fn`)                                                                   | `None` if `buf` is shorter than the text; never with `FxDisplay::TEXT_LEN` bytes                                   |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
@@ -80,6 +81,21 @@ rounding mode either way.
   Error otherwise: directed modes less than `10^-DIGITS`, nearest modes at most
   half of it. Cost: one multiplication and one shift, then the divisions of the
   integer formatting.
+- **`parse`** reads the grammar of `Dec32::parse` (an optional `-`, digits,
+  optionally a point and digits; no `+`, exponent or space) with any number of
+  fractional digits, and returns the correct rounding of the whole text: no
+  digit is dropped before the rounding, so a text one digit above a tie rounds
+  as above the tie, however long it is. A decimal text read into a binary value
+  is a rounding, so the mode is explicit and there is no `FromStr`. Exact when
+  the text is a multiple of `2^-F`, which every text written by `display` with
+  `DIGITS >= F` is: that text is read back to the same value in every mode.
+  Error otherwise: directed modes less than `2^-F`, nearest modes at most
+  `2^-(F+1)`. `OutOfRange` is decided on the rounded value: in `Fx32<16>`,
+  `"32767.99999999"` is `MAX` under `Floor` and out of range under `Ceil`.
+  `TooManyDigits` is never returned. Cost: one pass over the text, with one
+  64-bit division by ten per fractional digit, and no table; the working
+  integers stay below `2^34`. See
+  [the proof](../math/conversions.md#reading-a-decimal-text-into-a-binary-value).
 - **`FxDisplay::checked_text`** writes the text of `Display` into a byte buffer
   the caller supplies and returns the written part, without `core::fmt` and in a
   `const fn`, with the contract of [`Dec32::checked_text`](dec.md): `None` when
@@ -209,6 +225,20 @@ rounding mode either way.
   `compile_fail` doctest for `DIGITS = 10`. The flags: unit test
   `fx_display_flags`, the same oracle and grid tests, the exhaustive test
   `display_flags_short_texts`, and the harnesses of the decimal type.
+- `parse`: harnesses `fx_parse_total` (every text of up to four bytes and every
+  mode: no panic, and `Fx32<16>` and `Fx64<16>` give the same value or the same
+  error) and `scale_fraction_exact` (every fraction of three digits: the integer
+  part of its product by `2^24`, and by `2^40` on 64 bits, and the comparison of
+  the rest with a half, against the exact division by 1000); unit tests in
+  `src/parse.rs` (`parse_rounds_once` with one column per mode,
+  `parse_is_exact_when_the_text_is_a_binary_fraction`, `parse_range`,
+  `quarters_compare_with_a_half`, `scale_fraction_multiplies_exactly`); oracle
+  tests `fx_parse_*` (random texts of up to forty fractional digits, and texts
+  built at and next to a tie, against the rounding of an exact integer quotient
+  computed without a width limit) and `fx_parse_reads_display_back`; grid test
+  `grid_fx_parse` (every `F`); exhaustive test `fx_parse_short_texts` (every
+  text of up to six characters of an eight-character alphabet, 299,593 texts,
+  every mode); `compile_fail` doctest for `F = 31`.
 - `FxDisplay::checked_text`: harnesses `text_bytes_wide_total` and
   `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests
   `text_bytes_*::fx_display`, grid test `grid_text_bytes` (every `F` with every

@@ -146,6 +146,7 @@ macro_rules! fx32 {
         bb(a.checked_to_dec::<9>(m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<9>(m).scaled());
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.to_fx64());
 
         if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
@@ -202,6 +203,12 @@ macro_rules! dec64 {
         bb(a.saturating_div_to::<$d, 0>(b, m));
         bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
     })*};
 }
 
@@ -211,6 +218,7 @@ macro_rules! fx64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -228,6 +236,12 @@ macro_rules! fx64 {
         bb(a.checked_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));
         bb(a.saturating_to_dec::<18>(m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
