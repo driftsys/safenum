@@ -26,7 +26,7 @@ use faithful::{
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
-    div_round,
+    Signal, div_round,
 };
 use wide::{FAR, U256, round_256, sqrt_ref_256};
 const MODES: [Rounding; 6] = [
@@ -792,6 +792,21 @@ fn signal_chk<const D: u32>() {
                 want,
                 "encode D={D} f={f} o={b} v={a} {m:?}"
             );
+        }
+        // The text of a signal: that of its value, in a field or not, or
+        // the word of its state, to the right like a number.
+        let v = Dec32::<D>::from_raw(a);
+        let w = k % 20;
+        assert_eq!(Signal::Valid(v).to_string(), v.to_string());
+        assert_eq!(format!("{:w$}", Signal::Valid(v)), format!("{v:w$}"));
+        for (state, word) in [
+            (Signal::<Dec32<D>>::NotAvailable, "not available"),
+            (Signal::Error, "error"),
+            (Signal::OutOfRange, "out of range"),
+        ] {
+            assert_eq!(state.to_string(), word, "D={D}");
+            assert_eq!(format!("{state:w$}"), format!("{word:>w$}"), "D={D} w={w}");
+            assert_eq!(format!("{state:^w$}"), format!("{word:^w$}"), "D={D} w={w}");
         }
     }
 }

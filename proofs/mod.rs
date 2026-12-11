@@ -21,6 +21,7 @@ use crate::log::{log_round, log2_int};
 use crate::log64;
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::signal::padding;
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{
@@ -1605,6 +1606,34 @@ fn signal_decode_exact() {
         }
     } else {
         assert!(factor == 0);
+    }
+}
+
+/// The fill around the word of a signal in a field, every length, width
+/// and alignment: no overflow; the fill and the text make the width, or
+/// nothing is added to a text that is already as long; the fill is after
+/// the text on the left, before it on the right and when no alignment is
+/// asked, and split with the odd unit after the text in the centre.
+#[kani::proof]
+fn signal_padding_total() {
+    use core::fmt::Alignment::{Center, Left, Right};
+    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
+    let align = match kani::any::<u8>() % 4 {
+        0 => None,
+        1 => Some(Left),
+        2 => Some(Center),
+        _ => Some(Right),
+    };
+    let (before, after) = padding(len, width, align);
+    let field = match width {
+        Some(width) if width > len => width,
+        _ => len,
+    };
+    assert!(before as u128 + len as u128 + after as u128 == field as u128);
+    match align {
+        Some(Left) => assert!(before == 0),
+        Some(Center) => assert!(before <= after && after - before <= 1),
+        Some(Right) | None => assert!(after == 0),
     }
 }
 
