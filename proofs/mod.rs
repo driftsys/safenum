@@ -6,12 +6,15 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::atan::angle;
+use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
 use crate::exp::exp2_magnitude;
-use crate::int128::{div_round_wide, fit_i64, sat_i64, shr_round_wide};
+use crate::int128::{
+    div_round_wide, fit_i64, isqrt_rem_wide, round_magnitude_wide, sat_i64, shr_round_wide,
+};
 use crate::log::{log_round, log2_int};
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
@@ -1345,8 +1348,13 @@ fn log_of_non_positive_is_none() {
 /// value: no overflow in the reduction or in the polynomial, no index out
 /// of the tables. Its result is below 31, in units of 2^-59. (Its value
 /// is established by the tests.)
+///
+/// Kissat, not the default solver: the ten nested 64-bit products of the
+/// polynomial make this the slowest harness, and with CaDiCaL its time
+/// went from seven minutes to more than an hour on the same code.
 #[kani::proof]
 #[kani::unwind(12)]
+#[kani::solver(kissat)]
 fn log_kernel_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= i32::MAX as u32);
@@ -1373,8 +1381,11 @@ fn log_round_total() {
 /// of a raw value: no overflow in the two reductions, no index out of the
 /// tables. Its result is at most 31, in units of 2^-120. (Its value is
 /// established by the tests.)
+///
+/// Kissat, as for `log_kernel_total`: the same nested products.
 #[kani::proof]
 #[kani::unwind(10)]
+#[kani::solver(kissat)]
 fn pow_log_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= 1 << 31);
@@ -2268,6 +2279,362 @@ fn dec64_parse_total() {
     }
 }
 
+/// The 128-bit integer root on 16-bit radicands: `q` is the floor of the
+/// root and `rem` the rest.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_isqrt_rem_definition() {
+    let n = kani::any::<u16>() as u128;
+    let (q, rem) = isqrt_rem_wide(n);
+    assert!(q < 256);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
+/// The same identity on radicands up to 2^125, the largest a square root
+/// of the two types forms: eight free bits placed at the top, so that the
+/// upper iterations of the loop are exercised.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_isqrt_rem_high_radicands() {
+    let n = (kani::any::<u8>() as u128) << 117;
+    let (q, rem) = isqrt_rem_wide(n);
+    assert!(q < 1 << 63);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
+/// The 128-bit integer root never panics, for every `u128`: neither sum
+/// overflows and the subtraction is never below zero.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_isqrt_rem_total() {
+    let n: u128 = kani::any();
+    let (q, _) = isqrt_rem_wide(n);
+    assert!(q <= u64::MAX as u128);
+}
+
+/// The rounding of a quotient given by its magnitudes, on 8-bit quotients
+/// and 4-bit divisors: the result is the rounding each mode defines.
+#[kani::proof]
+fn wide_round_magnitude_definition() {
+    let (q, r, d) = (
+        kani::any::<u8>() as u128,
+        kani::any::<u8>() as u128,
+        kani::any::<u8>() as u128,
+    );
+    kani::assume(r < d && d < 16);
+    let negative: bool = kani::any();
+    let mode = any_mode();
+    let got = round_magnitude_wide(q, r, d, negative, mode);
+    let n = (q * d + r) as i128;
+    let n = if negative { -n } else { n };
+    assert!(is_rounded_wide(n, d as i128, mode, got));
+}
+
+/// The same rounding never panics on its whole domain, quotients below
+/// 2^126 and every remainder below every divisor: the result is the
+/// quotient or the next integer in magnitude, with the sign.
+#[kani::proof]
+fn wide_round_magnitude_total() {
+    let (q, r, d): (u128, u128, u128) = (kani::any(), kani::any(), kani::any());
+    kani::assume(q < 1 << 126 && r < d);
+    let negative: bool = kani::any();
+    let got = round_magnitude_wide(q, r, d, negative, any_mode());
+    let mag = got.unsigned_abs();
+    assert!(mag == q || mag == q + 1);
+    assert!(got == 0 || (got < 0) == negative);
+    assert!(r != 0 || mag == q);
+}
+
+/// Is `r` the root of `n` rounded per `mode`? By squaring.
+fn is_rounded_root(n: i128, mode: Rounding, r: i128) -> bool {
+    match mode {
+        Rounding::Floor | Rounding::Trunc => r * r <= n && n < (r + 1) * (r + 1),
+        Rounding::Ceil => n <= r * r && (r == 0 || (r - 1) * (r - 1) < n),
+        _ => 4 * n < (2 * r + 1) * (2 * r + 1) && (r == 0 || (2 * r - 1) * (2 * r - 1) < 4 * n),
+    }
+}
+
+/// The square root of `Fx64<8>` and of `Dec64<2>` on 12-bit raw values:
+/// `None` exactly for a negative value, otherwise the correctly rounded
+/// root in every mode, by squaring.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_sqrt_correctly_rounded() {
+    let raw = (kani::any::<i16>() >> 4) as i64;
+    let mode = any_mode();
+    let fx = Fx64::<8>::from_raw(raw).checked_sqrt(mode);
+    let dec = Dec64::<2>::from_raw(raw).checked_sqrt(mode);
+    if raw < 0 {
+        assert!(fx.is_none() && dec.is_none());
+        return;
+    }
+    let (Some(fx), Some(dec)) = (fx, dec) else {
+        unreachable!()
+    };
+    assert!(fx.raw() >= 0 && dec.raw() >= 0);
+    assert!(is_rounded_root((raw as i128) << 8, mode, fx.raw() as i128));
+    assert!(is_rounded_root(raw as i128 * 100, mode, dec.raw() as i128));
+}
+
+/// The square root never panics and always has a result for a value that
+/// is not negative, in the widest formats: for every `i64` in `Fx64<62>`,
+/// and in `Dec64<18>` for `k * 2^48` with every 16-bit `k`, which reaches
+/// both ends of the range. (A free 64-bit value times `10^18` through the
+/// 64 steps of the root did not finish in the time a CI job allows.)
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_sqrt_total() {
+    let raw: i64 = kani::any();
+    let mode = any_mode();
+    match Fx64::<62>::from_raw(raw).checked_sqrt(mode) {
+        Some(r) => assert!(raw >= 0 && r.raw() >= 0),
+        None => assert!(raw < 0),
+    }
+    let top = (kani::any::<i16>() as i64) << 48;
+    match Dec64::<18>::from_raw(top).checked_sqrt(mode) {
+        Some(r) => assert!(top >= 0 && r.raw() >= 0),
+        None => assert!(top < 0),
+    }
+}
+
+/// The reciprocal of `Fx64<3>` and of `Dec64<1>` on 8-bit raw values:
+/// `None` exactly for zero, otherwise the rounding each mode defines of
+/// `64 / raw` and of `100 / raw`.
+#[kani::proof]
+fn wide_recip_small() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let fx = Fx64::<3>::from_raw(raw).checked_recip(mode);
+    let dec = Dec64::<1>::from_raw(raw).checked_recip(mode);
+    if raw == 0 {
+        assert!(fx.is_none() && dec.is_none());
+        return;
+    }
+    let (Some(fx), Some(dec)) = (fx, dec) else {
+        unreachable!()
+    };
+    // The same rational over a positive divisor.
+    let s = if raw < 0 { -1 } else { 1 };
+    let d = s * raw as i128;
+    assert!(is_rounded_wide(s * 64, d, mode, fx.raw() as i128));
+    assert!(is_rounded_wide(s * 100, d, mode, dec.raw() as i128));
+}
+
+/// The hypotenuse of two 8-bit raw values is correctly rounded in every
+/// mode, by squaring, and identical in the two types.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_hypot_correctly_rounded_8() {
+    let (a, b) = (kani::any::<i8>() as i64, kani::any::<i8>() as i64);
+    let mode = any_mode();
+    let Some(r) = Fx64::<32>::from_raw(a).checked_hypot(Fx64::from_raw(b), mode) else {
+        unreachable!()
+    };
+    let Some(d) = Dec64::<4>::from_raw(a).checked_hypot(Dec64::from_raw(b), mode) else {
+        unreachable!()
+    };
+    assert!(r.raw() == d.raw() && r.raw() >= 0);
+    let n = (a as i128) * (a as i128) + (b as i128) * (b as i128);
+    assert!(is_rounded_root(n, mode, r.raw() as i128));
+}
+
+/// The hypotenuse never panics at the top of the range: one leg is
+/// `k * 2^56` for every 8-bit `k` (so it reaches `i64::MIN`), the other is
+/// one of the extremes and small values, in both types. The sum of squares
+/// cannot overflow; a result is not below the first leg; the most negative
+/// value never has a result. A fully free 64-bit leg is beyond the solver
+/// (its square feeds the 64 steps of the root); the tests cover it.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_hypot_total() {
+    let a = (kani::any::<i8>() as i64) << 56;
+    let b = match kani::any::<u8>() % 6 {
+        0 => 0,
+        1 => 1,
+        2 => -1,
+        3 => i64::MAX,
+        4 => i64::MIN,
+        _ => 1 << 32,
+    };
+    let mode = any_mode();
+    let fx = Fx64::<32>::from_raw(a).checked_hypot(Fx64::from_raw(b), mode);
+    let dec = Dec64::<4>::from_raw(b).checked_hypot(Dec64::from_raw(a), mode);
+    if a == i64::MIN || b == i64::MIN {
+        assert!(fx.is_none() && dec.is_none());
+    }
+    if let Some(r) = fx {
+        assert!(r.raw() as i128 >= (a as i128).abs());
+    }
+    if let Some(r) = dec {
+        assert!(r.raw() as i128 >= (a as i128).abs());
+    }
+    if b == 0 && a != i64::MIN {
+        assert!(fx.is_some() && dec.is_some());
+    }
+}
+
+/// The product of two formats into a third on 8-bit raw values: eighths by
+/// quarters into halves (`a * b / 16`) and hundredths by tenths into tenths
+/// (`a * b / 100`) are the rounding each mode defines; into more bits or
+/// digits than the product has, the product is exact; the saturating form
+/// has the same value.
+#[kani::proof]
+fn wide_mul_to_small() {
+    let (a, b): (i8, i8) = (kani::any(), kani::any());
+    let prod = a as i128 * b as i128;
+    let mode = any_mode();
+    let (x, y) = (Fx64::<3>::from_raw(a as i64), Fx64::<2>::from_raw(b as i64));
+    let Some(p) = x.checked_mul_to::<2, 1>(y, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(prod, 16, mode, p.raw() as i128));
+    assert!(x.saturating_mul_to::<2, 1>(y, mode).raw() == p.raw());
+    let Some(p) = x.checked_mul_to::<2, 7>(y, mode) else {
+        unreachable!()
+    };
+    assert!(p.raw() as i128 == prod * 4);
+    let (u, v) = (
+        Dec64::<2>::from_raw(a as i64),
+        Dec64::<1>::from_raw(b as i64),
+    );
+    let Some(p) = u.checked_mul_to::<1, 1>(v, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(prod, 100, mode, p.raw() as i128));
+    assert!(u.saturating_mul_to::<1, 1>(v, mode).raw() == p.raw());
+    let Some(p) = u.checked_mul_to::<1, 5>(v, mode) else {
+        unreachable!()
+    };
+    assert!(p.raw() as i128 == prod * 100);
+}
+
+/// The product of two `Fx64` into a third format, for every pair of `i64`,
+/// scaled down by the widest shift and scaled up: no panic, and the two
+/// forms agree: the checked value is the saturating one, and where it is
+/// `None` the saturating one is the end of the range on the side of the
+/// sign. (That `None` occurs exactly out of range is tested, not proved.)
+#[kani::proof]
+fn fx64_mul_to_total() {
+    let (a, b): (i64, i64) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let end = if (a < 0) == (b < 0) {
+        i64::MAX
+    } else {
+        i64::MIN
+    };
+    let (x, y) = (Fx64::<62>::from_raw(a), Fx64::<62>::from_raw(b));
+    let clamped = x.saturating_mul_to::<62, 0>(y, mode).raw();
+    match x.checked_mul_to::<62, 0>(y, mode) {
+        Some(v) => assert!(v.raw() == clamped),
+        None => assert!(clamped == end),
+    }
+    let (x, y) = (Fx64::<20>::from_raw(a), Fx64::<10>::from_raw(b));
+    let clamped = x.saturating_mul_to::<10, 62>(y, mode).raw();
+    match x.checked_mul_to::<10, 62>(y, mode) {
+        Some(v) => assert!(v.raw() == clamped),
+        None => assert!(clamped == end),
+    }
+}
+
+/// A decimal product whose step exceeds 10^18, in two divisions: a
+/// multiple of 10^17 below 90 * 10^17 by an 8-bit value, both with eighteen
+/// digits, into seventeen. The step is 10^19, so the result is the rounding
+/// each mode defines of `k * b / 100`.
+#[kani::proof]
+fn dec64_mul_to_two_divisions_small() {
+    let (k, b): (i8, i8) = (kani::any(), kani::any());
+    kani::assume(-90 <= k && k <= 90);
+    let mode = any_mode();
+    let x = Dec64::<18>::from_raw(k as i64 * 100_000_000_000_000_000);
+    let y = Dec64::<18>::from_raw(b as i64);
+    let Some(p) = x.checked_mul_to::<18, 17>(y, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(
+        k as i128 * b as i128,
+        100,
+        mode,
+        p.raw() as i128
+    ));
+    assert!(x.saturating_mul_to::<18, 17>(y, mode).raw() == p.raw());
+}
+
+/// The quotient of two formats into a third, on every 8-bit dividend and
+/// every divisor from -8 to 7, scaled up
+/// and scaled down: eighths by quarters into halves (`a / b`) and into
+/// sixteenths (`8 a / b`), eighths by integers into halves (`a / (4 b)`);
+/// hundredths by tenths into tenths (`a / b`) and into thousandths
+/// (`100 a / b`), hundredths by integers into tenths (`a / (10 b)`). Each is
+/// the rounding its mode defines, and `None` exactly for a zero divisor.
+#[kani::proof]
+fn wide_div_to_small() {
+    let (a, b): (i8, i8) = (kani::any(), kani::any::<i8>() >> 4);
+    let mode = any_mode();
+    let (x, y) = (Fx64::<3>::from_raw(a as i64), Fx64::<2>::from_raw(b as i64));
+    let (u, v) = (
+        Dec64::<2>::from_raw(a as i64),
+        Dec64::<1>::from_raw(b as i64),
+    );
+    let int = (
+        Fx64::<0>::from_raw(b as i64),
+        Dec64::<0>::from_raw(b as i64),
+    );
+    let quotients = [
+        (x.checked_div_to::<2, 1>(y, mode).map(Fx64::raw), 1, 1),
+        (x.checked_div_to::<2, 4>(y, mode).map(Fx64::raw), 8, 1),
+        (x.checked_div_to::<0, 1>(int.0, mode).map(Fx64::raw), 1, 4),
+        (u.checked_div_to::<1, 1>(v, mode).map(Dec64::raw), 1, 1),
+        (u.checked_div_to::<1, 3>(v, mode).map(Dec64::raw), 100, 1),
+        (u.checked_div_to::<0, 1>(int.1, mode).map(Dec64::raw), 1, 10),
+    ];
+    // The same rational over a positive divisor.
+    let s = if b < 0 { -1 } else { 1 };
+    for (got, up, down) in quotients {
+        match got {
+            Some(q) => {
+                assert!(b != 0);
+                assert!(is_rounded_wide(
+                    s * a as i128 * up,
+                    s * b as i128 * down,
+                    mode,
+                    q as i128
+                ));
+            }
+            None => assert!(b == 0),
+        }
+    }
+    assert!(
+        x.saturating_div_to::<0, 1>(int.0, mode).map(Fx64::raw)
+            == x.checked_div_to::<0, 1>(int.0, mode).map(Fx64::raw)
+    );
+    assert!(
+        u.saturating_div_to::<1, 3>(v, mode).map(Dec64::raw)
+            == u.checked_div_to::<1, 3>(v, mode).map(Dec64::raw)
+    );
+}
+
+/// A quotient scaled up by the widest factor, by the value one, for every
+/// `i64` dividend: an integer by `Fx64<62>` into `Fx64<62>` is `a * 2^62`,
+/// so it has a result for -2 to 1 only, and the saturating form is the end
+/// of the range on the side of the sign elsewhere. This is the path where
+/// the numerator leaves the 128-bit working.
+#[kani::proof]
+fn fx64_div_to_range() {
+    let a: i64 = kani::any();
+    let mode = any_mode();
+    let (x, one) = (Fx64::<0>::from_raw(a), Fx64::<62>::ONE);
+    let got = x.checked_div_to::<62, 62>(one, mode).map(Fx64::raw);
+    let clamped = x.saturating_div_to::<62, 62>(one, mode).map(Fx64::raw);
+    if -2 <= a && a <= 1 {
+        assert!(got == Some(a << 62) && clamped == got);
+    } else {
+        assert!(got.is_none());
+        assert!(clamped == Some(if a < 0 { i64::MIN } else { i64::MAX }));
+    }
+}
+
 /// The float conversions (feature `float`; always built under Kani).
 mod float {
     use super::any_mode;
@@ -2365,4 +2732,106 @@ mod float {
         let near = x.to_f64(any_mode());
         assert!(lo <= near && near <= hi);
     }
+}
+
+/// What a decimal text written into a buffer must be, for the harnesses
+/// below: `Some` exactly when the buffer holds the text; then the sign first
+/// for a negative value and nowhere else, the point `digits` bytes from the
+/// end and nowhere else, at least one digit before it, and digits
+/// everywhere else. `int_digits` is the number of digits of the magnitude.
+fn check_decimal_shape(
+    text: Option<&[u8]>,
+    size: usize,
+    negative: bool,
+    int_digits: usize,
+    digits: usize,
+) {
+    let len = int_digits.max(digits + 1) + usize::from(digits > 0) + usize::from(negative);
+    let Some(text) = text else {
+        assert!(size < len);
+        return;
+    };
+    assert!(text.len() == len && len <= size);
+    let mut i = 0;
+    while i < len {
+        let byte = text[i];
+        if negative && i == 0 {
+            assert!(byte == b'-');
+        } else if digits > 0 && i == len - 1 - digits {
+            assert!(byte == b'.');
+            assert!(i > usize::from(negative));
+        } else {
+            assert!(byte.is_ascii_digit());
+        }
+        i += 1;
+    }
+}
+
+/// Decimal text into a byte buffer, the 32-bit kernel: every magnitude and
+/// sign, every number of fractional digits of a `Dec32`, every buffer of up
+/// to 13 bytes. No panic; `None` exactly when the buffer is too short; the
+/// sign, the point and the digits are where they belong; 12 bytes always
+/// suffice.
+#[kani::proof]
+#[kani::unwind(15)]
+fn text_bytes_total() {
+    let (negative, mag, digits): (bool, u32, u32) = kani::any();
+    kani::assume(digits <= 9);
+    let size: usize = kani::any();
+    kani::assume(size <= 13);
+    let mut buf = [0u8; 13];
+    if let Some(buf) = buf.get_mut(..size) {
+        let text = write_decimal_32(buf, negative, mag, digits);
+        assert!(size < 12 || text.is_some());
+        let negative = negative && mag != 0;
+        check_decimal_shape(text, size, negative, decimal_len_32(mag), digits as usize);
+    }
+}
+
+/// The same for the 64-bit kernel, with the fractional digits of a `Dec64`
+/// and buffers of up to 22 bytes, for every magnitude of an `i64`: 21 bytes
+/// always suffice. (A `u64` above `2^63` has one digit more.)
+#[kani::proof]
+#[kani::unwind(24)]
+fn text_bytes_wide_total() {
+    let (negative, mag, digits): (bool, u64, u32) = kani::any();
+    kani::assume(mag <= 1 << 63);
+    kani::assume(digits <= 18);
+    let size: usize = kani::any();
+    kani::assume(size <= 22);
+    let mut buf = [0u8; 22];
+    if let Some(buf) = buf.get_mut(..size) {
+        let text = write_decimal_64(buf, negative, mag, digits);
+        assert!(size < 21 || text.is_some());
+        let negative = negative && mag != 0;
+        check_decimal_shape(text, size, negative, decimal_len_64(mag), digits as usize);
+    }
+}
+
+/// The digits written are those of the value, on 16-bit magnitudes, for
+/// both kernels and every number of fractional digits up to 6: read without
+/// its point, the text is the magnitude. A solver does not finish this
+/// identity on a full word, where each digit is a division.
+#[kani::proof]
+#[kani::unwind(10)]
+fn text_bytes_value() {
+    let mag: u16 = kani::any();
+    let digits: u32 = kani::any();
+    kani::assume(digits <= 6);
+    let read = |text: Option<&[u8]>| {
+        let Some(text) = text else { unreachable!() };
+        let mut value: u32 = 0;
+        let mut i = 0;
+        while i < text.len() {
+            if text[i] != b'.' {
+                value = value * 10 + (text[i] - b'0') as u32;
+            }
+            i += 1;
+        }
+        value
+    };
+    let mut buf = [0u8; 8];
+    assert!(read(write_decimal_32(&mut buf, false, mag as u32, digits)) == mag as u32);
+    let mut buf = [0u8; 8];
+    assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
 }

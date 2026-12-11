@@ -67,6 +67,7 @@
 )]
 
 mod atan;
+mod buffer;
 mod convert;
 mod dec;
 mod dec64;
@@ -140,4 +141,5 @@ mod big;
 #[doc = include_str!("../docs/math/trig.md")]
 #[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
+#[doc = include_str!("../skills/safenum/SKILL.md")]
 struct BookDoctests;

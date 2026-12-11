@@ -45,6 +45,7 @@ rounding mode either way.
 | `checked_rescale::<F2>(mode)`         | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
 | `display::<DIGITS>(mode)`             | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay<DIGITS>` that implements `Display`                                                          | never; `DIGITS <= 9` at compile time                                                                               |
 | `parse(text, mode)` (a `const fn`)    | `round(v * 2^F, mode)` for the exact decimal value `v` of the whole text                                                                           | `Err(Invalid)` outside the grammar, `Err(OutOfRange)` if the rounded value does not fit                            |
+| `display(..).checked_text(&mut buf)`  | the bytes of that text at the start of `buf`, without `core::fmt` (a `const fn`)                                                                   | `None` if `buf` is shorter than the text; never with `FxDisplay::TEXT_LEN` bytes                                   |
 
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
@@ -93,6 +94,14 @@ rounding mode either way.
   64-bit division by ten per fractional digit, and no table; the working
   integers stay below `2^34`. See
   [the proof](../math/conversions.md#reading-a-decimal-text-into-a-binary-value).
+- **`FxDisplay::checked_text`** writes the text of `Display` into a byte buffer
+  the caller supplies and returns the written part, without `core::fmt` and in a
+  `const fn`, with the contract of [`Dec32::checked_text`](dec.md): `None` when
+  the buffer is shorter than the text, nothing written then, nothing written
+  after the text. `FxDisplay::<DIGITS>::TEXT_LEN` is the length that always
+  suffices: 11 bytes for `DIGITS = 0`, `12 + DIGITS` otherwise, reached by the
+  least `Fx32<0>`. Cost: one 64-bit division by ten per character, after the
+  rounding of `display`.
 - **`checked_rescale`** to more bits multiplies by `2^(F2 - F)`, exactly, and
   ignores `mode`. To fewer bits it computes `round(raw / 2^(F - F2), mode)`,
   which always fits.
@@ -226,6 +235,11 @@ rounding mode either way.
   `grid_fx_parse` (every `F`); exhaustive test `fx_parse_short_texts` (every
   text of up to six characters of an eight-character alphabet, 299,593 texts,
   every mode); `compile_fail` doctest for `F = 31`.
+- `FxDisplay::checked_text`: harnesses `text_bytes_wide_total` and
+  `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests
+  `text_bytes_*::fx_display`, grid test `grid_text_bytes` (every `F` with every
+  `DIGITS`, in two modes), exhaustive test `text_bytes_small_values`, the link
+  check `checks/no-fmt/check.sh`.
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
   `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
   `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.
