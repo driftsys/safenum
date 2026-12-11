@@ -3586,3 +3586,59 @@ fn caller_probe_div() {
     // 16343.75 / 0.50, and -40.00 / 0.50.
     assert!(scaled.raw() <= 3_268_750 && scaled.raw() >= -8_000);
 }
+
+/// Probe: two products in a row on free operands; the sign of the result.
+#[kani::proof]
+fn caller_probe_mul_chain() {
+    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(a > 0 && b > 0 && c > 0);
+    let mode = any_mode();
+    let x = Dec32::<2>::from_raw(a).checked_mul_to::<2, 2>(Dec32::from_raw(b), mode);
+    if let Some(y) = x.and_then(|x| x.checked_mul_to::<2, 2>(Dec32::from_raw(c), mode)) {
+        assert!(y.raw() >= 0);
+    }
+}
+
+/// Probe: a quotient of free operands, then a product; the sign.
+#[kani::proof]
+fn caller_probe_div_free() {
+    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(a > 0 && b > 0 && c > 0);
+    let mode = any_mode();
+    let x = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), mode);
+    if let Some(y) = x.and_then(|x| x.checked_mul(Fx32::from_raw(c), mode)) {
+        assert!(y.raw() >= 0);
+    }
+}
+
+/// Probe: a decimal converted to binary, compared with a limit, then back.
+#[kani::proof]
+fn caller_probe_convert() {
+    let a: i32 = kani::any();
+    kani::assume(0 <= a && a <= 10_000);
+    let mode = any_mode();
+    let x: Fx32<24> = Dec32::<2>::from_raw(a).checked_to_fx(mode).unwrap();
+    assert!(x.raw() <= 100 << 24);
+    let back: Dec32<2> = x.checked_to_dec(mode).unwrap();
+    assert!(back.raw() - a <= 1 && a - back.raw() <= 1);
+}
+
+/// Probe: a square root of a free value; the sign and a bound.
+#[kani::proof]
+#[kani::unwind(34)]
+fn caller_probe_sqrt() {
+    let a: i32 = kani::any();
+    kani::assume(a >= 0);
+    let r = Fx32::<24>::from_raw(a).checked_sqrt(any_mode()).unwrap();
+    assert!(r.raw() >= 0 && r.raw() <= 1 << 28);
+}
+
+/// Probe: an exponential of a bounded argument; positive.
+#[kani::proof]
+#[kani::unwind(70)]
+fn caller_probe_exp() {
+    let a: i32 = kani::any();
+    kani::assume(-(1 << 24) <= a && a <= 1 << 24);
+    let r = Fx32::<24>::from_raw(a).checked_exp(any_mode()).unwrap();
+    assert!(r.raw() > 0);
+}
