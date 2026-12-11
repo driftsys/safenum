@@ -245,6 +245,10 @@ jobs:
       - run: just no-std
       # The same target: no panic path in the public operations.
       - run: just no-panic
+      # The same target: the text written into a byte buffer links no core::fmt.
+      - run: just no-fmt
+      # The fuzz targets run on a schedule (fuzz.yml); here they only compile.
+      - run: just fuzz-check
       # The same target again: the instructions each operation executes,
       # compared with the recorded table.
       - name: install qemu-arm

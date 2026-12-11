@@ -34,11 +34,15 @@
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
-//! in the public API, no dependency. Overflow is never silent wrapping:
+//! in the public API, no dependency (the optional `defmt` feature adds
+//! `defmt::Format`, and defmt with it; the optional `serde` feature adds
+//! `Serialize` and `Deserialize`, and serde with them). Overflow is never
+//! silent wrapping:
 //! arithmetic and conversions are `checked_*` (return `None`) or
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
-//! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
+//! `Debug` names the format and is exact: `Dec32<2>(12.34)` for a decimal,
+//! `Fx32<24>(raw 8388608)` for a binary value. `Display` on [`Dec32`]
 //! prints the value (`12.34`). A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
@@ -69,8 +73,11 @@
 mod atan;
 mod buffer;
 mod convert;
+mod debug;
 mod dec;
 mod dec64;
+#[cfg(feature = "defmt")]
+mod defmt;
 mod exp;
 mod exp64;
 mod filter;
@@ -83,8 +90,11 @@ mod fx64;
 mod int128;
 mod log;
 mod log64;
+mod parse;
 mod pow;
 mod rounding;
+#[cfg(feature = "serde")]
+mod serde;
 mod signal;
 mod text;
 mod trig;

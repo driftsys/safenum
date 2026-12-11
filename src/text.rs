@@ -105,13 +105,17 @@ impl<const D: u32> Dec32<D> {
     }
 }
 
-/// Why [`Dec32::parse`] or [`Dec64::parse`](crate::Dec64::parse) rejected a text.
+/// Why a text was rejected by [`Dec32::parse`],
+/// [`Dec64::parse`](crate::Dec64::parse), [`Fx32::parse`](crate::Fx32::parse)
+/// or [`Fx64::parse`](crate::Fx64::parse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ParseDecError {
     /// Not of the form `-?digits(.digits)?`.
     Invalid,
-    /// More fractional digits than the format holds; parsing never rounds.
+    /// More fractional digits than the format holds; parsing a decimal
+    /// type never rounds. The binary types round with a mode and do not
+    /// return this.
     TooManyDigits,
     /// Well formed, but outside the range of the format.
     OutOfRange,
@@ -310,7 +314,7 @@ impl<const F: u32> Fx32<F> {
 /// exactly `DIGITS` fractional digits (`-12.34`, `0.05`, `7` for
 /// `DIGITS = 0`); a value that rounds to zero is written without a sign.
 /// Every formatter flag is ignored: width, fill, precision and `+`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FxDisplay<const DIGITS: u32>(i64);
 
 impl<const DIGITS: u32> FxDisplay<DIGITS> {

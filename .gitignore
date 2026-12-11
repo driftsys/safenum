@@ -1,3 +1,6 @@
 /target
 /checks/*/target
 **/mutants.out*/
+/checks/fuzz/artifacts/
+/checks/fuzz/corpus/*/
+/checks/fuzz/coverage/

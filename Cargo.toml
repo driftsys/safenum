@@ -37,13 +37,36 @@ exclude = [
 # run on integers only, from and to the bits of the float.
 float = []
 
+# `defmt::Format` for the numeric types, `Signal`, `Rounding` and
+# `ParseDecError`, for logging on a microcontroller without `core::fmt`.
+# Off by default: without it the crate has no dependency.
+defmt = ["dep:defmt"]
+
+# `Serialize` and `Deserialize` for the four numeric types. Off by default:
+# without it the crate has no dependency. With it, serde is built without
+# its standard-library and allocation features, and nothing here allocates.
+serde = ["dep:serde"]
+
 [package.metadata.docs.rs]
 all-features = true
 
+# The proofs cover the optional features: `cargo kani list` takes no feature
+# flag, so `just kani-shard` finds the harnesses of a feature through this.
+[package.metadata.kani.flags]
+all-features = true
+
 [dependencies]
+defmt = { version = "1", optional = true }
+serde = { version = "1", default-features = false, optional = true }
 
 [dev-dependencies]
 proptest = "1"
+# The tests of the `defmt` feature read the bytes a value logs: this feature
+# of defmt replaces the logger of the target by a buffer on the host.
+defmt = { version = "1", features = ["unstable-test"] }
+# One text format and one binary format, for the tests of the `serde` feature.
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [lints.rust]
 unsafe_code = "forbid"
