@@ -23,6 +23,7 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --manifest-path checks/fuzz/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
@@ -35,6 +36,7 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --check --manifest-path checks/fuzz/Cargo.toml
 
 # Clippy with warnings denied, without and with the optional features.
@@ -64,6 +66,18 @@ test-be:
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
         cargo test --all --locked --target s390x-unknown-linux-gnu
+
+# The test suite on the instruction set of the target: ARMv7 with software
+# floating point, as `armv7r-none-eabi`, but with the Linux run-time that the
+# test harness needs, under qemu-arm (needs gcc-arm-linux-gnueabi,
+# libc6-dev-armel-cross and qemu-user). Built with optimisation, which halves
+# the run under emulation; overflow checks and debug assertions stay on.
+test-arm:
+    rustup target add armv7-unknown-linux-gnueabi
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER=arm-linux-gnueabi-gcc \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUNNER="qemu-arm -L /usr/arm-linux-gnueabi" \
+        cargo test --all --locked --target armv7-unknown-linux-gnueabi
 
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
@@ -175,6 +189,13 @@ no-panic:
     fi
     echo "no-panic: no panic path in the public operations, and no floating-point routine."
 
+# No formatting machinery: checks/no-fmt writes decimal text into a byte
+# buffer with `checked_text` and must not contain a symbol of `core::fmt`, at
+# the default optimisation level and at the one for size. A last build calls
+# `Display` and must contain one: it shows that the check can still fail.
+no-fmt:
+    checks/no-fmt/check.sh {{ no_std_target }}
+
 # Instruction counts: checks/insn-count runs each operation on 64 fixed
 # inputs for the bare-metal target, under qemu-arm, which logs every
 # instruction it executes; the table gives the fewest, the mean and the most
@@ -270,7 +291,8 @@ kani-shard k n:
     set -euo pipefail
     # `cargo kani list` writes kani-list.json in the current directory.
     trap 'rm -f kani-list.json' EXIT
-    cargo kani list --format json >/dev/null
+    # It does not read the unstable features that Cargo.toml turns on.
+    cargo kani list -Z stubbing --format json >/dev/null
     mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
     [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
     args=()
@@ -309,7 +331,7 @@ book-serve:
 
 # Lint the shell scripts.
 shellcheck:
-    shellcheck -x bootstrap .githooks/pre-push-gate.sh
+    shellcheck -x bootstrap .githooks/pre-push-gate.sh checks/no-fmt/check.sh
 
 # Fail when the running rustc is not the version rust-toolchain.toml pins.
 toolchain-check:
@@ -344,7 +366,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std no-panic shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint

@@ -9,7 +9,7 @@ use common::faithful::{
     powi_spec, powi_spec_wide,
 };
 use common::{
-    MODES, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
+    MODES, display_ref, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, sat,
 };
 use safenum::{
@@ -265,6 +265,64 @@ fn dec1_mul_window() {
                 );
             }
         }
+    }
+}
+
+/// Every short decimal text under every flag: each value of up to three
+/// digits and both signs, in four formats of the 32-bit type, two of the
+/// 64-bit type and two rounded binary ones, under 64 format specifications
+/// with every width up to nine and every precision up to four. The
+/// reference writes the text with strings; with no fractional digit and no
+/// precision it is `core::fmt` writing the integer.
+#[test]
+fn display_flags_short_texts() {
+    use safenum::Rounding::Floor;
+    for raw in -1100i32..=1100 {
+        for w in 0usize..=9 {
+            for p in 0usize..=4 {
+                let wide = raw as i128;
+                for (flags, text) in flag_texts!(Dec32::<0>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<1>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 1, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<2>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 2, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<4>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 4, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec64::<0>::from_raw(raw as i64), w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec64::<3>::from_raw(raw as i64), w, p) {
+                    assert_eq!(text, display_ref(wide, 3, flags), "{raw} {flags:?}");
+                }
+                // A binary value shown exactly: raw / 4 with two digits,
+                // and the integer raw.
+                let quarter = Fx32::<2>::from_raw(raw).display::<2>(Floor);
+                for (flags, text) in flag_texts!(quarter, w, p) {
+                    assert_eq!(text, display_ref(wide * 25, 2, flags), "{raw} {flags:?}");
+                }
+                let whole = Fx32::<0>::from_raw(raw).display::<0>(Floor);
+                for (flags, text) in flag_texts!(whole, w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                // The reference itself, against the integer of core::fmt.
+                for (flags, text) in flag_texts!(raw, w, p) {
+                    if flags.precision.is_none() {
+                        assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                    }
+                }
+            }
+        }
+    }
+    // Without flags the text is unchanged, and `parse` reads it back.
+    for raw in -1100i32..=1100 {
+        let x = Dec32::<2>::from_raw(raw);
+        assert_eq!(Dec32::parse(&format!("{x}")), Ok(x));
+        assert_eq!(format!("{x:.2}"), format!("{x}"));
     }
 }
 

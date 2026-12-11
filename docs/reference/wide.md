@@ -57,7 +57,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 | Function                                | Result                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; the flags of `Dec32`                                                                             |
 | `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
 | `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
@@ -213,7 +213,9 @@ The decimal text of a binary value (`display`), the other faithful functions
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
-  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
+  `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
+  formatter flags).
 - `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
   tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
   an exact integer quotient computed without a width limit), grid test
@@ -250,7 +252,7 @@ The decimal text of a binary value (`display`), the other faithful functions
   `grid_hypot64`, `grid_fx64_to` and `grid_dec64_to` (triples of formats that
   reach every path: scaled up, scaled down, one division and two).
 - Exhaustive tests `wide_functions_small_values`, `wide_types_small_values`,
-  `dec64_parses_as_dec32`.
+  `dec64_parses_as_dec32`, `display_flags_short_texts`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
   operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
   cannot be narrowed.

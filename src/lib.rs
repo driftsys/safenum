@@ -43,7 +43,8 @@
 //!
 //! `Debug` names the format and is exact: `Dec32<2>(12.34)` for a decimal,
 //! `Fx32<24>(raw 8388608)` for a binary value. `Display` on [`Dec32`]
-//! prints the value (`12.34`). A binary value is printed through
+//! prints the value (`12.34`) and honours width, fill, alignment, `0` and
+//! `+`; a precision never rounds. A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]

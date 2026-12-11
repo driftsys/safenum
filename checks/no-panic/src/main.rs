@@ -342,6 +342,31 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // The flags. The width and the precision are written in the format
+    // string: one passed as an argument (`w$`) is converted by `core::fmt`
+    // with a panic above `u16::MAX`, in the caller's code and not in this
+    // library.
+    let d32 = Dec32::<2>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d32:>9}|{d32:<9}|{d32:*^9}|{d32:+09}|{d32:.4}|{d32:^+12.1}"
+    );
+    let d0 = Dec32::<0>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d0:>9}|{d0:<9}|{d0:*^9}|{d0:+09}|{d0:.4}|{d0:^+12.1}"
+    );
+    let d64 = Dec64::<18>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d64:>29}|{d64:<29}|{d64:*^29}|{d64:+029}|{d64:.24}|{d64:^+32.1}"
+    );
+    let fx = Fx32::<24>::from_raw(bb(1)).display::<9>(mode());
+    let _ = write!(
+        sink,
+        "{fx:>19}|{fx:<19}|{fx:*^19}|{fx:+019}|{fx:.14}|{fx:^+22.1}"
+    );
+
     // Debug of the decimal types and of what is built on them.
     let d = Dec32::<2>::from_raw(bb(1));
     let _ = write!(sink, "{d:?}{d:#?}");

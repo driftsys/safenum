@@ -75,13 +75,15 @@ converting to `Dec32`, with an explicit rounding mode either way.
 - **`display`** rounds the value once to `DIGITS` decimal digits and returns it
   as an `FxDisplay<DIGITS>`: `scaled()` gives the rounded integer (units of
   `10^-DIGITS`, an `i64`), and `Display` writes the sign, the integer part and
-  exactly `DIGITS` fractional digits, ignoring every formatter flag. There is no
-  `Display` on `Fx32` itself: a decimal text of a binary value is a rounding,
-  and a rounding takes a mode. The text is exact when `DIGITS >= F`. It cannot
-  fail, since `|raw * 10^9| < 2^61`; a value that rounds to zero is written
-  without a sign. Error otherwise: directed modes less than `10^-DIGITS`,
-  nearest modes at most half of it. Cost: one multiplication and one shift, then
-  the divisions of the integer formatting.
+  exactly `DIGITS` fractional digits. Width, fill, alignment, `0` and `+` are
+  honoured as for [`Dec32`](dec.md); a precision does not round again (one above
+  `DIGITS` adds zeros, one below is ignored). There is no `Display` on `Fx32`
+  itself: a decimal text of a binary value is a rounding, and a rounding takes a
+  mode. The text is exact when `DIGITS >= F`. It cannot fail, since
+  `|raw * 10^9| < 2^61`; a value that rounds to zero is written without a sign.
+  Error otherwise: directed modes less than `10^-DIGITS`, nearest modes at most
+  half of it. Cost: one multiplication and one shift, then the divisions of the
+  integer formatting.
 - **`parse`** reads the grammar of `Dec32::parse` (an optional `-`, digits,
   optionally a point and digits; no `+`, exponent or space) with any number of
   fractional digits, and returns the correct rounding of the whole text: no
@@ -223,7 +225,9 @@ converting to `Dec32`, with an explicit rounding mode either way.
   `display_rounds_once` in `src/text.rs`, oracle tests `fx_display_*` (the
   rounded integer, the shape of the text, and reading it back as a `Dec32`),
   grid test `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
-  `compile_fail` doctest for `DIGITS = 10`.
+  `compile_fail` doctest for `DIGITS = 10`. The flags: unit test
+  `fx_display_flags`, the same oracle and grid tests, the exhaustive test
+  `display_flags_short_texts`, and the harnesses of the decimal type.
 - `Debug`: unit test `debug_of_a_binary_value_is_the_type_and_the_raw_integer`
   in `src/debug.rs`, and the harness, oracle and grid tests listed for
   [`Dec32`](dec.md).
