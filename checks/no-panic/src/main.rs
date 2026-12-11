@@ -58,6 +58,10 @@ macro_rules! dec32 {
         bb(a.saturating_sub(b));
         bb(a.checked_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
+        bb(T::checked_from_f64(bb(1.5f64), m));
+        bb(T::checked_from_f32(bb(1.5f32), m));
+        bb(a.to_f64(m));
+        bb(a.to_f32(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
@@ -113,6 +117,10 @@ macro_rules! fx32 {
         bb(a.saturating_div_to::<30, 0>(Fx32::from_raw(bb(1)), m));
         bb(a.checked_div(b, m));
         bb(a.saturating_div(b, m));
+        bb(T::checked_from_f64(bb(1.5f64), m));
+        bb(T::checked_from_f32(bb(1.5f32), m));
+        bb(a.to_f64());
+        bb(a.to_f32(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));

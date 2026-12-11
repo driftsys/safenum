@@ -73,6 +73,10 @@ mod dec;
 mod dec64;
 mod exp;
 mod filter;
+// Kani always builds the conversions, so that its harness list does not
+// depend on a feature flag (`just kani-shard`).
+#[cfg(any(feature = "float", kani))]
+mod float;
 mod fx;
 mod fx64;
 mod int128;
