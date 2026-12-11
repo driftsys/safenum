@@ -67,10 +67,12 @@
 )]
 
 mod atan;
+mod buffer;
 mod convert;
 mod dec;
 mod dec64;
 mod exp;
+mod exp64;
 mod filter;
 // Kani always builds the conversions, so that its harness list does not
 // depend on a feature flag (`just kani-shard`).
@@ -80,20 +82,23 @@ mod fx;
 mod fx64;
 mod int128;
 mod log;
+mod log64;
 mod pow;
 mod rounding;
 mod signal;
+mod text;
 mod trig;
 mod wide;
 
 pub use convert::div_round;
-pub use dec::{Dec32, ParseDecError};
+pub use dec::Dec32;
 pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
-pub use fx::{Fx32, FxDisplay};
+pub use fx::Fx32;
 pub use fx64::{Fx64, FxDisplay64};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
+pub use text::{FxDisplay, ParseDecError};
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
@@ -137,4 +142,5 @@ mod big;
 #[doc = include_str!("../docs/math/trig.md")]
 #[doc = include_str!("../docs/math/atan.md")]
 #[doc = include_str!("../docs/guide/choosing.md")]
+#[doc = include_str!("../skills/safenum/SKILL.md")]
 struct BookDoctests;

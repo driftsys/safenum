@@ -167,6 +167,12 @@ operations! {
     fx64_div: |a, b| F64::from_raw(wide(a, b)).checked_div(F64::from_raw(wide(b, a)), MODE);
     fx64_to_dec: |a, b| F64::from_raw(wide(a, b)).checked_to_dec::<4>(MODE);
     fx64_display: |a, b| F64::from_raw(wide(a, b)).display::<4>(MODE).scaled();
+    fx64_exp: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp(MODE);
+    fx64_exp2: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp2(MODE);
+    fx64_exp10: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp10(MODE);
+    fx64_ln: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
+    fx64_log2: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log2(MODE);
+    fx64_log10: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
 
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
@@ -174,6 +180,10 @@ operations! {
     dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
     dec64_round_to_int: |a, b| D64::from_raw(wide(a, b)).round_to_int(MODE);
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
+    dec64_exp: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp(MODE), b);
+    dec64_exp10: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp10(MODE), b);
+    dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
+    dec64_log10: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
 
     signal_decode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
         Some(coding) => coding.checked_decode((a >> 16) as i64),
@@ -200,6 +210,41 @@ operations! {
             filter.value(MODE).raw()
         }
         None => 0,
+    };
+    // The functions of the 64-bit types.
+    fx64_mul_to: |a, b| F64::from_raw(wide(a, b)).checked_mul_to::<40, 20>(Fx64::from_raw(wide(b, a)), MODE);
+    fx64_div_to: |a, b| F64::from_raw(wide(a, b)).checked_div_to::<40, 20>(Fx64::from_raw(wide(b, a)), MODE);
+    // A quotient scaled down: its divisor exceeds 64 bits.
+    fx64_div_to_down: |a, b| F64::from_raw(wide(a, b)).checked_div_to::<8, 8>(Fx64::from_raw(wide(b, a)), MODE);
+    fx64_sqrt: |a, b| (F64::from_raw(wide(positive(a), b & i32::MAX)).checked_sqrt(MODE), b);
+    fx64_recip: |a, b| F64::from_raw(wide(a, b)).checked_recip(MODE);
+    // A hypotenuse is the same code for the decimal and the binary type.
+    hypot64: |a, b| F64::from_raw(wide(a, b)).checked_hypot(F64::from_raw(wide(b, a)), MODE);
+    dec64_mul_to: |a, b| D64::from_raw(wide(a, b)).checked_mul_to::<6, 2>(Dec64::from_raw(wide(b, a)), MODE);
+    // A product whose step exceeds 10^18: two divisions.
+    dec64_mul_to_two: |a, b| Dec64::<18>::from_raw(wide(a, b)).checked_mul_to::<18, 12>(Dec64::from_raw(wide(b, a)), MODE);
+    dec64_div_to: |a, b| D64::from_raw(wide(a, b)).checked_div_to::<6, 2>(Dec64::from_raw(wide(b, a)), MODE);
+    // A quotient scaled down: its divisor exceeds 64 bits.
+    dec64_div_to_down: |a, b| D64::from_raw(wide(a, b)).checked_div_to::<1, 1>(Dec64::from_raw(wide(b, a)), MODE);
+    dec64_sqrt: |a, b| (D64::from_raw(wide(positive(a), b & i32::MAX)).checked_sqrt(MODE), b);
+    dec64_recip: |a, b| D64::from_raw(wide(a, b)).checked_recip(MODE);
+
+    // Decimal text into a byte buffer, without `core::fmt`. The buffer
+    // goes through `black_box`, so that its bytes are written.
+    dec32_text: |a, b| {
+        let mut buf = [0u8; 12];
+        let len = D::from_raw(a).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len, b)
+    };
+    dec64_text: |a, b| {
+        let mut buf = [0u8; 21];
+        let len = D64::from_raw(wide(a, b)).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len)
+    };
+    fx32_display_text: |a, b| {
+        let mut buf = [0u8; 16];
+        let len = F::from_raw(a).display::<4>(MODE).checked_text(&mut buf).map(<[u8]>::len);
+        (bb(buf), len, b)
     };
 }
 

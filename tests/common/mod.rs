@@ -9,6 +9,7 @@ pub mod big;
 pub mod faithful;
 #[cfg(feature = "float")]
 pub mod float;
+pub mod wide;
 
 use safenum::{ParseDecError, Rounding};
 
@@ -180,4 +181,56 @@ pub fn exact_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
         }
     }
     unreachable!("no rounded quotient beside the floor")
+}
+
+/// The decimal text of `raw * 10^-digits`, built digit by digit from the
+/// last one: the sign, at least one integer digit and, for `digits > 0`, a
+/// point and exactly `digits` digits. It uses no formatting machinery.
+pub fn decimal_text_ref(raw: i128, digits: u32) -> String {
+    let mut mag = raw.unsigned_abs();
+    let mut out = Vec::new();
+    for _ in 0..digits {
+        out.push(b'0' + (mag % 10) as u8);
+        mag /= 10;
+    }
+    if digits > 0 {
+        out.push(b'.');
+    }
+    loop {
+        out.push(b'0' + (mag % 10) as u8);
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if raw < 0 {
+        out.push(b'-');
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap()
+}
+
+/// The contract of a `checked_text`: `want` at the start of a buffer that
+/// is long enough, with the bytes after it untouched; `None` and an
+/// untouched buffer for every shorter length; and `want` no longer than
+/// `max_len`, the `TEXT_LEN` of the type.
+pub fn check_text(
+    want: &str,
+    max_len: usize,
+    write: impl for<'a> Fn(&'a mut [u8]) -> Option<&'a [u8]>,
+) {
+    const MARK: u8 = 0xAA;
+    let len = want.len();
+    assert!(len <= max_len, "{want}: longer than TEXT_LEN = {max_len}");
+    for size in [len, max_len, max_len + 2] {
+        let mut buf = vec![MARK; size];
+        assert_eq!(write(&mut buf), Some(want.as_bytes()), "{want} into {size}");
+        assert_eq!(&buf[..len], want.as_bytes(), "{want} into {size}");
+        assert!(buf[len..].iter().all(|&b| b == MARK), "{want} into {size}");
+    }
+    for size in 0..len {
+        let mut buf = vec![MARK; size];
+        assert_eq!(write(&mut buf), None, "{want} into {size}");
+        assert!(buf.iter().all(|&b| b == MARK), "{want} into {size}");
+    }
 }
