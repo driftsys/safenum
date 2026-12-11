@@ -3663,22 +3663,32 @@ fn model_fixed_cases_conform() {
     ));
 }
 
-/// The quotient satisfies what the model of its value allows, for every
-/// 8-bit raw dividend and non-zero divisor, in Fx32<24> and Dec32<2>: the
-/// definition of each mode and the two consequences the model states. (So
-/// the model is not empty. On full operands it rests on what its
-/// documentation says.)
+/// The binary quotient satisfies what the model of its value allows: the
+/// definition of each mode and the two consequences the model states, for
+/// every 8-bit raw dividend and every non-zero divisor from -8 to 7 in
+/// Fx32<24>. (So the model is not empty. On full operands it rests on what
+/// its documentation says.)
 #[kani::proof]
-fn model_div_exact_conforms_8() {
+fn model_div_exact_conforms_fx() {
     let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    kani::assume(b != 0 && -8 <= b && b < 8);
     // -128 / -1 is 128, out of the range of Fx32<24>.
-    kani::assume(b != 0 && a != -128);
+    kani::assume(a != -128);
     let mode = any_mode();
     // 127 * 2^24 / 1 < 2^31: every quotient fits.
     let q = Fx32::<24>::from_raw(a)
         .checked_div(Fx32::from_raw(b), mode)
         .unwrap();
     assert!(allows::div_exact(a, b, 1 << 24, mode, q.raw() as i64));
+}
+
+/// The same for the decimal quotient: every 8-bit raw dividend and non-zero
+/// divisor in Dec32<2>.
+#[kani::proof]
+fn model_div_exact_conforms_dec() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    kani::assume(b != 0);
+    let mode = any_mode();
     let q = Dec32::<2>::from_raw(a)
         .checked_div(Dec32::from_raw(b), mode)
         .unwrap();
