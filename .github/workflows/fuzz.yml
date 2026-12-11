@@ -1,0 +1,49 @@
+name: fuzz
+
+# Differential fuzzing of each operation family against the exact reference
+# model (checks/fuzz, `just fuzz`). It needs a nightly toolchain and runs for
+# a fixed time, so it runs on a schedule and by hand, not on every change; the
+# `ci` workflow only compiles the targets.
+on:
+  schedule:
+    - cron: "17 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds to run each target
+        default: "600"
+
+permissions:
+  contents: read
+
+env:
+  JUST_VERSION: 1.38.0
+  CARGO_FUZZ_VERSION: 0.13.2
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [convert, arith, functions, wide, text]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }}
+      - name: install the nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install "$(just --evaluate fuzz_toolchain)" --profile minimal
+          cargo install cargo-fuzz --locked --version "$CARGO_FUZZ_VERSION"
+      - run: just fuzz ${{ matrix.target }} ${{ inputs.seconds || '600' }}
+      # A failing input is the start of a regression test: see the Fuzzing
+      # section of docs/guide/verification.md.
+      - name: keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: checks/fuzz/artifacts/${{ matrix.target }}
