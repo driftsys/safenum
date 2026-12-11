@@ -24,6 +24,7 @@ use crate::log64;
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::signal::padding;
+use crate::text::{decimal_len, field};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{
@@ -1093,6 +1094,59 @@ fn dec_mul_to_0_0_2_exact() {
         Some(p) => assert!(p.raw() as i64 == wide),
         None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
     }
+}
+
+/// Where a number goes in a field, every length, width, zero flag and
+/// alignment: no overflow; the fill, the zeros and the number make the
+/// width, or nothing is added to a number that is already as long. The
+/// zero flag puts everything between the sign and the digits and overrides
+/// the alignment; otherwise the fill is after the number on the left,
+/// before it on the right and when no alignment is asked, and split with
+/// the odd unit after the number in the centre.
+#[kani::proof]
+fn display_field_total() {
+    use core::fmt::Alignment::{Center, Left, Right};
+    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
+    let zero: bool = kani::any();
+    let align = match kani::any::<u8>() % 4 {
+        0 => None,
+        1 => Some(Left),
+        2 => Some(Center),
+        _ => Some(Right),
+    };
+    let (before, zeros, after) = field(len, width, zero, align);
+    let wanted = match width {
+        Some(width) if width > len => width,
+        _ => len,
+    };
+    let total = before as u128 + zeros as u128 + len as u128 + after as u128;
+    assert!(total == wanted as u128);
+    if zero {
+        assert!(before == 0 && after == 0);
+    } else {
+        assert!(zeros == 0);
+        match align {
+            Some(Left) => assert!(before == 0),
+            Some(Center) => assert!(before <= after && after - before <= 1),
+            Some(Right) | None => assert!(after == 0),
+        }
+    }
+}
+
+/// The number of decimal digits, every `u64`: between 1 and 20, and the
+/// value lies between the two powers of ten that the count names.
+#[kani::proof]
+#[kani::unwind(21)]
+fn decimal_len_total() {
+    let x: u64 = kani::any();
+    let len = decimal_len(x);
+    assert!(1 <= len && len <= 20);
+    // 10^len > x, read without overflow at len = 20.
+    match 10u64.checked_pow(len as u32) {
+        Some(above) => assert!(x < above),
+        None => assert!(len == 20),
+    }
+    assert!(len == 1 || x >= 10u64.pow(len as u32 - 1));
 }
 
 /// The name that `Debug` writes before a value, every `u64` parameter: no
