@@ -153,21 +153,29 @@ macro_rules! fx32 {
         let _ = bb(T::parse(bb("1.5"), m));
         bb(a.to_fx64());
 
+        // Debug, plain and pretty, into a sink that keeps nothing.
+        let mut sink = Sink;
+        let _ = write!(sink, "{a:?}{a:#?}{a:x?}");
+        let shown = a.display::<9>(m);
+        let _ = write!(sink, "{shown:?}{shown:#?}");
         if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
             bb(low_pass.update(b));
             low_pass.reset(a);
             bb(low_pass.value());
+            let _ = write!(sink, "{low_pass:?}{low_pass:#?}");
         }
         let mut average = MovingAverage::<$f, 4>::new();
         average.update(a);
         bb(average.value(m));
         bb(average.len());
         average.reset();
+        let _ = write!(sink, "{average:?}{average:#?}");
         if let Some(mut integrator) = Integrator::<$f>::new(Fx32::<10>::from_raw(bb(1)), a, b) {
             integrator.saturating_update(a);
             bb(integrator.value(m));
             bb(integrator.is_saturated());
             integrator.reset();
+            let _ = write!(sink, "{integrator:?}{integrator:#?}");
         }
     })*};
 }
@@ -329,6 +337,24 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // Debug of the decimal types and of what is built on them.
+    let d = Dec32::<2>::from_raw(bb(1));
+    let _ = write!(sink, "{d:?}{d:#?}");
+    let d0 = Dec32::<0>::from_raw(bb(1));
+    let _ = write!(sink, "{d0:?}{d0:#?}");
+    if let Some(coding) = Linear::<2>::new(d, d) {
+        let _ = write!(sink, "{coding:?}{coding:#?}");
+        let def = SignalDef {
+            coding,
+            raw_min: bb(0),
+            raw_max: bb(250),
+            not_available: bb(Some(255)),
+            error: bb(None),
+        };
+        let signal = def.decode(bb(5));
+        let _ = write!(sink, "{def:?}{def:#?}{signal:?}{signal:#?}");
+    }
+
     serde_entries();
     // Text into a byte buffer, of a length the compiler cannot know.
     let mut text = [0u8; 24];
