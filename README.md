@@ -133,6 +133,11 @@ chosen for a lossless round trip (`round_trip`), and text in and out
 by property, with floats, `fixed`, `cordic` and `rust_decimal`, and says when
 another choice is better.
 
+For an AI coding agent, [`skills/safenum/`](skills/safenum/SKILL.md) is a skill
+that states the method as a procedure: choosing the formats, counting the
+roundings, choosing each rounding mode, handling overflow, and weighing
+precision against cost. Its examples are compiled and run by `cargo test`.
+
 [What a version promises](docs/guide/stability.md) says which changes are
 breaking for this crate, values and domains included, and what a 1.0 requires.
 
