@@ -23,6 +23,10 @@ signals: two kinds of number, explicit conversions, and machine-checked bounds.
 - **Floats only at the border, and only on request.** The optional `float`
   feature converts a value from and to an `f32` or `f64`, in a rounding mode,
   from the bits of the float: no floating-point operation runs, even then.
+- **No dependency, unless asked.** The optional `serde` feature implements
+  `Serialize` and `Deserialize`: a decimal value as its exact text where a
+  person reads the data and as its raw integer elsewhere, a binary value as its
+  raw integer, without allocation.
 
 Convention: the sign bit counts in the integer part, as in the `fixed` crate.
 `Fx32<24>` is Q8.24 and `Fx32<16>` is Q16.16. In ARM `Qm.n` notation the sign is

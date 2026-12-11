@@ -274,6 +274,16 @@ operations where those are correctly rounded.
 The decimal conversion to a float divides 128 bits by the scale: its value is
 proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
 
+### The `serde` feature
+
+Through the minimal data format of `tests/common/wire.rs`, with an error type
+that formats nothing.
+
+| Harness                     | Format                                                                                | Input domain                                              | Property                                                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `serde_raw_round_trip`      | `Fx32<16>` in both kinds of data format, `Dec32<2>` in one that is not human-readable | all `i32` raw values; all `i64` for the integer read back | the format receives the raw integer; it is read back as the same value; an `i64` is accepted exactly when it fits an `i32`; `Dec32` refuses an integer where text is expected |
+| `serde_raw_round_trip_wide` | `Fx64<32>`, `Dec64<4>`                                                                | all `i64` raw values; all `i32` for the integer read back | the same on 64 bits; an `i32` is read as the same integer                                                                                                                     |
+
 ## Where the proofs stop
 
 | Not proved                                                                                                                                                                                                                                             | Established by                                                                                                                                                                                             |
@@ -294,6 +304,7 @@ proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
 | The 64 by 64 product from 32-bit pieces (the equivalence of two multipliers did not finish, even for 8-bit operands)                                                                                                                                   | unit test on carry patterns and 200,000 pairs against native 128-bit arithmetic; every exponential test; `exp_total` shows it cannot overflow                                                              |
 | Any format without a harness                                                                                                                                                                                                                           | grid tests over every `D` and every `F`                                                                                                                                                                    |
 | The parser on texts longer than 4 bytes                                                                                                                                                                                                                | exhaustive test on 299,593 short texts, oracle tests                                                                                                                                                       |
+| The text form of a decimal type under the `serde` feature (the formatting machinery of `core` under the solver)                                                                                                                                        | unit, oracle and exhaustive tests against JSON and the minimal format; the harnesses of `parse`                                                                                                            |
 | The digits of a text written into a byte buffer, for a magnitude above 16 bits (one division by ten per digit, then the product back)                                                                                                                  | the shape is proved on every magnitude; the digits by oracle, grid and exhaustive tests against two independent writings of the text                                                                       |
 | The round trip for formats other than the working pair                                                                                                                                                                                                 | grid tests on all 310 pairs, both directions                                                                                                                                                               |
 | Value of a 64-bit exponential or logarithm away from its exact points (a bound against a real number, through forty to fifty 64-bit products), and the absence of panic of the final rounding of an exponential with a fraction that is not zero       | constants recomputed by the reference, measured error of each kernel asserted against its derived bound, known values from an independent computation, oracle, grid and exhaustive tests in every format   |
@@ -316,6 +327,10 @@ just kani
 ```
 
 A single harness: `cargo kani --harness dec2_fx24_roundtrip`.
+
+The proofs are built with every optional feature, here and in the parts below:
+`Cargo.toml` says so under `[package.metadata.kani.flags]`, because
+`cargo kani list`, which deals out the parts, takes no feature flag.
 
 CI runs the harnesses in four parts side by side, `just kani-shard 0 4` to
 `just kani-shard 3 4`: the harnesses are taken in the order of their names and
