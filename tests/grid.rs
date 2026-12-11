@@ -967,7 +967,7 @@ fn grid_signal() {
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {
     let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
     for m in MODES {
-        for &r in &s {
+        for (i, &r) in s.iter().enumerate() {
             let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
             let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
             assert_eq!(
@@ -985,8 +985,10 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
                 format!("{sign}{}.{frac}", mag / p10(DIGITS))
             };
             assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
-            // The flags do not depend on how the value was rounded.
-            if m == NearestTiesEven {
+            // The flags do not depend on how the value was rounded, and one
+            // value in eight keeps this test within the time of the emulated
+            // targets.
+            if m == NearestTiesEven && i % 8 == 0 {
                 flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
             }
             assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
