@@ -50,6 +50,12 @@ optimisation, which would remove paths that an ordinary build keeps. A last
 build adds a deliberate panic and must fail, which shows that the check can
 still fail.
 
+`checks/no-fmt/check.sh` is a second check of the compiled code, for one claim:
+`checked_text` writes decimal text without `core::fmt`. It builds a program that
+calls only that function, for the same target and at both optimisation levels,
+and searches its symbols for the formatting machinery; the same search on a
+program that calls `Display` must find it.
+
 What it does not cover: a build with overflow checks or debug assertions turned
 on, where the compiler adds its own tests to every addition; other targets and
 other compiler versions than the pinned one; and the formats that the program
@@ -81,7 +87,14 @@ Proved for all inputs:
   operands; the value of the exact operations (sums, negation, integers,
   rescaling to more bits or digits, narrowing) for every 64-bit operand; the
   absence of panic of the binary product, of the integer factors and of
-  `round_to_int` for every pair of 64-bit values.
+  `round_to_int` for every pair of 64-bit values. Their functions: the 128-bit
+  integer root on 16-bit radicands and at the top of its range, and its absence
+  of panic for every 128-bit radicand; the square root, the reciprocal, the
+  hypotenuse and the mixed-format products and quotients against the definition
+  of each mode on small operands; the absence of panic of the binary root and of
+  the mixed-format binary product for every 64-bit value. Their exponentials and
+  logarithms: the exact points; the absence of panic of both kernels and of the
+  logarithms as a whole.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -137,6 +150,11 @@ Not proved, tested only:
 - The **value** of a product, a quotient or a conversion of the 64-bit types on
   full 64-bit operands: a symbolic 128-bit multiplication or division is beyond
   the solver. The tests reach every format and both ends of the range.
+- The **value** of a square root, a reciprocal, a hypotenuse or a mixed-format
+  product or quotient of the 64-bit types beyond the small operands above, and
+  the absence of panic of the decimal ones on a full 64-bit operand: the root
+  runs 64 steps on a 128-bit radicand. The tests check the definition in 256
+  bits, in every format.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
@@ -146,7 +164,9 @@ Not proved, tested only:
   nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
   bound is derived in the text; the tests recompute every constant, assert the
   measured error against the derived bound, and check results against a 256-bit
-  reference.
+  reference. The same holds for the exponentials and logarithms of the 64-bit
+  types, whose kernels chain forty to fifty 64-bit products; the rounding of a
+  64-bit exponential is proved free of panic for an integer argument only.
 
 ## Other targets
 
@@ -164,6 +184,34 @@ expected to fail; the runs turn that expectation into a check. An interpreter
 such as Miri was not retained for this: it executes the tests about a hundred
 times slower, which leaves a fraction of the suite, and its own purpose,
 undefined behaviour in `unsafe` code, has no object here.
+
+## Coverage
+
+`just coverage` runs the whole test suite under `cargo llvm-cov` and reports the
+lines of library code that no test executes. On the code of this release every
+function is entered, and about thirty lines of library code are not run.
+`checks/coverage/uncovered.txt` lists them, by file and text, and
+`just coverage-check` fails in CI when the list changes: a new line that no test
+runs is either covered or recorded with its reason.
+
+Every line recorded today is of one kind: the fallback of a guard that replaced
+a possible panic.
+
+| Text of the line                                                         | What it is                                                                                                           |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return ZERO;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
+| `None => 0,`, `None => None,`, `None => Self(0),`                        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
+| `}` in `src/filter.rs`                                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
+
+These branches exist so that the compiled code holds no panic
+([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
+can. The comment at each one says why, and the Kani harnesses that end in
+`_total` run the same functions on every input without reaching an assertion in
+them.
+
+The figure is line coverage. Branch coverage needs a nightly compiler and is not
+measured; the mutation testing above is the stronger statement about branches,
+since it requires that changing each condition changes a test result.
 
 ## What is outside the claims
 

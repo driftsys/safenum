@@ -199,6 +199,34 @@ jobs:
           tool: just@${{ env.JUST_VERSION }},cargo-semver-checks
       - run: just semver
 
+  # Lines of library code that no test runs: the list is recorded, and a new
+  # one is covered or given its reason (docs/guide/verification.md).
+  coverage:
+    name: coverage
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install the pinned toolchain
+        run: |
+          rustup show
+          rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }},cargo-llvm-cov
+      - run: just coverage-check
+      - name: publish the table
+        if: always()
+        run: |
+          {
+            echo '### Line coverage'
+            echo '```text'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # The crate is no_std: build it for two bare-metal targets so an accidental
   # std dependency fails here.
   no-std:
@@ -229,12 +257,19 @@ jobs:
 
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:
-    name: kani proofs
+    name: kani proofs (${{ matrix.shard }}/4)
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-latest
-    # About 50 minutes; the slowest harnesses take four to six minutes each.
+    # Four parts side by side, about a quarter of an hour of proofs each.
+    # The time of one harness varies several-fold from one runner to the
+    # next (one has taken from seven minutes to over an hour): the limit
+    # leaves room for that in the part that holds it.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
@@ -246,7 +281,7 @@ jobs:
           cargo install --locked kani-verifier --version "${KANI_VERSION}"
           cargo kani setup
           cargo kani --version
-      - run: just kani
+      - run: just kani-shard ${{ matrix.shard }} 4
 
   # Mutation testing: no mutant of src/ may survive the test suite. A pull
   # request tests the mutants of the lines it changes, in four parts: a large

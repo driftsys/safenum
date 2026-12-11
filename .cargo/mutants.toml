@@ -3,11 +3,19 @@
 # proofs/ is compiled only under `cargo kani`; the test suite cannot see it.
 exclude_globs = ["**/proofs/**"]
 
+# The optional features are part of the crate: mutate and test them too.
+all_features = true
+
 # Equivalent mutants: at x == i32::MAX (or MIN) both branches of sat_i32
 # return the same value, so `>` vs `>=` cannot be observed.
 exclude_re = [
   "replace > with >= in sat_i32",
   "replace < with <= in sat_i32",
+  # Equivalent: the text kernels of src/buffer.rs give a zero no sign
+  # (`negative && mag != 0`), so calling them with `raw <= 0` for
+  # `raw < 0` writes the same text. The kernels keep the test: it is their
+  # contract, and with it the compiler produces shorter code.
+  "replace < with <= in .*::checked_text",
   # Equivalent: when r == q0 the estimate is not too large, and then
   # r < 2^64 - norm (Möller and Granlund, theorem 2). Taking the branch
   # adds norm without wrapping, and the next test takes it back.

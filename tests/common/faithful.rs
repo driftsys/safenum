@@ -489,3 +489,139 @@ pub fn check_atan2(
     }
     check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
 }
+
+/// Allowance for the error of the reference on a result of the 64-bit
+/// types, which is below 2^64: far below their `eta`.
+const SLACK_WIDE_LOG2: u32 = 120;
+
+/// The error bound of a 64-bit exponential whose true result is `y` steps:
+/// the smaller of `2^-34` and `2^-97 y`.
+pub fn exp_eta_wide(y: &Big) -> Big {
+    let (a, b) = (pow2(34), y.shr(97));
+    if le(&a, &b) { a } else { b }
+}
+
+/// The error bound of a 64-bit logarithm whose result has `scale` steps
+/// per unit: `2^-99 * scale` of a step, which is at most `2^-37`.
+pub fn log_eta_wide(scale: u64) -> Big {
+    Big::real(scale).shr(99)
+}
+
+/// [`check_faithful_signed`] for a result of the 64-bit types: the same
+/// contract, with `None` only when a result allowed by the bounds is
+/// outside `i64`. A magnitude above 2^66 is far out of range: the result
+/// is then `None`.
+pub fn check_faithful_wide(
+    got: Option<i64>,
+    neg: bool,
+    y: &Big,
+    mode: Rounding,
+    eta: &Big,
+) -> Result<(), String> {
+    if y.cmp(&Big::real(1).shl(66)) == Ordering::Greater {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a result far out of range"))
+        };
+    }
+    // Everything is shifted up by 2^70, so that the comparisons are between
+    // positive numbers.
+    let at = |v: i128| {
+        let x = ((1i128 << 70) + v) as u128;
+        Big(std::vec![x as u64, (x >> 64) as u64]).shl(FRAC)
+    };
+    let y = if neg { at(0).sub(y) } else { at(0).add(y) };
+    let slack = pow2(SLACK_WIDE_LOG2);
+    let near = pow2(1).add(eta);
+    let far = pow2(0).add(eta).add(eta);
+    let trunc = mode == Rounding::Trunc;
+    // Trunc is Floor or Ceil, by the sign of the true result.
+    let mode = match mode {
+        Rounding::Trunc if neg => Rounding::Ceil,
+        Rounding::Trunc => Rounding::Floor,
+        m => m,
+    };
+    // The interval of the reals whose integers are allowed results.
+    let (lo, hi) = match mode {
+        Rounding::Floor => (y.sub(&far), y.clone()),
+        Rounding::Ceil => (y.clone(), y.add(&far)),
+        _ => (y.sub(&near), y.add(&near)),
+    };
+    let Some(r) = got else {
+        let below = le(&lo, &at(i64::MIN as i128 - 1).add(&slack));
+        let above = le(&at(i64::MAX as i128 + 1), &hi.add(&slack));
+        return if below || above {
+            Ok(())
+        } else {
+            Err(format!("None for a result that fits ({mode:?})"))
+        };
+    };
+    if trunc && r != 0 && (r < 0) != neg {
+        return Err(format!("Trunc returned {r}, of the opposite sign"));
+    }
+    let r_real = at(r as i128);
+    let ok = match mode {
+        // The open end of the interval is strict.
+        Rounding::Floor => {
+            lo.cmp(&r_real.add(&slack)) == Ordering::Less && le(&r_real, &hi.add(&slack))
+        }
+        Rounding::Ceil => {
+            le(&lo, &r_real.add(&slack)) && r_real.cmp(&hi.add(&slack)) == Ordering::Less
+        }
+        _ => le(&lo, &r_real.add(&slack)) && le(&r_real, &hi.add(&slack)),
+    };
+    if ok {
+        Ok(())
+    } else {
+        let dist = r_real.abs_diff(&y);
+        Err(format!(
+            "{r} is outside the bound for {mode:?} (distance {:e} steps)",
+            dist.shr(FRAC - 64).low_u128() as f64 / 2f64.powi(64)
+        ))
+    }
+}
+
+/// Does `got` honour the contract of a 64-bit exponential whose true
+/// result is `y` steps, as the reference gives it? A result the reference
+/// clamped to zero, or one below 2^-70 of a step, is positive and far
+/// below half a step: zero, or one step under `Ceil`.
+pub fn check_exp_wide(got: Option<i64>, y: &Big, mode: Rounding) -> Result<(), String> {
+    if le(y, &pow2(70)) {
+        let want = (mode == Rounding::Ceil) as i64;
+        return if got == Some(want) {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a tiny result, expected {want}"))
+        };
+    }
+    check_faithful_wide(got, false, y, mode, &exp_eta_wide(y))
+}
+
+/// [`exp_window`] for the 64-bit types: the raw arguments `raw / den` for
+/// which `base^x * den` is neither rounded to zero nor out of range, with
+/// a margin on both sides.
+pub fn exp_window_wide(base: super::big::Base, den: u64) -> (i64, i64) {
+    let log2_base = match base {
+        super::big::Base::Two => 1.0,
+        super::big::Base::E => std::f64::consts::LOG2_E,
+        super::big::Base::Ten => std::f64::consts::LOG2_10,
+    };
+    let bits = (den as f64).log2();
+    let lo = -(bits + 4.0) / log2_base * den as f64;
+    let hi = (64.0 - bits) / log2_base * den as f64;
+    // A float to integer cast saturates.
+    (lo as i64, hi as i64)
+}
+
+/// The reference of a 64-bit exponential, `base^(raw / den) * den`, for any
+/// raw argument. An argument far outside [`exp_window_wide`] is brought
+/// back to eight units above it or eighty below: the result is still far
+/// above 2^66, or far below 2^-70 of a step, which is all the checker reads
+/// there, and the reference is spared an exponent it was not written for.
+pub fn exp_ref_wide(base: super::big::Base, raw: i64, den: u64) -> Big {
+    let (lo, hi) = exp_window_wide(base, den);
+    let (lo, hi) = (lo as i128 - 80 * den as i128, hi as i128 + 8 * den as i128);
+    let raw = (raw as i128).clamp(lo, hi) as i64;
+    super::big::exp_ref(base, raw, den, den)
+}

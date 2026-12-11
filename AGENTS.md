@@ -7,16 +7,16 @@ Instructions for AI coding agents working in this repository.
 `safenum` — exact fixed-point arithmetic for safety-critical systems. Sibling of
 [`safeio`](https://github.com/driftsys/safeio).
 
-Rust 2024, `no_std`, no dependency, no `unsafe`, no floating point, no panic in
-the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and explicit,
-bounded conversions between them, with 64-bit companions (`Dec64<D>`, `Fx64<F>`)
-that round through the 128-bit kernels of `src/int128.rs` and the reciprocal
-divisions of `src/convert.rs`. Every rounding operation takes a `Rounding` mode
-and goes through the rounding kernels of `src/convert.rs` (`div_round`,
-`div_round_pos`, `shr_round`, `sqrt_round` for the square root, `interp_round`
-for interpolation). The faithful functions (`src/exp.rs`, `src/log.rs`,
-`src/pow.rs`, `src/trig.rs`, `src/atan.rs`) round through the wide shift of
-`src/wide.rs`, with the error bound of their kernel.
+Rust 2024, `no_std`, no dependency, no `unsafe`, no floating-point operation, no
+panic in the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and
+explicit, bounded conversions between them, with 64-bit companions (`Dec64<D>`,
+`Fx64<F>`) that round through the 128-bit kernels of `src/int128.rs` and the
+reciprocal divisions of `src/convert.rs`. Every rounding operation takes a
+`Rounding` mode and goes through the rounding kernels of `src/convert.rs`
+(`div_round`, `div_round_pos`, `shr_round`, `sqrt_round` for the square root,
+`interp_round` for interpolation). The faithful functions (`src/exp.rs`,
+`src/log.rs`, `src/pow.rs`, `src/trig.rs`, `src/atan.rs`) round through the wide
+shift of `src/wide.rs`, with the error bound of their kernel.
 
 Rules that hold for every change:
 
@@ -44,6 +44,9 @@ Rules that hold for every change:
   `#[expect(clippy::arithmetic_side_effects, reason = "...")]` that states the
   bound of every flagged operation in it, or uses the `checked_`, `saturating_`
   or `wrapping_` form. A reason that rests on what the callers pass says so.
+- The `float` feature (`src/float.rs`) converts from and to the bits of a float
+  with integer operations only. It is the one place where `f32` and `f64`
+  appear; `just no-panic` fails if a soft-float routine is linked.
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests
@@ -68,10 +71,12 @@ just test-32    # the test suite on 32-bit x86, natively (needs gcc-multilib)
 just test-be    # the test suite on big-endian s390x, under qemu (needs the s390x cross toolchain)
 just msrv       # build and test with the oldest supported compiler (Cargo.toml rust-version)
 just semver     # public interface against the last published version (needs cargo-semver-checks)
+just coverage-check  # uncovered lines of library code against checks/coverage/uncovered.txt (needs cargo-llvm-cov)
 just no-panic   # link check: no panic path in the public operations (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)
+just kani-shard 0 4  # one part of them, as CI runs them side by side (needs jq)
 just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)
 just book       # build the book into target/book (needs mdbook)
@@ -81,9 +86,10 @@ just release    # git-std bump (changelog + tag) on a clean, CI-green main
 
 CI (`.github/workflows/ci.yml`) runs only `just` recipes. On a pull request the
 mutation job tests the mutants of the changed lines only; the full run happens
-on `main`, cut into twelve parallel parts (`just mutants-shard`). CI skips what
-a change cannot affect (`just ci-scope`): add a new file there only if no build,
-test or proof reads it.
+on `main`, cut into twelve parallel parts (`just mutants-shard`). The Kani
+harnesses run in four parallel parts (`just kani-shard`). CI skips what a change
+cannot affect (`just ci-scope`): add a new file there only if no build, test or
+proof reads it.
 
 ## Workflow
 
