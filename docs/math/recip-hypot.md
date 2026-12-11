@@ -101,6 +101,9 @@ The reciprocal is one 64-bit division by the raw value. The hypotenuse is two
 multiplications, one addition and the steps of the integer root, one per bit of
 the result (32 at most).
 
+The 64-bit types have the same two functions with the same guarantees, on
+integers twice as wide: [The 64-bit types](wide.md), W8 and W9.
+
 ## Checked by
 
 - Unit tests `recip_known_values` and `hypot_known_values` (`src/fx.rs`,

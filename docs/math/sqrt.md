@@ -152,6 +152,11 @@ the hypotenuse of two large legs forms, is a seventh dearer. The time also
 depends on the magnitude of the input now: where that must not be observable,
 this function is not constant-time (nothing in this library claims to be).
 
+## On 64 bits
+
+`Dec64` and `Fx64` have the same square root, correctly rounded, from the same
+loop on a 128-bit radicand with 64 steps: [The 64-bit types](wide.md), W7.
+
 ## Checked by
 
 - Unit tests `sqrt_start_is_the_highest_power_of_four` (the start of the loop
