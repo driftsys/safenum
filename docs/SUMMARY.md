@@ -29,6 +29,7 @@
 
 # Using the library
 
+- [When to choose SafeNum](guide/comparison.md)
 - [Choosing a format](guide/choosing.md)
 - [What an operation costs](guide/cost.md)
 - [How the claims are checked](guide/verification.md)

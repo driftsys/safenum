@@ -1348,8 +1348,13 @@ fn log_of_non_positive_is_none() {
 /// value: no overflow in the reduction or in the polynomial, no index out
 /// of the tables. Its result is below 31, in units of 2^-59. (Its value
 /// is established by the tests.)
+///
+/// Kissat, not the default solver: the ten nested 64-bit products of the
+/// polynomial make this the slowest harness, and with CaDiCaL its time
+/// went from seven minutes to more than an hour on the same code.
 #[kani::proof]
 #[kani::unwind(12)]
+#[kani::solver(kissat)]
 fn log_kernel_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= i32::MAX as u32);
@@ -1376,8 +1381,11 @@ fn log_round_total() {
 /// of a raw value: no overflow in the two reductions, no index out of the
 /// tables. Its result is at most 31, in units of 2^-120. (Its value is
 /// established by the tests.)
+///
+/// Kissat, as for `log_kernel_total`: the same nested products.
 #[kani::proof]
 #[kani::unwind(10)]
+#[kani::solver(kissat)]
 fn pow_log_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= 1 << 31);
