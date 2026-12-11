@@ -94,8 +94,8 @@ the 32-bit types only.
   per mode; `mul_range`, `div_range` (with the clamped quotient),
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
-  and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
-  `parse_grammar`, `parse_reads_back_display`).
+  and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
 - `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
   `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
   `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests

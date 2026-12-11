@@ -84,17 +84,19 @@ mod log;
 mod pow;
 mod rounding;
 mod signal;
+mod text;
 mod trig;
 mod wide;
 
 pub use convert::div_round;
-pub use dec::{Dec32, ParseDecError};
+pub use dec::Dec32;
 pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
-pub use fx::{Fx32, FxDisplay};
+pub use fx::Fx32;
 pub use fx64::Fx64;
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
+pub use text::{FxDisplay, ParseDecError};
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
