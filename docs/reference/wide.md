@@ -73,6 +73,10 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                    |
 | `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                    |
 | `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30` |
+| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once |
+
+`parse` reads any number of fractional digits with integers below `2^66`, one
+128-bit division by ten per digit.
 
 ## On the 32-bit types
 
@@ -205,6 +209,11 @@ The decimal text of a binary value (`display`), the other faithful functions
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
   (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+- `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
+  tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
+  an exact integer quotient computed without a width limit), grid test
+  `grid_fx64_parse` (every `F`), exhaustive test `fx_parse_short_texts`,
+  `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
   (one column per mode, both signs), `isqrt_rem_wide_table`,
   `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table` (one column per mode);

@@ -9,8 +9,8 @@ use common::faithful::{
     powi_spec, powi_spec_wide,
 };
 use common::{
-    MODES, exact_round, fit, is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt,
-    parse_ref, sat,
+    MODES, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
+    is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, sat,
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Signal, SignalDef,
@@ -266,6 +266,77 @@ fn dec1_mul_window() {
             }
         }
     }
+}
+
+/// Decimal text into a binary value: every text of up to six characters
+/// over an alphabet that holds the grammar, the digits that make and break a
+/// tie, and two intruders, in the six modes, for three formats of the
+/// 32-bit type and two of the 64-bit type. The reference rounds with big
+/// integers; for these short texts it is itself compared with the rounded
+/// quotient of the definition, in 128 bits.
+#[test]
+fn fx_parse_short_texts() {
+    const ALPHABET: [char; 8] = ['-', '.', '0', '2', '5', '9', '+', 'e'];
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let upto = texts.len();
+        for i in from..upto {
+            for c in ALPHABET {
+                let mut t = texts[i].clone();
+                t.push(c);
+                texts.push(t);
+            }
+        }
+        from = upto;
+    }
+    assert_eq!(texts.len(), 299_593);
+    let mut accepted = 0;
+    for t in &texts {
+        // The decimal reader of the library accepts the same grammar; with
+        // nine digits it holds every fractional part of these texts.
+        let decimal = parse_ref(t, 9);
+        for mode in MODES {
+            let narrow = [
+                (Fx32::<0>::parse(t, mode).map(|v| v.raw() as i128), 0),
+                (Fx32::<1>::parse(t, mode).map(|v| v.raw() as i128), 1),
+                (Fx32::<16>::parse(t, mode).map(|v| v.raw() as i128), 16),
+            ];
+            for (got, f) in narrow {
+                assert_eq!(got, fx32_parse_ref(t, f, mode), "{t:?} F={f} {mode:?}");
+                // The definition: the value is num / 10^9 exactly.
+                if let Ok(num) = wide_decimal(t) {
+                    let want = exact_round(num << f, 1_000_000_000, mode);
+                    assert_eq!(got.ok(), fit(want), "{t:?} F={f} {mode:?}");
+                } else {
+                    assert_eq!(got.is_err(), decimal.is_err(), "{t:?}");
+                }
+            }
+            let wide = [
+                (Fx64::<1>::parse(t, mode).map(|v| v.raw() as i128), 1),
+                (Fx64::<40>::parse(t, mode).map(|v| v.raw() as i128), 40),
+            ];
+            for (got, f) in wide {
+                assert_eq!(got, fx64_parse_ref(t, f, mode), "{t:?} F={f} {mode:?}");
+                if let Ok(num) = wide_decimal(t) {
+                    // Six characters: below 10^6, in units of 10^-9.
+                    let want = exact_round(num << f, 1_000_000_000, mode);
+                    assert_eq!(got, Ok(want), "{t:?} F={f} {mode:?}");
+                }
+            }
+        }
+        accepted += usize::from(wide_decimal(t).is_ok());
+    }
+    assert!(accepted > 10_000, "{accepted} texts of the grammar");
+}
+
+/// The value of a short decimal text in units of `10^-9`, read by the
+/// reference of the decimal type without its range check: at most six
+/// characters, so at most five fractional digits and a magnitude below
+/// `10^6`.
+fn wide_decimal(text: &str) -> Result<i128, safenum::ParseDecError> {
+    // Dec64<9> holds every such value; its reader is checked on its own.
+    common::parse_ref64(text, 9)
 }
 
 /// Every text of up to six characters over an alphabet that holds all the
