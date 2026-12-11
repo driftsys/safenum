@@ -168,7 +168,9 @@ more digits are exact: there is no rounding inside them.
   `None` on a zero divisor; the value of the quotient is established by the
   tests), `dec2_parse_total` (no panic on any text of up to four bytes).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
-  `div_to_rounds_once` and `div_to_range` for the quotient).
+  `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
+  in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
+  `parse_reads_display_back`).
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
   `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts

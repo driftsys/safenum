@@ -20,6 +20,9 @@ signals: two kinds of number, explicit conversions, and machine-checked bounds.
   `NearestTiesUp`.
 - **No panic, no float, no `unsafe`, no allocation.** Overflow is `checked_*`
   (`Option`) or `saturating_*`. There are no `+`/`-` operators on purpose.
+- **Floats only at the border, and only on request.** The optional `float`
+  feature converts a value from and to an `f32` or `f64`, in a rounding mode,
+  from the bits of the float: no floating-point operation runs, even then.
 
 Convention: the sign bit counts in the integer part, as in the `fixed` crate.
 `Fx32<24>` is Q8.24 and `Fx32<16>` is Q16.16. In ARM `Qm.n` notation the sign is
@@ -125,6 +128,9 @@ its formats and its error bound stated: decode and filter a signal
 (`signal_filter`), a ratio with an error budget (`ratio_budget`), a format
 chosen for a lossless round trip (`round_trip`), and text in and out
 (`log_text`). Run one with `cargo run --example signal_filter`.
+[When to choose SafeNum](docs/guide/comparison.md) compares the crate, property
+by property, with floats, `fixed`, `cordic` and `rust_decimal`, and says when
+another choice is better.
 
 [What a version promises](docs/guide/stability.md) says which changes are
 breaking for this crate, values and domains included, and what a 1.0 requires.
