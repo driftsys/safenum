@@ -190,6 +190,17 @@ macro_rules! dec64 {
         bb(a.checked_rescale::<18>(m));
         bb(a.checked_to_fx::<0>(m));
         bb(a.saturating_to_fx::<62>(m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_mul_to::<$d, 0>(b, m));
+        bb(a.checked_mul_to::<$d, 18>(b, m));
+        bb(a.saturating_mul_to::<$d, 0>(b, m));
+        bb(a.saturating_mul_to::<$d, 18>(b, m));
+        bb(a.checked_div_to::<$d, 0>(b, m));
+        bb(a.checked_div_to::<$d, 18>(b, m));
+        bb(a.saturating_div_to::<$d, 0>(b, m));
+        bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
         bb(a.checked_exp(m));
         bb(a.checked_exp2(m));
@@ -229,6 +240,17 @@ macro_rules! fx64 {
         bb(a.checked_ln(m));
         bb(a.checked_log2(m));
         bb(a.checked_log10(m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_mul_to::<$f, 0>(b, m));
+        bb(a.checked_mul_to::<$f, 62>(b, m));
+        bb(a.saturating_mul_to::<$f, 0>(b, m));
+        bb(a.saturating_mul_to::<$f, 62>(b, m));
+        bb(a.checked_div_to::<$f, 0>(b, m));
+        bb(a.checked_div_to::<$f, 62>(b, m));
+        bb(a.saturating_div_to::<$f, 0>(b, m));
+        bb(a.saturating_div_to::<$f, 62>(b, m));
     })*};
 }
 
@@ -242,6 +264,28 @@ pub extern "C" fn _start() -> ! {
     fx32!(0, 24, 30);
     dec64!(0, 4, 18);
     fx64!(0, 32, 62);
+    // The ends of the three formats of a product and of a quotient: the
+    // widest scaling down (a product in two divisions for the decimal, a
+    // quotient by a divisor beyond 64 bits) and the widest scaling up.
+    {
+        let m = mode();
+        let (a, b) = (Dec64::<18>::from_raw(bb(1)), Dec64::<18>::from_raw(bb(2)));
+        let int = Dec64::<0>::from_raw(bb(3));
+        bb(a.checked_mul_to::<18, 17>(b, m));
+        bb(a.saturating_mul_to::<18, 0>(b, m));
+        bb(a.checked_div_to::<0, 0>(int, m));
+        bb(a.saturating_div_to::<0, 0>(int, m));
+        bb(int.checked_div_to::<18, 18>(a, m));
+        bb(int.saturating_div_to::<18, 18>(a, m));
+        let (a, b) = (Fx64::<62>::from_raw(bb(1)), Fx64::<62>::from_raw(bb(2)));
+        let int = Fx64::<0>::from_raw(bb(3));
+        bb(a.checked_mul_to::<62, 0>(b, m));
+        bb(a.saturating_mul_to::<62, 0>(b, m));
+        bb(a.checked_div_to::<0, 0>(int, m));
+        bb(a.saturating_div_to::<0, 0>(int, m));
+        bb(int.checked_div_to::<62, 62>(a, m));
+        bb(int.saturating_div_to::<62, 62>(a, m));
+    }
     // Narrowing keeps the format, so it exists only where the 32-bit type does.
     bb(Dec64::<0>::from_raw(bb(1)).checked_to_dec32());
     bb(Dec64::<9>::from_raw(bb(1)).checked_to_dec32());
