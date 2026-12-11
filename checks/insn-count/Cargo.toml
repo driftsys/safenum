@@ -13,4 +13,10 @@ publish = false
 [dependencies]
 safenum = { path = "../.." }
 
-# The default release profile, as a user of the crate gets it.
+# The default release profile, as a user of the crate gets it, but for one
+# setting: a single codegen unit. With several, the compiler groups the
+# functions by the size of the whole program and inlines within a group only,
+# so adding an operation here moved the counts of operations it does not
+# touch.
+[profile.release]
+codegen-units = 1
