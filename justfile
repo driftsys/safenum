@@ -23,6 +23,7 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --manifest-path checks/fuzz/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
@@ -35,6 +36,7 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --check --manifest-path checks/fuzz/Cargo.toml
 
 # Clippy with warnings denied, without and with the optional features.
@@ -175,6 +177,13 @@ no-panic:
     fi
     echo "no-panic: no panic path in the public operations, and no floating-point routine."
 
+# No formatting machinery: checks/no-fmt writes decimal text into a byte
+# buffer with `checked_text` and must not contain a symbol of `core::fmt`, at
+# the default optimisation level and at the one for size. A last build calls
+# `Display` and must contain one: it shows that the check can still fail.
+no-fmt:
+    checks/no-fmt/check.sh {{ no_std_target }}
+
 # Instruction counts: checks/insn-count runs each operation on 64 fixed
 # inputs for the bare-metal target, under qemu-arm, which logs every
 # instruction it executes; the table gives the fewest, the mean and the most
@@ -309,7 +318,7 @@ book-serve:
 
 # Lint the shell scripts.
 shellcheck:
-    shellcheck -x bootstrap .githooks/pre-push-gate.sh
+    shellcheck -x bootstrap .githooks/pre-push-gate.sh checks/no-fmt/check.sh
 
 # Fail when the running rustc is not the version rust-toolchain.toml pins.
 toolchain-check:
@@ -344,7 +353,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std no-panic shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint

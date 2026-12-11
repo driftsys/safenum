@@ -50,11 +50,12 @@ optimisation, which would remove paths that an ordinary build keeps. A last
 build adds a deliberate panic and must fail, which shows that the check can
 still fail.
 
-`checks/no-fmt/check.sh` is a second check of the compiled code, for one claim:
-`checked_text` writes decimal text without `core::fmt`. It builds a program that
-calls only that function, for the same target and at both optimisation levels,
-and searches its symbols for the formatting machinery; the same search on a
-program that calls `Display` must find it.
+`just no-fmt` (the script `checks/no-fmt/check.sh`, part of `just build` and run
+in CI) is a second check of the compiled code, for one claim: `checked_text`
+writes decimal text without `core::fmt`. It builds a program that calls only
+that function, for the same target and at both optimisation levels, and searches
+its symbols for the formatting machinery; the same search on a program that
+calls `Display` must find it.
 
 What it does not cover: a build with overflow checks or debug assertions turned
 on, where the compiler adds its own tests to every addition; other targets and
