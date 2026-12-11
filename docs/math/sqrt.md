@@ -155,7 +155,12 @@ this function is not constant-time (nothing in this library claims to be).
 ## On 64 bits
 
 `Dec64` and `Fx64` have the same square root, correctly rounded, from the same
-loop on a 128-bit radicand with 64 steps: [The 64-bit types](wide.md), W7.
+loop on a 128-bit radicand, started at its highest power of four in the same way
+(`sqrt_start_wide`), with 64 steps at most: [The 64-bit types](wide.md), W7.
+Measured on the same target, the mean goes from 2,776 to 1,795 instructions for
+`Fx64::sqrt`, from 2,950 to 1,391 for `Dec64::sqrt` and from 3,049 to 1,960 for
+the 64-bit hypotenuse, whose largest measured count, on legs that fill 64 bits,
+goes from 3,336 to 2,692.
 
 ## Checked by
 

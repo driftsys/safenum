@@ -154,8 +154,8 @@ Not proved, tested only:
 - The **value** of a square root, a reciprocal, a hypotenuse or a mixed-format
   product or quotient of the 64-bit types beyond the small operands above, and
   the absence of panic of the decimal ones on a full 64-bit operand: the root
-  runs 64 steps on a 128-bit radicand. The tests check the definition in 256
-  bits, in every format.
+  runs up to 64 steps on a 128-bit radicand. The tests check the definition in
+  256 bits, in every format.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm

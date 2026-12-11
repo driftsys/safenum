@@ -50,8 +50,9 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
   `k > 18`. Quotients and the reciprocal divide 128 bits by a reciprocal
   computed at run time, or 64 bits by a library routine when the result has
   fewer bits or digits than the operands. The square root and the hypotenuse run
-  64 iterations on 128-bit integers. `checked_div_int` and `round_to_int` stay
-  in 64 bits. See [What an operation costs](../guide/cost.md).
+  one iteration per bit of the root on 128-bit integers, 64 at most.
+  `checked_div_int` and `round_to_int` stay in 64 bits. See
+  [What an operation costs](../guide/cost.md).
 
 ## Dec64 only
 
@@ -186,7 +187,8 @@ for the 32-bit types only.
   `grid_fx64_parse` (every `F`), exhaustive test `fx_parse_short_texts`,
   `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
-  (one column per mode, both signs), `isqrt_rem_wide_table`,
+  (one column per mode, both signs),
+  `sqrt_start_wide_is_the_highest_power_of_four`, `isqrt_rem_wide_table`,
   `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table` (one column per mode);
   in `src/fx64.rs` and `src/dec64.rs`, `sqrt_known_values`,
   `recip_known_values`, `hypot_known_values`, `mul_to_formats`, `mul_to_range`,
