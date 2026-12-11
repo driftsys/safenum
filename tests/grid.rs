@@ -527,6 +527,10 @@ fn fx_ops<const F: u32>() {
         );
         assert_eq!(xa.saturating_add(xb).raw(), sat(wa + wb));
         assert_eq!(xa.saturating_sub(xb).raw(), sat(wa - wb));
+        // Debug: the type with its fractional bits, around the raw integer.
+        assert_eq!(format!("{xa:?}"), format!("Fx32<{F}>(raw {a})"));
+        assert_eq!(format!("{xa:#?}"), format!("Fx32<{F}>(\n    raw {a},\n)"));
+        assert_eq!(format!("{xa:x?}"), format!("Fx32<{F}>(raw {a:x})"));
         assert_eq!(
             xa.checked_neg().map(|x| x.raw()),
             fits(-wa).then(|| (-wa) as i32)
@@ -647,6 +651,9 @@ fn dec_ops<const D: u32>() {
         let s = format!("{xa}");
         assert_eq!(s, disp(a, D), "display D={D} {a}");
         flags_chk(&xa, &s, a < 0, D, a.unsigned_abs());
+        // Debug: the type with its digits, around the same exact text.
+        assert_eq!(format!("{xa:?}"), format!("Dec32<{D}>({s})"));
+        assert_eq!(format!("{xa:#?}"), format!("Dec32<{D}>(\n    {s},\n)"));
         assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
         assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
@@ -982,6 +989,7 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
             if m == NearestTiesEven {
                 flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
             }
+            assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
             if DIGITS >= F {
                 // Exact: the text holds the value itself.
                 assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));

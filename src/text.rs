@@ -459,7 +459,7 @@ impl<const F: u32> Fx32<F> {
 /// assert_eq!(format!("[{third:>9}]"), "[  -0.3333]");
 /// assert_eq!(format!("[{third:09}]"), "[-000.3333]");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FxDisplay<const DIGITS: u32>(i64);
 
 impl<const DIGITS: u32> FxDisplay<DIGITS> {

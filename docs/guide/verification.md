@@ -213,6 +213,43 @@ The figure is line coverage. Branch coverage needs a nightly compiler and is not
 measured; the mutation testing above is the stronger statement about branches,
 since it requires that changing each condition changes a test result.
 
+## Fuzzing
+
+`checks/fuzz` holds one `cargo-fuzz` target per family of operations. Each reads
+its operands, the rounding mode and the scales from the fuzzer's bytes, runs the
+operation, and compares the result with the same exact reference model as the
+oracle tests (`tests/common`). A difference, or a panic, stops the run and
+leaves the input in `checks/fuzz/artifacts`.
+
+| Target      | Operations                                                                                    | Compared with                                              |
+| ----------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `convert`   | decimal to binary and back, rescaling within a base, rounding to an integer                   | the exact quotient rounded per mode                        |
+| `arith`     | product, quotient, product and quotient by an integer, reciprocal, sums, square root, `hypot` | the exact value rounded per mode                           |
+| `functions` | exponentials, logarithms, `pow`, sine, cosine, `atan2`                                        | a 256-bit reference, within the stated bound of the kernel |
+| `wide`      | product, quotient, sums and conversions of `Dec64` and `Fx64`                                 | the exact quotient rounded per mode                        |
+| `text`      | parsing of any text, printing and parsing back, for `Dec32` and `Dec64`                       | an independent reader of decimal text                      |
+
+The first three choose among ten pairs of scales, from `Dec32<0>` and `Fx32<0>`
+to `Dec32<9>` and `Fx32<30>`; `wide` chooses among eight, up to `Dec64<18>` and
+`Fx64<62>`.
+
+Where the property tests draw inputs from a fixed distribution, the fuzzer keeps
+the inputs that reach new code and varies them, so it spends its time on the
+branches that are hard to reach. `just fuzz arith 600` runs one target for ten
+minutes; the `fuzz` workflow runs each for that long once a week, and `ci`
+compiles them on every change (`just fuzz-check`). The inputs kept are recorded
+in `checks/fuzz/corpus`, one file per target with one input per line, and every
+run starts from them; `just fuzz-record arith` records them again after a run.
+
+A run that fails is not fixed in place. Its input becomes a hand-written case in
+`tests/oracle.rs` or in the unit tests of the module, the case is seen to fail,
+and only then is the code corrected, so the failure stays tested without the
+fuzzer.
+
+Not covered by a target: the filters and signals, interpolation, the integer
+power `powi`, the cross-scale `mul_to` and `div_to`, the functions of the 64-bit
+types, and the `float` feature. The oracle and grid tests cover them.
+
 ## What is outside the claims
 
 - The range check on `D` and `F` happens when code is generated. `cargo build`
@@ -237,6 +274,10 @@ just test-be
 
 ```bash
 just kani
+```
+
+```bash
+just fuzz-all 60
 ```
 
 ```bash

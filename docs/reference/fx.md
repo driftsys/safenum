@@ -2,10 +2,13 @@
 
 `value = raw * 2^-F`, `raw: i32`, `F <= 30`. A larger `F` is a build error as
 soon as a value is constructed. The sign bit counts in the integer part:
-`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` prints the raw
-integer. There is no `Display` on the type: a binary fraction is printed through
-`display::<DIGITS>(mode)`, or by converting to `Dec32`, with an explicit
-rounding mode either way.
+`Fx32<24>` is Q8.24. `Fx32::<F>::SCALE` is `2^F`. `Debug` names the type with
+its fractional bits and writes the raw integer, which is exact:
+`Fx32<24>(raw 8388608)`, in the form of a tuple struct (`{:#?}` spreads it over
+three lines, `{:x?}` writes the integer in hexadecimal). `FxDisplay<DIGITS>`
+shows its rounded value, `FxDisplay<4>(0.3333)`. There is no `Display` on the
+type: a binary fraction is printed through `display::<DIGITS>(mode)`, or by
+converting to `Dec32`, with an explicit rounding mode either way.
 
 | Operation                             | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -225,6 +228,9 @@ rounding mode either way.
   `compile_fail` doctest for `DIGITS = 10`. The flags: unit test
   `fx_display_flags`, the same oracle and grid tests, the exhaustive test
   `display_flags_short_texts`, and the harnesses of the decimal type.
+- `Debug`: unit test `debug_of_a_binary_value_is_the_type_and_the_raw_integer`
+  in `src/debug.rs`, and the harness, oracle and grid tests listed for
+  [`Dec32`](dec.md).
 - `parse`: harnesses `fx_parse_total` (every text of up to four bytes and every
   mode: no panic, and `Fx32<16>` and `Fx64<16>` give the same value or the same
   error) and `scale_fraction_exact` (every fraction of three digits: the integer

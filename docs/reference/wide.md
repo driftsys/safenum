@@ -66,6 +66,11 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 `parse(display(a)) == a` for every value.
 
+`Debug` of the two 64-bit types is still the derived one, the raw integer
+without its format (`Dec64(1234)`, `Fx64(4294967296)`). The readable form of the
+32-bit types (`Dec32<2>(12.34)`, `Fx32<24>(raw 8388608)`) comes to them in a
+separate change.
+
 ## Fx64 only
 
 | Function                       | Result                                                                                  |
