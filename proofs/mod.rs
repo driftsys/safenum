@@ -1344,8 +1344,13 @@ fn log_of_non_positive_is_none() {
 /// value: no overflow in the reduction or in the polynomial, no index out
 /// of the tables. Its result is below 31, in units of 2^-59. (Its value
 /// is established by the tests.)
+///
+/// Kissat, not the default solver: the ten nested 64-bit products of the
+/// polynomial make this the slowest harness, and with CaDiCaL its time
+/// went from seven minutes to more than an hour on the same code.
 #[kani::proof]
 #[kani::unwind(12)]
+#[kani::solver(kissat)]
 fn log_kernel_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= i32::MAX as u32);
@@ -1372,8 +1377,11 @@ fn log_round_total() {
 /// of a raw value: no overflow in the two reductions, no index out of the
 /// tables. Its result is at most 31, in units of 2^-120. (Its value is
 /// established by the tests.)
+///
+/// Kissat, as for `log_kernel_total`: the same nested products.
 #[kani::proof]
 #[kani::unwind(10)]
+#[kani::solver(kissat)]
 fn pow_log_total() {
     let a: u32 = kani::any();
     kani::assume(a >= 1 && a <= 1 << 31);
@@ -2212,5 +2220,104 @@ fn dec64_parse_total() {
                 _ => unreachable!(),
             }
         }
+    }
+}
+
+/// The float conversions (feature `float`; always built under Kani).
+mod float {
+    use super::any_mode;
+    use crate::{Dec32, Fx32, Rounding};
+
+    /// Any `f64`, any mode: no panic. A NaN or an infinity is refused, and
+    /// so is a magnitude of 128 or more, the end of the Q8.24 range.
+    #[kani::proof]
+    fn fx24_from_f64_total() {
+        let x = f64::from_bits(kani::any());
+        let got = Fx32::<24>::checked_from_f64(x, any_mode());
+        if !x.is_finite() || x >= 128.0 || x < -129.0 {
+            assert!(got.is_none());
+        }
+        if x.is_finite() && x > -128.0 && x < 127.0 {
+            assert!(got.is_some());
+        }
+    }
+
+    /// Any `f32`, any mode: no panic, and the same refusals.
+    #[kani::proof]
+    fn fx24_from_f32_total() {
+        let x = f32::from_bits(kani::any());
+        let got = Fx32::<24>::checked_from_f32(x, any_mode());
+        if !x.is_finite() || x >= 128.0 || x < -129.0 {
+            assert!(got.is_none());
+        }
+        if x.is_finite() && x > -128.0 && x < 127.0 {
+            assert!(got.is_some());
+        }
+    }
+
+    /// Any value of `Fx32<24>` survives the trip through an `f64`, in any
+    /// mode: the conversion to the float is exact.
+    #[kani::proof]
+    fn fx24_f64_round_trip() {
+        let x = Fx32::<24>::from_raw(kani::any());
+        assert!(Fx32::<24>::checked_from_f64(x.to_f64(), any_mode()) == Some(x));
+    }
+
+    /// The `f32` of an integer is the one the processor's conversion gives,
+    /// which rounds to nearest, ties to even; the directed modes bracket it.
+    #[kani::proof]
+    fn fx0_to_f32_is_the_cast() {
+        let raw: i32 = kani::any();
+        let x = Fx32::<0>::from_raw(raw);
+        assert!(x.to_f32(Rounding::NearestTiesEven).to_bits() == (raw as f32).to_bits());
+        assert!(x.to_f32(Rounding::Floor) <= raw as f32);
+        assert!(x.to_f32(Rounding::Ceil) >= raw as f32);
+        assert!(x.to_f64().to_bits() == (raw as f64).to_bits());
+    }
+
+    /// Any `f64`, any mode, to `Dec32<2>`: no panic, and the refusals.
+    #[kani::proof]
+    fn dec2_from_f64_total() {
+        let x = f64::from_bits(kani::any());
+        let got = Dec32::<2>::checked_from_f64(x, any_mode());
+        if !x.is_finite() || x >= 21_474_837.0 || x <= -21_474_838.0 {
+            assert!(got.is_none());
+        }
+        if x.is_finite() && x > -21_474_836.0 && x < 21_474_836.0 {
+            assert!(got.is_some());
+        }
+    }
+
+    /// The value of a conversion from an `f64`, for the floats within the
+    /// range: scaling by `2^24` is exact in an `f64`, and the result is the
+    /// integer that the mode selects around it.
+    #[kani::proof]
+    fn fx24_from_f64_value() {
+        let x = f64::from_bits(kani::any());
+        kani::assume(x.is_finite() && x > -128.0 && x < 127.0);
+        let scaled = x * 16_777_216.0;
+        let at = |mode| match Fx32::<24>::checked_from_f64(x, mode) {
+            Some(v) => v.raw() as f64,
+            None => f64::NAN,
+        };
+        let (lo, hi) = (at(Rounding::Floor), at(Rounding::Ceil));
+        assert!(lo <= scaled && scaled < lo + 1.0);
+        assert!(hi >= scaled && scaled > hi - 1.0);
+        let near = at(any_mode());
+        assert!(near == lo || near == hi);
+    }
+
+    /// `Dec32<2>` to a float, on 16-bit values: no panic, a finite result of
+    /// the sign of the value, and every mode between `Floor` and `Ceil`. The
+    /// 128-bit division by the scale is beyond the solver on all of `i32`.
+    #[kani::proof]
+    fn dec2_to_f64_small() {
+        let raw: i16 = kani::any();
+        let x = Dec32::<2>::from_raw(raw as i32);
+        let (lo, hi) = (x.to_f64(Rounding::Floor), x.to_f64(Rounding::Ceil));
+        assert!(lo.is_finite() && hi.is_finite() && lo <= hi);
+        assert!((raw < 0) == (hi < 0.0) && (raw > 0) == (lo > 0.0));
+        let near = x.to_f64(any_mode());
+        assert!(lo <= near && near <= hi);
     }
 }
