@@ -34,7 +34,8 @@
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
-//! in the public API, no dependency (the optional `serde` feature adds
+//! in the public API, no dependency (the optional `defmt` feature adds
+//! `defmt::Format`, and defmt with it; the optional `serde` feature adds
 //! `Serialize` and `Deserialize`, and serde with them). Overflow is never
 //! silent wrapping:
 //! arithmetic and conversions are `checked_*` (return `None`) or
@@ -76,6 +77,8 @@ mod convert;
 mod debug;
 mod dec;
 mod dec64;
+#[cfg(feature = "defmt")]
+mod defmt;
 mod exp;
 mod exp64;
 mod filter;

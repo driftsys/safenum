@@ -3225,3 +3225,35 @@ fn text_bytes_value() {
     let mut buf = [0u8; 8];
     assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
 }
+
+/// The `defmt` feature. A `Format` implementation itself hands its bytes
+/// to the logger of the program, which a proof does not have: these
+/// harnesses cover the step before it, the text a decimal type logs.
+#[cfg(feature = "defmt")]
+mod defmt_proofs {
+    use super::any_mode;
+    use crate::defmt::text;
+    use crate::{Dec32, Dec64, Fx32};
+
+    /// The text of every `Dec32<2>`, in the 12-byte buffer of its `Format`
+    /// implementation: the buffer is long enough and the bytes are a `str`,
+    /// so neither fallback of `text` is taken and the text logged is the one
+    /// `checked_text` wrote. The 21-byte buffer of `Dec64` and `FxDisplay`
+    /// has no such harness: validating 21 bytes as a `str` did not finish.
+    /// `text_bytes_wide_total` proves that 21 bytes suffice and that every
+    /// byte written is a digit, the sign or the point.
+    #[kani::proof]
+    #[kani::unwind(15)]
+    fn defmt_text_total() {
+        let x = Dec32::<2>::from_raw(kani::any());
+        let mut buf = [0u8; 12];
+        let mut copy = [0u8; 12];
+        let len = match x.checked_text(&mut copy) {
+            Some(written) => written.len(),
+            None => 0,
+        };
+        let logged = text(x.checked_text(&mut buf));
+        assert!(len >= 4 && logged.len() == len);
+        assert!(logged.as_bytes().first() != Some(&b'?'));
+    }
+}

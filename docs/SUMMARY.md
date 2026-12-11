@@ -48,4 +48,5 @@
   - [Signals](reference/signal.md)
   - [Filters](reference/filter.md)
   - [Floating point](reference/float.md)
+  - [defmt](reference/defmt.md)
   - [serde](reference/serde.md)
