@@ -93,7 +93,9 @@ Proved for all inputs:
   of panic for every 128-bit radicand; the square root, the reciprocal, the
   hypotenuse and the mixed-format products and quotients against the definition
   of each mode on small operands; the absence of panic of the binary root and of
-  the mixed-format binary product for every 64-bit value.
+  the mixed-format binary product for every 64-bit value. Their exponentials and
+  logarithms: the exact points; the absence of panic of both kernels and of the
+  logarithms as a whole.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -163,7 +165,9 @@ Not proved, tested only:
   nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
   bound is derived in the text; the tests recompute every constant, assert the
   measured error against the derived bound, and check results against a 256-bit
-  reference.
+  reference. The same holds for the exponentials and logarithms of the 64-bit
+  types, whose kernels chain forty to fifty 64-bit products; the rounding of a
+  64-bit exponential is proved free of panic for an integer argument only.
 
 ## Other targets
 
@@ -194,11 +198,11 @@ runs is either covered or recorded with its reason.
 Every line recorded today is of one kind: the fallback of a guard that replaced
 a possible panic.
 
-| Text of the line                                         | What it is                                                                                                           |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `return 0;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
-| `None => 0,`, `None => None,`, `None => Self(0),`        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
-| `}` in `src/filter.rs`                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
+| Text of the line                                                         | What it is                                                                                                           |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return ZERO;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
+| `None => 0,`, `None => None,`, `None => Self(0),`                        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
+| `}` in `src/filter.rs`                                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
 
 These branches exist so that the compiled code holds no panic
 ([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
