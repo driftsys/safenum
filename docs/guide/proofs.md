@@ -114,6 +114,7 @@ that takes a mode.
 | `dec_mul_to_0_0_2_exact`      | `Dec32<0>` to `<2>`                      | `i32` by `i16`                                                                       | `Some` exactly when it fits, then exact                                                                                                                                    |
 | `dec_div_to_total`            | `<0>`/`<9>`, `<9>`/`<0>`, `<2>`          | all `i32` pairs                                                                      | no panic on either scaling path; `None` on a zero divisor. **Value not proved**                                                                                            |
 | `dec2_parse_total`            | `Dec32<2>`                               | all texts up to 4 bytes                                                              | no panic, no out-of-bounds read                                                                                                                                            |
+| `type_name_total`             | the name `Debug` writes, `Fx32<F>`       | every `u64` parameter                                                                | no panic, no write outside the buffer; the text is the name, `<`, the digits of the parameter and `>`. **Text of the value not proved**                                    |
 | `text_bytes_total`            | the 32-bit text kernel of `checked_text` | all `u32` magnitudes, both signs, 0 to 9 fractional digits, buffers of 0 to 13 bytes | no panic; `None` exactly when the buffer is too short; the sign first, the point in its place, digits elsewhere; 12 bytes suffice. **Value of the digits not proved here** |
 | `text_bytes_value`            | both text kernels                        | all 16-bit magnitudes, 0 to 6 fractional digits                                      | read without its point, the text is the magnitude                                                                                                                          |
 | `dec2_sqrt_correctly_rounded` | `Dec32<2>`                               | all `i16` raw values                                                                 | `None` for negatives; correctly rounded root otherwise                                                                                                                     |
@@ -284,6 +285,21 @@ operations where those are correctly rounded.
 
 The decimal conversion to a float divides 128 bits by the scale: its value is
 proved on 16-bit inputs only, and rests on the oracle and grid tests beyond.
+
+### The `defmt` feature
+
+Run with `cargo kani --features defmt`. A `Format` implementation hands its
+bytes to the logger of the program, which a proof does not have: the harnesses
+cover the text a decimal type hands over.
+
+| Harness            | Operation                                       | Input domain   | Proves                                                                                                   |
+| ------------------ | ----------------------------------------------- | -------------- | -------------------------------------------------------------------------------------------------------- |
+| `defmt_text_total` | the text `Dec32<2>` logs, in its 12-byte buffer | all raw values | no panic; the buffer suffices and the bytes are a `str`: the text logged is the one `checked_text` wrote |
+
+The 21-byte buffer of `Dec64` and `FxDisplay` has no such harness: validating 21
+bytes as a `str` did not finish, even on 16-bit values. `text_bytes_wide_total`
+proves for every value that 21 bytes suffice and that each byte written is a
+digit, the sign or the point; that such bytes are a `str` rests on the tests.
 
 ### The `serde` feature
 
