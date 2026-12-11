@@ -591,7 +591,7 @@ fn fx24_div_value() {
     kani::assume(b != 0);
     let mode = any_mode();
     // |a| * 2^24 <= 2^55: exact, and never i64::MIN.
-    let want = div_round((a as i64) << 24, b as i64, mode).unwrap();
+    let want = div_round((a as i64).checked_mul(1i64 << 24).unwrap(), b as i64, mode).unwrap();
     let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
     let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
     let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
