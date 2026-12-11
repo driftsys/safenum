@@ -3,9 +3,12 @@
 //! accumulates from one sample to the next; the only rounding is the one
 //! that produces an output, and it takes a [`Rounding`] mode.
 
+use core::fmt;
+
 use crate::{
     Fx32, Rounding,
     convert::{div_round_pos, sat_i32, shr_round},
+    debug::TypeName,
 };
 
 /// A first-order low-pass filter with the coefficient `2^-shift`:
@@ -31,7 +34,7 @@ use crate::{
 ///
 /// Two filters are equal when their internal states are, which is more
 /// than showing the same output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LowPass<const F: u32> {
     /// The output times `2^shift`, with its remainder.
     state: i64,
@@ -121,7 +124,7 @@ impl<const F: u32> LowPass<F> {
 /// The window is stored in the value itself, `4 * N` bytes: the type is
 /// not `Copy`, and a large window belongs in a `static` or behind a
 /// reference.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MovingAverage<const F: u32, const N: usize> {
     window: [i32; N],
     /// The exact sum of the samples in the window: below `N * 2^31`.
@@ -234,7 +237,7 @@ impl<const F: u32, const N: usize> Default for MovingAverage<F, N> {
 /// // 1.5 after one second, less the error of the step itself.
 /// assert_eq!(integral.value(Rounding::NearestTiesEven).raw(), 98_304);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Integrator<const F: u32> {
     /// The exact sum of the raw samples, kept within `lo..=hi`.
     sum: i64,
@@ -319,6 +322,48 @@ impl<const F: u32> Integrator<F> {
     pub(crate) const fn with_sum(mut self, sum: i64) -> Self {
         self.sum = sum;
         self
+    }
+}
+
+/// The type with its number of fractional bits, then the fields of the
+/// state as raw integers: `LowPass<24> { state: 0, shift: 3, mode: Floor }`.
+/// The form is that of a struct, so `{:#?}` writes one field per line.
+impl<const F: u32> fmt::Debug for LowPass<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("LowPass", &[F as u64]) }.as_str())
+            .field("state", &self.state)
+            .field("shift", &self.shift)
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
+/// The type with its number of fractional bits and the length of its
+/// window, then the fields of the state as raw integers:
+/// `MovingAverage<24, 4> { window: [0, 0, 0, 0], sum: 0, len: 0, next: 0 }`.
+impl<const F: u32, const N: usize> fmt::Debug for MovingAverage<F, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("MovingAverage", &[F as u64, N as u64]) }.as_str())
+            .field("window", &self.window)
+            .field("sum", &self.sum)
+            .field("len", &self.len)
+            .field("next", &self.next)
+            .finish()
+    }
+}
+
+/// The type with its number of fractional bits, then the fields of the
+/// state as raw integers:
+/// `Integrator<16> { sum: 0, lo: .., hi: .., step: .., step_bits: 30 }`.
+impl<const F: u32> fmt::Debug for Integrator<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("Integrator", &[F as u64]) }.as_str())
+            .field("sum", &self.sum)
+            .field("lo", &self.lo)
+            .field("hi", &self.hi)
+            .field("step", &self.step)
+            .field("step_bits", &self.step_bits)
+            .finish()
     }
 }
 
@@ -734,5 +779,51 @@ mod tests {
             assert_eq!(integral.value(mode).raw(), -i32::MAX);
             assert!(integral.is_saturated());
         }
+    }
+
+    /// `Debug` names the format and shows the state as raw integers.
+    #[test]
+    fn debug_names_the_format_and_shows_the_state() {
+        extern crate std;
+        use std::format;
+        let mut low = match LowPass::<16>::new(3, Fx32::from_raw(8), Floor) {
+            Some(filter) => filter,
+            None => unreachable!("a shift of 3 is accepted"),
+        };
+        assert_eq!(
+            format!("{low:?}"),
+            "LowPass<16> { state: 64, shift: 3, mode: Floor }"
+        );
+        low.update(Fx32::from_raw(16));
+        assert_eq!(
+            format!("{low:?}"),
+            "LowPass<16> { state: 72, shift: 3, mode: Floor }"
+        );
+        assert_eq!(
+            format!("{low:#?}"),
+            "LowPass<16> {\n    state: 72,\n    shift: 3,\n    mode: Floor,\n}"
+        );
+        let mut mean = MovingAverage::<24, 3>::new();
+        assert_eq!(
+            format!("{mean:?}"),
+            "MovingAverage<24, 3> { window: [0, 0, 0], sum: 0, len: 0, next: 0 }"
+        );
+        mean.update(Fx32::from_raw(-7));
+        assert_eq!(
+            format!("{mean:?}"),
+            "MovingAverage<24, 3> { window: [-7, 0, 0], sum: -7, len: 1, next: 1 }"
+        );
+        let step = Fx32::<30>::from_raw(1 << 20);
+        let sum = match Integrator::<16>::new(step, Fx32::from_raw(-4), Fx32::from_raw(9)) {
+            Some(sum) => sum,
+            None => unreachable!("the limits are in order"),
+        };
+        assert_eq!(
+            format!("{sum:?}"),
+            format!(
+                "Integrator<16> {{ sum: 0, lo: {}, hi: {}, step: 1048576, step_bits: 30 }}",
+                sum.lo, sum.hi
+            )
+        );
     }
 }

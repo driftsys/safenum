@@ -33,6 +33,10 @@ is in [Signals: factor and offset](../math/signals.md).
 `Valid(T)`, `NotAvailable`, `Error`, `OutOfRange`. `valid()` gives `Option<T>`,
 `is_valid()` a `bool`.
 
+`Debug` of a signal, of a coding and of a description shows the values in the
+form of [`Dec32`](dec.md): `Valid(Dec32<2>(90.00))`,
+`Linear { factor: Dec32<2>(0.75), offset: Dec32<2>(-48.00) }`.
+
 `Display`, for a `T` that has it, writes one text per state:
 
 | State          | Text                                              |

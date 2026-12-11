@@ -13,6 +13,7 @@ use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
+use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
@@ -1092,6 +1093,30 @@ fn dec_mul_to_0_0_2_exact() {
         Some(p) => assert!(p.raw() as i64 == wide),
         None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
     }
+}
+
+/// The name that `Debug` writes before a value, every `u64` parameter: no
+/// panic and no write outside the buffer; the text is the name, `<`, the
+/// decimal digits of the parameter and `>`, and nothing else. (The bytes
+/// are read before `core::str::from_utf8` checks them: they are ASCII.)
+#[kani::proof]
+#[kani::unwind(21)]
+fn type_name_total() {
+    let param: u64 = kani::any();
+    let name = TypeName::new("Fx32", &[param]);
+    let text = name.as_bytes();
+    let mut digits = 1;
+    let mut rest = param;
+    while rest >= 10 {
+        rest /= 10;
+        digits += 1;
+    }
+    assert!(text.len() == 6 + digits);
+    assert!(text[0] == b'F' && text[3] == b'2' && text[4] == b'<');
+    assert!(text[text.len() - 1] == b'>');
+    // The last digit, and the first one, which is never a zero padding.
+    assert!(text[text.len() - 2] == b'0' + (param % 10) as u8);
+    assert!(text[5] == b'0' + rest as u8);
 }
 
 /// Parsing never panics and never reads out of bounds, for every text of
@@ -3441,4 +3466,36 @@ fn text_bytes_value() {
     assert!(read(write_decimal_32(&mut buf, false, mag as u32, digits)) == mag as u32);
     let mut buf = [0u8; 8];
     assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
+}
+
+/// The `defmt` feature. A `Format` implementation itself hands its bytes
+/// to the logger of the program, which a proof does not have: these
+/// harnesses cover the step before it, the text a decimal type logs.
+#[cfg(feature = "defmt")]
+mod defmt_proofs {
+    use super::any_mode;
+    use crate::defmt::text;
+    use crate::{Dec32, Dec64, Fx32};
+
+    /// The text of every `Dec32<2>`, in the 12-byte buffer of its `Format`
+    /// implementation: the buffer is long enough and the bytes are a `str`,
+    /// so neither fallback of `text` is taken and the text logged is the one
+    /// `checked_text` wrote. The 21-byte buffer of `Dec64` and `FxDisplay`
+    /// has no such harness: validating 21 bytes as a `str` did not finish.
+    /// `text_bytes_wide_total` proves that 21 bytes suffice and that every
+    /// byte written is a digit, the sign or the point.
+    #[kani::proof]
+    #[kani::unwind(15)]
+    fn defmt_text_total() {
+        let x = Dec32::<2>::from_raw(kani::any());
+        let mut buf = [0u8; 12];
+        let mut copy = [0u8; 12];
+        let len = match x.checked_text(&mut copy) {
+            Some(written) => written.len(),
+            None => 0,
+        };
+        let logged = text(x.checked_text(&mut buf));
+        assert!(len >= 4 && logged.len() == len);
+        assert!(logged.as_bytes().first() != Some(&b'?'));
+    }
 }
