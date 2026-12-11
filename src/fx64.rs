@@ -1,3 +1,5 @@
+use crate::exp64::{fx_exp, fx_exp2, fx_exp10};
+use crate::log64::{fx_ln, fx_log2, fx_log10};
 use crate::{
     Dec64, Fx32, Rounding,
     convert::{div_nz, div_round, div_round_wide_run, shr_round},
@@ -559,6 +561,147 @@ impl<const F: u32> Fx64<F> {
     }
 }
 
+/// The faithful functions.
+impl<const F: u32> Fx64<F> {
+    /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
+    /// the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-34)` of a step; `Floor` and
+    /// `Trunc` never return a value above the true result, `Ceil` never one
+    /// below, within `(1 + 2^-33)` of a step. `e^0` is exactly one.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let one = Fx64::<48>::ONE;
+    /// // e = 2.718281828459045... = 765128314358509.14 / 2^48
+    /// assert_eq!(one.checked_exp(Rounding::Floor).unwrap().raw(), 765_128_314_358_509);
+    /// assert_eq!(one.checked_exp(Rounding::Ceil).unwrap().raw(), 765_128_314_358_510);
+    /// assert_eq!(Fx64::<48>::ZERO.checked_exp(Rounding::Ceil), Some(one));
+    /// assert_eq!(Fx64::<48>::MAX.checked_exp(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of two `2^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For an integer argument the result is the exact power, rounded
+    /// once.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(3).checked_exp2(Rounding::Floor), Some(q(8)));
+    /// assert_eq!(q(-2).checked_exp2(Rounding::Ceil).unwrap().raw(), 1 << 30); // 0.25
+    /// // 2^0.5 = 1.41421356... = 6074000999.95 / 2^32
+    /// let half = Fx64::<32>::from_raw(1 << 31);
+    /// assert_eq!(half.checked_exp2(Rounding::NearestTiesEven).unwrap().raw(), 6_074_001_000);
+    /// assert_eq!(q(31).checked_exp2(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp2(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of ten `10^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. A power of ten that the format holds is returned exactly.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(9).checked_exp10(Rounding::Floor), Some(q(1_000_000_000)));
+    /// assert_eq!(q(10).checked_exp10(Rounding::Floor), None);
+    /// // 10^-1 is not a binary value: it is rounded.
+    /// let tenth = q(-1).checked_exp10(Rounding::Floor).unwrap();
+    /// assert_eq!(tenth.raw(), 429_496_729); // 0.1 * 2^32 = 429496729.6
+    /// ```
+    pub const fn checked_exp10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_exp10(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The natural logarithm, faithfully rounded per `mode`. `None` for zero
+    /// or a negative value, or when the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-37)` of a step; `Floor` never
+    /// returns a value above the true result and `Ceil` never one below,
+    /// within `(1 + 2^-36)` of a step; `Trunc` never exceeds it in
+    /// magnitude. `ln 1` is exactly zero.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let two = Fx64::<48>::checked_from_int(2).unwrap();
+    /// // ln 2 = 0.693147... = 195103586505167.47 / 2^48
+    /// assert_eq!(two.checked_ln(Rounding::Floor).unwrap().raw(), 195_103_586_505_167);
+    /// assert_eq!(two.checked_ln(Rounding::Ceil).unwrap().raw(), 195_103_586_505_168);
+    /// let half = Fx64::<48>::from_raw(1 << 47);
+    /// assert_eq!(half.checked_ln(Rounding::Trunc).unwrap().raw(), -195_103_586_505_167);
+    /// assert_eq!(Fx64::<48>::ONE.checked_ln(Rounding::Ceil), Some(Fx64::ZERO));
+    /// assert_eq!(Fx64::<48>::ZERO.checked_ln(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_ln(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_ln(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-2 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). The logarithm of a power of two is
+    /// the exact integer, or `None` when the format does not hold it.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(8).checked_log2(Rounding::Floor), Some(q(3)));
+    /// assert_eq!(Fx64::<32>::from_raw(1 << 30).checked_log2(Rounding::Ceil), Some(q(-2)));
+    /// // log2 3 = 1.58496250... = 6807362105.98 / 2^32
+    /// assert_eq!(q(3).checked_log2(Rounding::NearestTiesEven).unwrap().raw(), 6_807_362_106);
+    /// assert_eq!(q(-8).checked_log2(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_log2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_log2(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-10 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). The logarithm of a power of ten is
+    /// the exact integer, or `None` when the format does not hold it.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<40>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(1000).checked_log10(Rounding::Floor), Some(q(3)));
+    /// // log10 2 = 0.30102999... = 330985980541.9 / 2^40
+    /// assert_eq!(q(2).checked_log10(Rounding::Floor).unwrap().raw(), 330_985_980_541);
+    /// assert_eq!(q(0).checked_log10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_log10(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+}
+
 impl<const F: u32> Default for Fx64<F> {
     fn default() -> Self {
         Self::ZERO
@@ -918,6 +1061,236 @@ mod tests {
                 Some(Dec64::from_raw(-2_000_000_000_000_000_000))
             );
         }
+    }
+
+    /// Known values of a faithful function: for each raw argument, the
+    /// floor of the true result in steps and whether the nearest value is
+    /// the next one, from an independent high-precision computation. Every
+    /// true result here is far from a rounding boundary, so each mode has
+    /// one right answer, or `None` when that answer is not an `i64`.
+    fn known(what: &str, rows: &[(i64, i128, bool)], call: impl Fn(i64, Rounding) -> Option<i64>) {
+        use Rounding::*;
+        for &(raw, floor, up) in rows {
+            let trunc = if floor >= 0 { floor } else { floor + 1 };
+            let near = floor + up as i128;
+            for (mode, want) in [
+                (Floor, floor),
+                (Ceil, floor + 1),
+                (Trunc, trunc),
+                (NearestTiesAway, near),
+                (NearestTiesEven, near),
+                (NearestTiesUp, near),
+            ] {
+                assert_eq!(
+                    call(raw, mode),
+                    i64::try_from(want).ok(),
+                    "{what} {raw} {mode:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exp_known_values() {
+        // exp, Fx64<32>
+        let rows: &[(i64, i128, bool)] = &[
+            (4_294_967_296, 11_674_931_554, true),
+            (-4_294_967_296, 1_580_030_168, true),
+            (2_147_483_648, 7_081_203_937, true),
+            (86_973_087_744, 2_675_611_905_813_205_694, false),
+            (-93_200_790_324, 1, true),
+            (
+                186_831_077_376,
+                33_478_795_460_074_122_785_834_121_677,
+                true,
+            ),
+            (
+                187_690_070_835,
+                40_891_093_112_910_565_657_883_860_165,
+                true,
+            ),
+        ];
+        known("exp Fx64<32>", rows, |r, m| {
+            Fx64::<32>::from_raw(r).checked_exp(m).map(Fx64::raw)
+        });
+        // exp, Fx64<62>
+        let rows: &[(i64, i128, bool)] = &[
+            (2_305_843_009_213_693_952, 7_603_384_832_371_617_573, true),
+            (-8_070_450_532_247_928_832, 801_390_865_377_409_348, false),
+            (3_195_898_410_770_179_817, 9_222_014_635_687_789_874, false),
+            (3_196_577_161_300_663_871, 9_223_372_036_854_775_720, false),
+        ];
+        known("exp Fx64<62>", rows, |r, m| {
+            Fx64::<62>::from_raw(r).checked_exp(m).map(Fx64::raw)
+        });
+        // exp, Fx64<0>
+        let rows: &[(i64, i128, bool)] = &[
+            (1, 2, true),
+            (5, 148, false),
+            (43, 4_727_839_468_229_346_561, false),
+            (44, 12_851_600_114_359_308_275, true),
+        ];
+        known("exp Fx64<0>", rows, |r, m| {
+            Fx64::<0>::from_raw(r).checked_exp(m).map(Fx64::raw)
+        });
+        // exp2, Fx64<32>
+        let rows: &[(i64, i128, bool)] = &[
+            (2_147_483_648, 6_074_000_999, true),
+            (-2_147_483_648, 3_037_000_499, true),
+            (133_139_691_208, 9_216_981_096_671_581_390, false),
+            (-135_291_469_824, 1, false),
+            (-143_881_404_416, 0, false),
+        ];
+        known("exp2 Fx64<32>", rows, |r, m| {
+            Fx64::<32>::from_raw(r).checked_exp2(m).map(Fx64::raw)
+        });
+        // exp10, Fx64<48>
+        let rows: &[(i64, i128, bool)] = &[
+            (140_737_488_355_328, 890_102_030_748_522, false),
+            (-703_687_441_776_640, 890_102_030_748, true),
+            (1_196_268_651_020_288, 5_005_411_555_257_448_869, true),
+            (1_294_784_892_869_017, 11_205_720_655_989_024_476, true),
+        ];
+        known("exp10 Fx64<48>", rows, |r, m| {
+            Fx64::<48>::from_raw(r).checked_exp10(m).map(Fx64::raw)
+        });
+    }
+
+    #[test]
+    fn log_known_values() {
+        // ln, Fx64<32>
+        let rows: &[(i64, i128, bool)] = &[
+            (8_589_934_592, 2_977_044_471, true),
+            (2_147_483_648, -2_977_044_472, false),
+            (42_949_672_960, 9_889_527_670, true),
+            (4_294_970_302_477_107, 59_337_169_030, false),
+            (4_294, -59_338_133_429, false),
+            (1, -95_265_423_099, true),
+            (9_223_372_036_854_775_807, 92_288_378_626, false),
+        ];
+        known("ln Fx64<32>", rows, |r, m| {
+            Fx64::<32>::from_raw(r).checked_ln(m).map(Fx64::raw)
+        });
+        // ln, Fx64<62>
+        let rows: &[(i64, i128, bool)] = &[
+            (6_917_529_027_641_081_856, 1_869_877_770_022_570_994, true),
+            (1_383_505_805_528_216_371, -5_552_344_548_276_732_346, false),
+            (645_636_042_579_834_306, -9_067_095_170_384_927_862, true),
+            (599_519_182_395_560_427, -9_408_857_869_420_253_246, false),
+            (3, -193_121_329_069_317_927_818, true),
+        ];
+        known("ln Fx64<62>", rows, |r, m| {
+            Fx64::<62>::from_raw(r).checked_ln(m).map(Fx64::raw)
+        });
+        // log2, Fx64<48>
+        let rows: &[(i64, i128, bool)] = &[
+            (844_424_930_131_968, 446_127_282_977_750, true),
+            (84_442_493_013_196, -488_912_350_165_148, true),
+            (2_814_749_767_106_560, 935_039_633_142_894, false),
+            (281_474_976_710_657, 1, false),
+        ];
+        known("log2 Fx64<48>", rows, |r, m| {
+            Fx64::<48>::from_raw(r).checked_log2(m).map(Fx64::raw)
+        });
+        // log10, Fx64<40>
+        let rows: &[(i64, i128, bool)] = &[
+            (2_199_023_255_552, 330_985_980_541, true),
+            (549_755_813_888, -330_985_980_542, false),
+            (8_796_093_022_208_000_000, 7_590_027_708_281, true),
+            (7, -12_310_244_100_070, false),
+        ];
+        known("log10 Fx64<40>", rows, |r, m| {
+            Fx64::<40>::from_raw(r).checked_log10(m).map(Fx64::raw)
+        });
+    }
+
+    #[test]
+    fn exp_exact_points_and_ends() {
+        use Rounding::*;
+        let q = |i: i64| Fx64::<32>::from_raw(i << 32);
+        for m in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            assert_eq!(Fx64::<32>::ZERO.checked_exp(m), Some(Fx64::ONE));
+            assert_eq!(Fx64::<62>::ZERO.checked_exp(m), Some(Fx64::ONE));
+            assert_eq!(q(30).checked_exp2(m), Some(q(1 << 30)));
+            assert_eq!(q(31).checked_exp2(m), None);
+            assert_eq!(q(-32).checked_exp2(m).map(Fx64::raw), Some(1));
+            assert_eq!(q(9).checked_exp10(m), Some(q(1_000_000_000)));
+            assert_eq!(q(10).checked_exp10(m), None);
+            assert_eq!(
+                Fx64::<0>::from_raw(18).checked_exp10(m).map(Fx64::raw),
+                Some(10i64.pow(18))
+            );
+            assert_eq!(Fx64::<0>::from_raw(19).checked_exp10(m), None);
+            assert_eq!(
+                Fx64::<0>::from_raw(62).checked_exp2(m).map(Fx64::raw),
+                Some(1 << 62)
+            );
+            assert_eq!(Fx64::<0>::from_raw(63).checked_exp2(m), None);
+            // Far below one step: zero, or one step upward.
+            let tiny = Some(Fx64::from_raw((m == Ceil) as i64));
+            assert_eq!(Fx64::<32>::MIN.checked_exp(m), tiny);
+            assert_eq!(Fx64::<32>::MIN.checked_exp2(m), tiny);
+            assert_eq!(Fx64::<32>::MIN.checked_exp10(m), tiny);
+            assert_eq!(q(-200).checked_exp2(m), tiny);
+            assert_eq!(Fx64::<32>::MAX.checked_exp(m), None);
+            assert_eq!(Fx64::<32>::MAX.checked_exp2(m), None);
+            assert_eq!(Fx64::<32>::MAX.checked_exp10(m), None);
+        }
+        // 2^-33 is half a step, exactly: the argument is an integer, so the
+        // power is rounded once.
+        let half_step = q(-33);
+        assert_eq!(
+            half_step.checked_exp2(NearestTiesEven).map(Fx64::raw),
+            Some(0)
+        );
+        assert_eq!(
+            half_step.checked_exp2(NearestTiesAway).map(Fx64::raw),
+            Some(1)
+        );
+        assert_eq!(half_step.checked_exp2(Floor).map(Fx64::raw), Some(0));
+        // Beside zero in the finest format, e^x exceeds 1 + x by less than
+        // the allowance: Floor steps outward, within the bound.
+        let one = 1i64 << 62;
+        let x = Fx64::<62>::from_raw(1);
+        assert_eq!(x.checked_exp(Floor).map(Fx64::raw), Some(one));
+        assert_eq!(x.checked_exp(Ceil).map(Fx64::raw), Some(one + 2));
+        assert_eq!(x.checked_exp(NearestTiesEven).map(Fx64::raw), Some(one + 1));
+    }
+
+    #[test]
+    fn log_exact_points_and_ends() {
+        use Rounding::*;
+        let q = |i: i64| Fx64::<32>::from_raw(i << 32);
+        for m in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            assert_eq!(Fx64::<32>::ONE.checked_ln(m), Some(Fx64::ZERO));
+            assert_eq!(q(1 << 30).checked_log2(m), Some(q(30)));
+            assert_eq!(Fx64::<32>::from_raw(1).checked_log2(m), Some(q(-32)));
+            assert_eq!(q(1_000_000_000).checked_log10(m), Some(q(9)));
+            assert_eq!(Fx64::<62>::from_raw(1).checked_log2(m), None); // -62
+            for x in [Fx64::<32>::ZERO, q(-1), Fx64::MIN] {
+                assert_eq!(x.checked_ln(m), None);
+                assert_eq!(x.checked_log2(m), None);
+                assert_eq!(x.checked_log10(m), None);
+            }
+        }
+        // ln of the smallest value of Fx64<62> is about -42.98: outside the
+        // range of the format, which ends at -2.
+        assert_eq!(Fx64::<62>::from_raw(1).checked_ln(Floor), None);
+        assert_eq!(Fx64::<62>::from_raw(1).checked_ln(Ceil), None);
     }
 
     #[test]

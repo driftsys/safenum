@@ -146,6 +146,7 @@ macro_rules! fx32 {
         bb(a.checked_to_dec::<9>(m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<9>(m).scaled());
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.to_fx64());
 
         if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
@@ -202,6 +203,12 @@ macro_rules! dec64 {
         bb(a.saturating_div_to::<$d, 0>(b, m));
         bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
     })*};
 }
 
@@ -211,6 +218,7 @@ macro_rules! fx64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -228,6 +236,12 @@ macro_rules! fx64 {
         bb(a.checked_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));
         bb(a.saturating_to_dec::<18>(m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
@@ -311,6 +325,31 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // Text into a byte buffer, of a length the compiler cannot know.
+    let mut text = [0u8; 24];
+    if let Some(buf) = text.get_mut(..bb(8usize)) {
+        bb(Dec32::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec32::<9>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<18>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        let shown = Fx32::<24>::from_raw(bb(1));
+        bb(shown
+            .display::<0>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(shown
+            .display::<9>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+    }
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 

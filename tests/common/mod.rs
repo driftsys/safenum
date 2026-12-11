@@ -132,6 +132,92 @@ fn parse_wide_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
     Ok(if neg { -mag } else { mag })
 }
 
+/// The exact decimal text of `raw * 2^-f`, for `f <= 64`: the integer part,
+/// then the `f` digits that a binary fraction of `f` bits has, one
+/// multiplication by ten per digit.
+pub fn binary_text(raw: i128, f: u32) -> String {
+    let mag = raw.unsigned_abs();
+    let mut text = format!("{}{}", if raw < 0 { "-" } else { "" }, mag >> f);
+    let mask = (1u128 << f) - 1;
+    let mut rem = mag & mask;
+    if f > 0 {
+        text.push('.');
+    }
+    for _ in 0..f {
+        rem *= 10;
+        text.push(char::from(b'0' + (rem >> f) as u8));
+        rem &= mask;
+    }
+    text
+}
+
+/// The exact value of a decimal text rounded once to a multiple of `2^-f`,
+/// with big integers and from the definition of each mode: the raw integer
+/// before any range check, or `None` for an integer part of more than 25
+/// digits, which is out of every range. `Err(Invalid)` for a text outside
+/// the grammar `-?digits(.digits)?`.
+pub fn fx_parse_ref(text: &str, f: u32, mode: Rounding) -> Result<Option<i128>, ParseDecError> {
+    use big::Big;
+    use std::cmp::Ordering;
+    let (neg, body) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (int, frac) = match body.split_once('.') {
+        Some((i, f)) if !f.is_empty() => (i, f),
+        Some(_) => return Err(ParseDecError::Invalid),
+        None => (body, ""),
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if int.is_empty() || !digits(int) || !digits(frac) {
+        return Err(ParseDecError::Invalid);
+    }
+    let int = int.trim_start_matches('0');
+    if int.len() > 25 {
+        return Ok(None);
+    }
+    // The text is num / den with den = 10^n; the result is num * 2^f / den.
+    let mut num = Big::zero();
+    for b in int.bytes().chain(frac.bytes()) {
+        num = num.mul_u64(10).add(&Big::from_u64((b - b'0') as u64));
+    }
+    let num = num.shl(f);
+    let (mut den, mut q) = (Big::from_u64(1), num.clone());
+    for _ in 0..frac.len() {
+        den = den.mul_u64(10);
+        q = q.div_u64(10);
+    }
+    let rem = num.sub(&q.mul(&den));
+    let half = rem.mul_u64(2).cmp(&den);
+    let q = q.low_u128() as i128;
+    let up = match mode {
+        Rounding::Floor => neg && !rem.is_zero(),
+        Rounding::Ceil => !neg && !rem.is_zero(),
+        Rounding::Trunc => false,
+        Rounding::NearestTiesAway => half != Ordering::Less,
+        Rounding::NearestTiesEven => {
+            half == Ordering::Greater || (half == Ordering::Equal && q % 2 == 1)
+        }
+        Rounding::NearestTiesUp => half == Ordering::Greater || (half == Ordering::Equal && !neg),
+    };
+    let mag = q + i128::from(up);
+    Ok(Some(if neg { -mag } else { mag }))
+}
+
+/// `fx_parse_ref` with the range of the 32-bit type.
+pub fn fx32_parse_ref(text: &str, f: u32, mode: Rounding) -> Result<i128, ParseDecError> {
+    fx_parse_ref(text, f, mode)?
+        .and_then(fit)
+        .ok_or(ParseDecError::OutOfRange)
+}
+
+/// `fx_parse_ref` with the range of the 64-bit type.
+pub fn fx64_parse_ref(text: &str, f: u32, mode: Rounding) -> Result<i128, ParseDecError> {
+    fx_parse_ref(text, f, mode)?
+        .and_then(fit64)
+        .ok_or(ParseDecError::OutOfRange)
+}
+
 pub fn fit64(x: i128) -> Option<i128> {
     (x == sat64(x)).then_some(x)
 }
@@ -181,4 +267,56 @@ pub fn exact_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
         }
     }
     unreachable!("no rounded quotient beside the floor")
+}
+
+/// The decimal text of `raw * 10^-digits`, built digit by digit from the
+/// last one: the sign, at least one integer digit and, for `digits > 0`, a
+/// point and exactly `digits` digits. It uses no formatting machinery.
+pub fn decimal_text_ref(raw: i128, digits: u32) -> String {
+    let mut mag = raw.unsigned_abs();
+    let mut out = Vec::new();
+    for _ in 0..digits {
+        out.push(b'0' + (mag % 10) as u8);
+        mag /= 10;
+    }
+    if digits > 0 {
+        out.push(b'.');
+    }
+    loop {
+        out.push(b'0' + (mag % 10) as u8);
+        mag /= 10;
+        if mag == 0 {
+            break;
+        }
+    }
+    if raw < 0 {
+        out.push(b'-');
+    }
+    out.reverse();
+    String::from_utf8(out).unwrap()
+}
+
+/// The contract of a `checked_text`: `want` at the start of a buffer that
+/// is long enough, with the bytes after it untouched; `None` and an
+/// untouched buffer for every shorter length; and `want` no longer than
+/// `max_len`, the `TEXT_LEN` of the type.
+pub fn check_text(
+    want: &str,
+    max_len: usize,
+    write: impl for<'a> Fn(&'a mut [u8]) -> Option<&'a [u8]>,
+) {
+    const MARK: u8 = 0xAA;
+    let len = want.len();
+    assert!(len <= max_len, "{want}: longer than TEXT_LEN = {max_len}");
+    for size in [len, max_len, max_len + 2] {
+        let mut buf = vec![MARK; size];
+        assert_eq!(write(&mut buf), Some(want.as_bytes()), "{want} into {size}");
+        assert_eq!(&buf[..len], want.as_bytes(), "{want} into {size}");
+        assert!(buf[len..].iter().all(|&b| b == MARK), "{want} into {size}");
+    }
+    for size in 0..len {
+        let mut buf = vec![MARK; size];
+        assert_eq!(write(&mut buf), None, "{want} into {size}");
+        assert!(buf.iter().all(|&b| b == MARK), "{want} into {size}");
+    }
 }
