@@ -57,7 +57,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 | Function                                | Result                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; the flags of `Dec32`                                                                             |
 | `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
 | `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
@@ -66,6 +66,11 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 `parse(display(a)) == a` for every value.
 
+`Debug` of the two 64-bit types is still the derived one, the raw integer
+without its format (`Dec64(1234)`, `Fx64(4294967296)`). The readable form of the
+32-bit types (`Dec32<2>(12.34)`, `Fx32<24>(raw 8388608)`) comes to them in a
+separate change.
+
 ## Fx64 only
 
 | Function                       | Result                                                                                  |
@@ -73,6 +78,10 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                    |
 | `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                    |
 | `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30` |
+| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once |
+
+`parse` reads any number of fractional digits with integers below `2^66`, one
+128-bit division by ten per digit.
 
 ## On the 32-bit types
 
@@ -170,7 +179,14 @@ for the 32-bit types only.
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
-  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
+  `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
+  formatter flags).
+- `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
+  tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
+  an exact integer quotient computed without a width limit), grid test
+  `grid_fx64_parse` (every `F`), exhaustive test `fx_parse_short_texts`,
+  `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
   (one column per mode, both signs), `isqrt_rem_wide_table`,
   `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table` (one column per mode);
@@ -202,7 +218,7 @@ for the 32-bit types only.
   `grid_hypot64`, `grid_fx64_to` and `grid_dec64_to` (triples of formats that
   reach every path: scaled up, scaled down, one division and two).
 - Exhaustive tests `wide_functions_small_values`, `wide_types_small_values`,
-  `dec64_parses_as_dec32`.
+  `dec64_parses_as_dec32`, `display_flags_short_texts`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
   operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
   cannot be narrowed.

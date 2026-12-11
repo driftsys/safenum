@@ -155,6 +155,86 @@ assert_eq!(big.checked_to_dec::<9>(Rounding::Floor), None);
 assert_eq!(big.display::<9>(Rounding::Floor).to_string(), "1000.000000000");
 ```
 
+## Reading a decimal text into a binary value
+
+`Fx32::parse` and `Fx64::parse` round the exact value of a decimal text,
+whatever its length. Let the text be \\( \pm n.d_1 d_2 \dots d_k \\), of value
+\\( v = \pm (n + f) \\) with \\( f = \sum_i d_i \cdot 10^{-i} \\). The result is
+\\( \rho(v \cdot 2^F) \\).
+
+### C8. The fraction times a power of two
+
+The written multiplication goes from the last digit to the first, with \\(
+c_{k+1} = 0 \\):
+
+\\[ t_i = d_i \cdot 2^F + c_{i+1}, \qquad e_i = t_i \bmod 10, \qquad c_i =
+\lfloor t_i / 10 \rfloor . \\]
+
+Write \\( N_i \\) for the integer whose digits are \\( d_i \dots d_k \\) and \\(
+E_i \\) for the one whose digits are \\( e_i \dots e_k \\). Then \\( N_i \cdot
+2^F = c_i \cdot 10^{k-i+1} + E_i \\) for every \\( i \\): it holds for \\( i =
+k + 1 \\), where both sides are zero, and
+
+\\[ N_i \cdot 2^F = d_i \cdot 2^F \cdot 10^{k-i} + c_{i+1} \cdot 10^{k-i} +
+E_{i+1} = t_i \cdot 10^{k-i} + E_{i+1} = c_i \cdot 10^{k-i+1} + e_i \cdot
+10^{k-i} + E_{i+1} . \\]
+
+Since \\( N_i \lt 10^{k-i+1} \\), the carry satisfies \\( c_i \lt 2^F \\), so
+\\( t_i \lt 10 \cdot 2^F \\): below \\( 2^{34} \\) on 32 bits and \\( 2^{66} \\)
+on 64 bits, whatever the number of digits. Dividing the case \\( i = 1 \\) by
+\\( 10^k \\):
+
+\\[ f \cdot 2^F = c_1 + \varphi, \qquad \varphi = 0.e_1 e_2 \dots e_k \in [0, 1)
+. \\]
+
+### C9. One rounding
+
+A rounding mode reads three things of a number: its sign, its integer part, and
+how its fractional part compares with zero and with a half. For \\( \varphi \\)
+the comparison is read on its digits: zero when every \\( e_i \\) is zero; a
+half when \\( e_1 = 5 \\) and the others are zero; above a half when \\( e_1 \gt
+5 \\), or \\( e_1 = 5 \\) with a later digit that is not zero; below otherwise.
+Let \\( q \\) be 0, 1, 2 or 3 for zero, below, equal and above. Then \\( q / 4
+\\) compares with zero and with a half as \\( \varphi \\) does, so with \\( m =
+4 (n \cdot 2^F + c_1) + q \\):
+
+\\[ \rho(v \cdot 2^F) = \rho(\pm (n \cdot 2^F + c_1 + \varphi)) = \rho(\pm m
+/ 4) , \\]
+
+which is one call of the shift kernel, in every mode. The result is rounded
+once, from the exact value: no digit of the text is dropped first.
+
+### C10. Range and exact cases
+
+A text with \\( n \gt 2^{31-F} \\) is out of range in every mode, since the
+rounded magnitude is at least \\( n \cdot 2^F \\); the reader stops growing \\(
+n \\) there, so a long integer part cannot overflow. Otherwise \\( m \lt 4
+(2^{31} + 2^F) + 4 \lt 2^{34} \\), and the range is tested on the rounded value:
+\\( n = 2^{31-F} \\) fits only for a negative text with \\( \varphi \\) rounded
+down to zero. On 64 bits the bounds are \\( 2^{63-F} \\) and \\( 2^{66} \\).
+
+The result is exact when \\( \varphi = 0 \\), that is when the text is a
+multiple of \\( 2^{-F} \\). The text written by `display` with \\( D \ge F \\)
+digits is exact, so it is read back to the same value in every mode. Otherwise
+the error is that of C1: less than \\( 2^{-F} \\) in a directed mode, at most
+\\( 2^{-(F+1)} \\) in a nearest mode.
+
+```rust
+use safenum::{Fx32, Rounding};
+
+// 0.1 * 2^16 = 6553.6
+assert_eq!(Fx32::<16>::parse("0.1", Rounding::Floor).unwrap().raw(), 6553);
+assert_eq!(Fx32::<16>::parse("0.1", Rounding::NearestTiesEven).unwrap().raw(), 6554);
+// A tie in Fx32<1>, and the same text one digit above the tie, forty digits later.
+assert_eq!(Fx32::<1>::parse("0.25", Rounding::NearestTiesEven).unwrap().raw(), 0);
+let above = "0.2500000000000000000000000000000000000001";
+assert_eq!(Fx32::<1>::parse(above, Rounding::NearestTiesEven).unwrap().raw(), 1);
+// What display writes with enough digits is read back.
+let x = Fx32::<16>::from_raw(21_845);
+let text = x.display::<9>(Rounding::Floor).to_string();
+assert_eq!(text, "0.333328247");
+```
+
 ## Summary
 
 | Direction        | Raw computation                  | Error, directed     | Error, nearest                         | Exact when                    | Can leave the range                                   |

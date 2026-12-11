@@ -26,7 +26,7 @@ use faithful::{
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
-    div_round,
+    Signal, div_round,
 };
 use wide::{FAR, U256, round_256, sqrt_ref_256};
 const MODES: [Rounding; 6] = [
@@ -527,6 +527,10 @@ fn fx_ops<const F: u32>() {
         );
         assert_eq!(xa.saturating_add(xb).raw(), sat(wa + wb));
         assert_eq!(xa.saturating_sub(xb).raw(), sat(wa - wb));
+        // Debug: the type with its fractional bits, around the raw integer.
+        assert_eq!(format!("{xa:?}"), format!("Fx32<{F}>(raw {a})"));
+        assert_eq!(format!("{xa:#?}"), format!("Fx32<{F}>(\n    raw {a},\n)"));
+        assert_eq!(format!("{xa:x?}"), format!("Fx32<{F}>(raw {a:x})"));
         assert_eq!(
             xa.checked_neg().map(|x| x.raw()),
             fits(-wa).then(|| (-wa) as i32)
@@ -646,9 +650,10 @@ fn dec_ops<const D: u32>() {
         );
         let s = format!("{xa}");
         assert_eq!(s, disp(a, D), "display D={D} {a}");
-        assert_eq!(format!("{xa:>30}"), s);
-        assert_eq!(format!("{xa:.1}"), s);
-        assert_eq!(format!("{xa:+}"), s, "plus flag");
+        flags_chk(&xa, &s, a < 0, D, a.unsigned_abs());
+        // Debug: the type with its digits, around the same exact text.
+        assert_eq!(format!("{xa:?}"), format!("Dec32<{D}>({s})"));
+        assert_eq!(format!("{xa:#?}"), format!("Dec32<{D}>(\n    {s},\n)"));
         assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
         assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
@@ -786,8 +791,172 @@ fn signal_chk<const D: u32>() {
                 "encode D={D} f={f} o={b} v={a} {m:?}"
             );
         }
+        // The text of a signal: that of its value, in a field or not, or
+        // the word of its state, to the right like a number.
+        let v = Dec32::<D>::from_raw(a);
+        let w = k % 20;
+        assert_eq!(Signal::Valid(v).to_string(), v.to_string());
+        assert_eq!(format!("{:w$}", Signal::Valid(v)), format!("{v:w$}"));
+        for (state, word) in [
+            (Signal::<Dec32<D>>::NotAvailable, "not available"),
+            (Signal::Error, "error"),
+            (Signal::OutOfRange, "out of range"),
+        ] {
+            assert_eq!(state.to_string(), word, "D={D}");
+            assert_eq!(format!("{state:w$}"), format!("{word:>w$}"), "D={D} w={w}");
+            assert_eq!(format!("{state:^w$}"), format!("{word:^w$}"), "D={D} w={w}");
+        }
     }
 }
+/// The flags of a formatter on a decimal text whose plain form is `plain`.
+/// Second reference: the plain text placed in the field as the standard
+/// library places a string, with the sign, the zeros and the digits a
+/// precision adds counted here. The width and the precision come from
+/// `seed`.
+fn flags_chk<T: std::fmt::Display>(x: &T, plain: &str, negative: bool, digits: u32, seed: u32) {
+    let (w, p) = ((seed % 29) as usize, (seed % 13) as usize);
+    let at = format!("{plain:?} w={w} p={p}");
+    assert_eq!(format!("{x:w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:>w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:<w$}"), format!("{plain:<w$}"), "{at}");
+    assert_eq!(format!("{x:^w$}"), format!("{plain:^w$}"), "{at}");
+    assert_eq!(format!("{x:#^w$}"), format!("{plain:#^w$}"), "{at}");
+    // The plus sign, for a value that is not negative.
+    let signed = if negative {
+        plain.to_string()
+    } else {
+        format!("+{plain}")
+    };
+    assert_eq!(format!("{x:+}"), signed, "{at}");
+    assert_eq!(format!("{x:<+w$}"), format!("{signed:<w$}"), "{at}");
+    // Zeros between the sign and the digits, whatever the alignment.
+    let (sign, body) = signed.split_at(1);
+    let zeros = "0".repeat(w.saturating_sub(signed.len()));
+    assert_eq!(format!("{x:+0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    let (sign, body) = plain.split_at(usize::from(negative));
+    let zeros = "0".repeat(w.saturating_sub(plain.len()));
+    assert_eq!(format!("{x:0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    assert_eq!(format!("{x:*<0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    // A precision adds zeros beyond the digits and removes nothing.
+    let d = digits as usize;
+    let longer = if p > d {
+        let point = if d == 0 { "." } else { "" };
+        format!("{plain}{point}{}", "0".repeat(p - d))
+    } else {
+        plain.to_string()
+    };
+    assert_eq!(format!("{x:.p$}"), longer, "{at}");
+    assert_eq!(format!("{x:>w$.p$}"), format!("{longer:>w$}"), "{at}");
+}
+
+/// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
+/// has `f` decimal digits, found one at a time. Written here a second
+/// time, apart from the oracle's.
+fn binary_text(raw: i128, f: u32) -> String {
+    let (mag, mut text) = (raw.unsigned_abs(), String::new());
+    if raw < 0 {
+        text.push('-');
+    }
+    text.push_str(&(mag >> f).to_string());
+    let mut rem = mag & ((1u128 << f) - 1);
+    for i in 0..f {
+        if i == 0 {
+            text.push('.');
+        }
+        rem *= 10;
+        text.push_str(&(rem >> f).to_string());
+        rem &= (1u128 << f) - 1;
+    }
+    text
+}
+
+/// Decimal text into `Fx32<F>`: the exact text of a value is read back in
+/// every mode; the text of a decimal with `D` digits gives the rounded
+/// quotient of the definition; a tie written out exactly goes where the
+/// mode sends a half.
+fn fx_parse_chk<const F: u32>() {
+    let s = singles(F as u64 * 131 + 7);
+    for (k, &r) in s.iter().enumerate() {
+        let x = Fx32::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        // A decimal with D digits, as Dec32 writes it.
+        let d = (k % 10) as u32;
+        let text = disp(r, d);
+        for m in MODES {
+            assert_eq!(Fx32::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx32::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            let want = rnd(r as i128 * p2(F), p10(d), m);
+            assert_eq!(
+                Fx32::<F>::parse(&text, m).ok().map(|v| v.raw() as i128),
+                fits(want).then_some(want),
+                "F={F} D={d} {text} {m:?}"
+            );
+        }
+    }
+}
+#[test]
+fn grid_fx_parse() {
+    each!(
+        fx_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// The same for `Fx64<F>`, with the decimal written by `Dec64`.
+fn fx64_parse_chk<const F: u32>() {
+    let g = grid64(0x64A0 + F as u64);
+    for (k, &r) in g.iter().enumerate() {
+        let x = Fx64::<F>::from_raw(r);
+        let exact = binary_text(r as i128, F);
+        let tie = binary_text(2 * r as i128 + 1, F + 1);
+        let d = (k % 19) as u32;
+        let text = Dec64::<18>::from_raw(r).to_string();
+        // Keep D digits of the 18: the same digits read as a shorter decimal.
+        let text = &text[..text.len() - (18 - d as usize) - usize::from(d == 0)];
+        let digits: String = text.chars().filter(|c| *c != '.').collect();
+        let num: i128 = digits.parse().expect("an integer");
+        for m in MODES {
+            assert_eq!(Fx64::<F>::parse(&exact, m), Ok(x), "F={F} {exact} {m:?}");
+            let want = rnd(2 * r as i128 + 1, 2, m);
+            assert_eq!(
+                Fx64::<F>::parse(&tie, m).ok().map(|v| v.raw() as i128),
+                fits64(want).then_some(want),
+                "F={F} tie {tie} {m:?}"
+            );
+            // |num| < 10^(1 + d) here and F <= 62: the product fits i128.
+            let want = rnd(num << F, p10(d), m);
+            let negative_zero = num == 0 && text.starts_with('-');
+            if !negative_zero {
+                assert_eq!(
+                    Fx64::<F>::parse(text, m).ok().map(|v| v.raw() as i128),
+                    fits64(want).then_some(want),
+                    "F={F} D={d} {text} {m:?}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn grid_fx64_parse() {
+    each!(
+        fx64_parse_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+}
+
 #[test]
 fn grid_signal() {
     each!(signal_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -798,7 +967,7 @@ fn grid_signal() {
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {
     let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
     for m in MODES {
-        for &r in &s {
+        for (i, &r) in s.iter().enumerate() {
             let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
             let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
             assert_eq!(
@@ -816,6 +985,13 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
                 format!("{sign}{}.{frac}", mag / p10(DIGITS))
             };
             assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            // The flags do not depend on how the value was rounded, and one
+            // value in eight keeps this test within the time of the emulated
+            // targets.
+            if m == NearestTiesEven && i % 8 == 0 {
+                flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
+            }
+            assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
             if DIGITS >= F {
                 // Exact: the text holds the value itself.
                 assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
@@ -2506,6 +2682,7 @@ fn dec64_chk<const D: u32>() {
         );
         let shown = x.to_string();
         assert_eq!(shown.parse(), Ok(x), "{shown}");
+        flags_chk(&x, &shown, a < 0, D, (a.unsigned_abs() % 1009) as u32);
         // The text is the integer with a point D digits from the end.
         let digits: String = shown.chars().filter(|c| *c != '.').collect();
         assert_eq!(digits.parse::<i128>(), Ok(a as i128), "{shown}");

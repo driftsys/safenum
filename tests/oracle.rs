@@ -10,9 +10,9 @@ use common::faithful::{
 };
 use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
-    MODES, check_text, decimal_text_ref, exact_round, exact_round_wide, fit, fit64,
-    is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat,
-    sat64,
+    MODES, binary_text, check_text, decimal_text_ref, display_ref, exact_round, exact_round_wide,
+    fit, fit64, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient, is_rounded_quotient_wide,
+    is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
 };
 use proptest::prelude::*;
 use safenum::{
@@ -91,6 +91,45 @@ macro_rules! conversions {
                     let x = Dec32::<$d>::from_raw(r);
                     prop_assert_eq!(x.to_string().parse(), Ok(x));
                     prop_assert_eq!(Dec32::<$d>::parse(&x.to_string()), Ok(x));
+                }
+
+                /// The text under 64 format specifications, against an
+                /// independent writing with strings.
+                #[test]
+                fn display_flags(r in raw(), w in 0usize..30, p in 0usize..14) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    for (flags, text) in flag_texts!(x, w, p) {
+                        prop_assert_eq!(&text, &display_ref(r as i128, $d, flags), "{:?}", flags);
+                    }
+                }
+
+                /// `Debug` names the digits and holds the exact value: an
+                /// independent reader gets the raw integer back from it.
+                #[test]
+                fn debug(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    let text = format!("{x:?}");
+                    let value = text
+                        .strip_prefix(concat!("Dec32<", $d, ">("))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(|v| parse_ref(v, $d)), Some(Ok(r as i128)), "{}", text);
+                    let pretty = format!("{x:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Dec32<", $d, ">(\n    "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(|v| parse_ref(v, $d)), Some(Ok(r as i128)), "{}", pretty);
+                    // The raw integer of a binary value, with its format.
+                    let y = Fx32::<$f>::from_raw(r);
+                    let text = format!("{y:?}");
+                    let value = text
+                        .strip_prefix(concat!("Fx32<", $f, ">(raw "))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(str::parse::<i32>), Some(Ok(r)), "{}", text);
+                    let pretty = format!("{y:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Fx32<", $f, ">(\n    raw "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(str::parse::<i32>), Some(Ok(r)), "{}", pretty);
                 }
 
                 #[test]
@@ -745,6 +784,41 @@ macro_rules! signal {
                         prop_assert_eq!(def.decode(sent).valid().map(|x| x.raw() as i128), back);
                     }
                 }
+
+                /// The text of a signal: that of the value with the same
+                /// flags, or the word of the state placed in the field as
+                /// the standard library places a string.
+                #[test]
+                fn display(v in raw(), state in 0u8..4, w in 0usize..24, p in 0usize..4) {
+                    let x = Dec32::<$d>::from_raw(v);
+                    let (signal, word) = match state {
+                        0 => (Signal::Valid(x), None),
+                        1 => (Signal::NotAvailable, Some("not available")),
+                        2 => (Signal::Error, Some("error")),
+                        _ => (Signal::OutOfRange, Some("out of range")),
+                    };
+                    match word {
+                        None => {
+                            prop_assert_eq!(signal.to_string(), x.to_string());
+                            prop_assert_eq!(format!("{signal:w$}"), format!("{x:w$}"));
+                            prop_assert_eq!(format!("{signal:<w$}"), format!("{x:<w$}"));
+                            prop_assert_eq!(format!("{signal:*^w$}"), format!("{x:*^w$}"));
+                            prop_assert_eq!(format!("{signal:>+w$.p$}"), format!("{x:>+w$.p$}"));
+                            prop_assert_eq!(format!("{signal:0w$}"), format!("{x:0w$}"));
+                        }
+                        Some(word) => {
+                            prop_assert_eq!(signal.to_string(), word);
+                            prop_assert_eq!(format!("{signal:w$}"), format!("{word:>w$}"));
+                            prop_assert_eq!(format!("{signal:>w$}"), format!("{word:>w$}"));
+                            prop_assert_eq!(format!("{signal:<w$}"), format!("{word:<w$}"));
+                            prop_assert_eq!(format!("{signal:^w$}"), format!("{word:^w$}"));
+                            prop_assert_eq!(format!("{signal:*^w$}"), format!("{word:*^w$}"));
+                            prop_assert_eq!(format!("{signal:#<w$}"), format!("{word:#<w$}"));
+                            // The flags that do not apply to a word.
+                            prop_assert_eq!(format!("{signal:^+0w$.p$}"), format!("{word:^w$}"));
+                        }
+                    }
+                }
             }
         }
     };
@@ -776,6 +850,11 @@ macro_rules! fx_display {
                     prop_assert_eq!(back.raw() as i128, want);
                 } else {
                     prop_assert!(fit(want).is_none());
+                }
+                // The flags place the rounded value and do not round again.
+                let (w, p) = ((r.unsigned_abs() % 28) as usize, (r.unsigned_abs() % 13) as usize);
+                for (flags, text) in flag_texts!(shown, w, p) {
+                    prop_assert_eq!(&text, &display_ref(want, $digits, flags), "{:?}", flags);
                 }
             }
         }
@@ -814,6 +893,136 @@ macro_rules! parse {
             }
         }
     };
+}
+
+/// Decimal text into a binary value: the exact value of the text rounded
+/// once, against big integers; a tie written out exactly and the texts next
+/// to it, against the rounding of a half; the exact text of a value, read
+/// back in every mode.
+macro_rules! fx_parse {
+    ($name:ident, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn any_text(text in prop_oneof![
+                    // Well formed, with many more digits than the format holds.
+                    "-?[0-9]{1,6}(\\.[0-9]{0,40})?",
+                    // Around the ends of the range of every format.
+                    "-?(1|2|127|128|32767|32768|2147483647|2147483648)(\\.[0-9]{0,12})?",
+                    "-?(1|32767|2147483647)\\.9{1,40}[0-9]{0,2}",
+                    // Anything made of the alphabet, mostly malformed.
+                    "[-+0-9. e]{0,8}",
+                ], m in mode()) {
+                    let got = Fx32::<$f>::parse(&text, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got, fx32_parse_ref(&text, $f, m), "{:?} {:?}", text, m);
+                }
+
+                #[test]
+                fn ties(r in raw(), tail in "(|0{1,30}|0{0,30}[1-9]|[0-9]{1,6})", m in mode()) {
+                    // (2r + 1) / 2^(F+1) lies half way between r and r + 1.
+                    let tie = binary_text(2 * r as i128 + 1, $f + 1);
+                    let exact = fit(exact_round(2 * r as i128 + 1, 2, m));
+                    let got = Fx32::<$f>::parse(&tie, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got.ok(), exact, "{:?} {:?}", tie, m);
+                    // More digits after the tie: still a tie, or just above.
+                    let text = format!("{tie}{tail}");
+                    let got = Fx32::<$f>::parse(&text, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got, fx32_parse_ref(&text, $f, m), "{:?} {:?}", text, m);
+                    if tail.bytes().any(|b| b != b'0') {
+                        // Above the tie in magnitude: the nearest modes agree.
+                        let away = if r >= 0 { r as i128 + 1 } else { r as i128 };
+                        if !matches!(m, Rounding::Floor | Rounding::Ceil | Rounding::Trunc) {
+                            prop_assert_eq!(got.ok(), fit(away), "{:?} {:?}", text, m);
+                        }
+                    }
+                }
+
+                #[test]
+                fn exact_text(r in raw(), zeros in 0usize..20, m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    let text = binary_text(r as i128, $f);
+                    prop_assert_eq!(Fx32::parse(&text, m), Ok(x), "{:?}", text);
+                    if text.contains('.') {
+                        let longer = format!("{text}{}", "0".repeat(zeros));
+                        prop_assert_eq!(Fx32::parse(&longer, m), Ok(x), "{:?}", longer);
+                    }
+                }
+            }
+        }
+    };
+}
+
+fx_parse!(fx_parse_0, 0u32);
+fx_parse!(fx_parse_1, 1u32);
+fx_parse!(fx_parse_8, 8u32);
+fx_parse!(fx_parse_16, 16u32);
+fx_parse!(fx_parse_24, 24u32);
+fx_parse!(fx_parse_30, 30u32);
+
+macro_rules! fx64_parse {
+    ($name:ident, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn any_text(text in prop_oneof![
+                    "-?[0-9]{1,20}(\\.[0-9]{0,70})?",
+                    "-?(1|2|2147483647|2147483648|9223372036854775807|9223372036854775808)(\\.[0-9]{0,24})?",
+                    "-?(1|2147483647|9223372036854775807)\\.9{1,70}[0-9]{0,2}",
+                    "[-+0-9. e]{0,8}",
+                ], m in mode()) {
+                    let got = Fx64::<$f>::parse(&text, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got, fx64_parse_ref(&text, $f, m), "{:?} {:?}", text, m);
+                }
+
+                #[test]
+                fn ties(r in raw64(), tail in "(|0{1,30}|0{0,30}[1-9]|[0-9]{1,6})", m in mode()) {
+                    let tie = binary_text(2 * r as i128 + 1, $f + 1);
+                    let exact = fit64(exact_round_wide(2 * r as i128 + 1, 2, m));
+                    let got = Fx64::<$f>::parse(&tie, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got.ok(), exact, "{:?} {:?}", tie, m);
+                    let text = format!("{tie}{tail}");
+                    let got = Fx64::<$f>::parse(&text, m).map(|x| x.raw() as i128);
+                    prop_assert_eq!(got, fx64_parse_ref(&text, $f, m), "{:?} {:?}", text, m);
+                }
+
+                #[test]
+                fn exact_text(r in raw64(), m in mode()) {
+                    let x = Fx64::<$f>::from_raw(r);
+                    let text = binary_text(r as i128, $f);
+                    prop_assert_eq!(Fx64::parse(&text, m), Ok(x), "{:?}", text);
+                }
+            }
+        }
+    };
+}
+
+fx64_parse!(fx64_parse_0, 0u32);
+fx64_parse!(fx64_parse_1, 1u32);
+fx64_parse!(fx64_parse_32, 32u32);
+fx64_parse!(fx64_parse_48, 48u32);
+fx64_parse!(fx64_parse_62, 62u32);
+
+proptest! {
+    /// The text of `display` with at least as many digits as fractional
+    /// bits is read back to the same value, whatever the two modes.
+    #[test]
+    fn fx_parse_reads_display_back(r in raw(), shown in mode(), read in mode()) {
+        let x = Fx32::<9>::from_raw(r);
+        prop_assert_eq!(Fx32::parse(&x.display::<9>(shown).to_string(), read), Ok(x));
+        let x = Fx32::<4>::from_raw(r);
+        prop_assert_eq!(Fx32::parse(&x.display::<4>(shown).to_string(), read), Ok(x));
+        prop_assert_eq!(Fx32::parse(&x.display::<9>(shown).to_string(), read), Ok(x));
+        let x = Fx32::<0>::from_raw(r);
+        prop_assert_eq!(Fx32::parse(&x.display::<0>(shown).to_string(), read), Ok(x));
+        // With fewer digits than bits the text is rounded: reading it gives
+        // the rounding of that text, which the reference computes.
+        let y = Fx32::<16>::from_raw(r);
+        let text = y.display::<4>(shown).to_string();
+        let got = Fx32::<16>::parse(&text, read).map(|v| v.raw() as i128);
+        prop_assert_eq!(got, fx32_parse_ref(&text, 16, read));
+    }
 }
 
 parse!(parse_0, 0u32);
@@ -1778,6 +1987,14 @@ macro_rules! dec64 {
                         x.checked_rescale::<7>(m).map(|v| v.raw() as i128),
                         fit64(round64(a as i128 * 10i128.pow(7), ONE, m))
                     );
+                }
+
+                #[test]
+                fn text_flags(a in raw64(), w in 0usize..44, p in 0usize..24) {
+                    let x = T::from_raw(a);
+                    for (flags, text) in flag_texts!(x, w, p) {
+                        prop_assert_eq!(&text, &display_ref(a as i128, $d, flags), "{:?}", flags);
+                    }
                 }
 
                 #[test]

@@ -23,6 +23,8 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
+    cargo fmt --all --manifest-path checks/fuzz/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
 check:
@@ -34,6 +36,8 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/fuzz/Cargo.toml
 
 # Clippy with warnings denied, without and with the optional features.
 lint:
@@ -62,6 +66,18 @@ test-be:
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
         cargo test --all --locked --target s390x-unknown-linux-gnu
+
+# The test suite on the instruction set of the target: ARMv7 with software
+# floating point, as `armv7r-none-eabi`, but with the Linux run-time that the
+# test harness needs, under qemu-arm (needs gcc-arm-linux-gnueabi,
+# libc6-dev-armel-cross and qemu-user). Built with optimisation, which halves
+# the run under emulation; overflow checks and debug assertions stay on.
+test-arm:
+    rustup target add armv7-unknown-linux-gnueabi
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER=arm-linux-gnueabi-gcc \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUNNER="qemu-arm -L /usr/arm-linux-gnueabi" \
+        cargo test --all --locked --target armv7-unknown-linux-gnueabi
 
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
@@ -173,6 +189,13 @@ no-panic:
     fi
     echo "no-panic: no panic path in the public operations, and no floating-point routine."
 
+# No formatting machinery: checks/no-fmt writes decimal text into a byte
+# buffer with `checked_text` and must not contain a symbol of `core::fmt`, at
+# the default optimisation level and at the one for size. A last build calls
+# `Display` and must contain one: it shows that the check can still fail.
+no-fmt:
+    checks/no-fmt/check.sh {{ no_std_target }}
+
 # Instruction counts: checks/insn-count runs each operation on 64 fixed
 # inputs for the bare-metal target, under qemu-arm, which logs every
 # instruction it executes; the table gives the fewest, the mean and the most
@@ -198,6 +221,62 @@ insn-count-check:
         exit 1
     fi
     echo "insn-count-check: the counts match the recorded table."
+
+# The fuzz targets of checks/fuzz, one per operation family.
+fuzz_targets := "convert arith functions wide text"
+
+# The nightly toolchain that builds the fuzz targets (cargo-fuzz needs one).
+fuzz_toolchain := "nightly-2026-08-21"
+
+# Differential fuzzing: run one target of checks/fuzz for a number of seconds
+# against the exact reference model, starting from the recorded corpus
+# (checks/fuzz/corpus/<target>.txt, one input per line in hexadecimal). Fails
+# on a difference or a panic, and leaves the input in checks/fuzz/artifacts.
+# Needs cargo-fuzz and the nightly toolchain named above.
+fuzz target seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just fuzz-unpack "{{ target }}"
+    cargo "+{{ fuzz_toolchain }}" fuzz run --fuzz-dir checks/fuzz "{{ target }}" -- \
+        -max_total_time="{{ seconds }}" -max_len=64 -print_final_stats=1
+
+# Compile the fuzz targets with the pinned toolchain, without running them: a
+# change of the reference model or of an operation must not break them unseen.
+fuzz-check:
+    cargo check --locked --manifest-path checks/fuzz/Cargo.toml
+
+# Every fuzz target in turn, each for the same number of seconds.
+fuzz-all seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for target in {{ fuzz_targets }}; do
+        just fuzz "$target" "{{ seconds }}"
+    done
+
+# Write the recorded corpus of a fuzz target as files, beside what a run left.
+fuzz-unpack target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="checks/fuzz/corpus/{{ target }}"
+    mkdir -p "$dir"
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        # shellcheck disable=SC2059  # the line is the format: \xHH escapes only
+        printf "$(printf '%s' "$line" | sed 's/../\\x&/g')" >"$dir/recorded-$n"
+    done <"checks/fuzz/corpus/{{ target }}.txt"
+
+# Record the corpus of a fuzz target after a run: reduce it to the inputs that
+# reach distinct code, and write them to checks/fuzz/corpus/<target>.txt.
+fuzz-record target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo "+{{ fuzz_toolchain }}" fuzz cmin --fuzz-dir checks/fuzz "{{ target }}" -- -max_len=64
+    for file in "checks/fuzz/corpus/{{ target }}"/*; do
+        od -An -v -tx1 "$file" | tr -d ' \n'
+        echo
+    done | grep . | sort -u >"checks/fuzz/corpus/{{ target }}.txt"
+    wc -l "checks/fuzz/corpus/{{ target }}.txt"
 
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
@@ -251,7 +330,7 @@ book-serve:
 
 # Lint the shell scripts.
 shellcheck:
-    shellcheck -x bootstrap .githooks/pre-push-gate.sh
+    shellcheck -x bootstrap .githooks/pre-push-gate.sh checks/no-fmt/check.sh
 
 # Fail when the running rustc is not the version rust-toolchain.toml pins.
 toolchain-check:
@@ -286,7 +365,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std no-panic shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint
@@ -335,7 +414,7 @@ ci-scope:
             README.md | docs/*.md) tests=true mutants=true ;;
             AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
             .editorconfig | .primignore | .git-std.toml | .githooks/*) ;;
-            .github/workflows/docs.yml | .github/workflows/release.yml) ;;
+            .github/workflows/docs.yml | .github/workflows/release.yml | .github/workflows/fuzz.yml) ;;
             *) tests=true mutants=true full=true ;;
         esac
     done
@@ -359,7 +438,7 @@ ci-scope-test:
     #      tests mutants full
     for path in src/lib.rs src/fx.rs tests/grid.rs tests/common/big.rs proofs/mod.rs \
         Cargo.toml Cargo.lock rust-toolchain.toml .cargo/mutants.toml justfile \
-        .github/workflows/ci.yml .gitignore docs/example.rs unknown/file; do
+        .github/workflows/ci.yml .gitignore docs/example.rs checks/fuzz/src/lib.rs unknown/file; do
         expect true true true "$path"
     done
     for path in README.md docs/README.md docs/math/exp.md; do
@@ -367,7 +446,7 @@ ci-scope-test:
     done
     for path in AGENTS.md CLAUDE.md CHANGELOG.md LICENSE book.toml bootstrap .editorconfig \
         .primignore .git-std.toml .githooks/pre-commit .github/workflows/docs.yml \
-        .github/workflows/release.yml; do
+        .github/workflows/release.yml .github/workflows/fuzz.yml; do
         expect false false false "$path"
     done
     expect true true true AGENTS.md src/lib.rs CHANGELOG.md

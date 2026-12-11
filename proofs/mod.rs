@@ -11,6 +11,7 @@ use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
+use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
@@ -18,7 +19,10 @@ use crate::int128::{
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
+use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::signal::padding;
+use crate::text::{decimal_len, field};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
 use crate::{
@@ -818,6 +822,83 @@ fn dec_mul_to_0_0_2_exact() {
     }
 }
 
+/// Where a number goes in a field, every length, width, zero flag and
+/// alignment: no overflow; the fill, the zeros and the number make the
+/// width, or nothing is added to a number that is already as long. The
+/// zero flag puts everything between the sign and the digits and overrides
+/// the alignment; otherwise the fill is after the number on the left,
+/// before it on the right and when no alignment is asked, and split with
+/// the odd unit after the number in the centre.
+#[kani::proof]
+fn display_field_total() {
+    use core::fmt::Alignment::{Center, Left, Right};
+    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
+    let zero: bool = kani::any();
+    let align = match kani::any::<u8>() % 4 {
+        0 => None,
+        1 => Some(Left),
+        2 => Some(Center),
+        _ => Some(Right),
+    };
+    let (before, zeros, after) = field(len, width, zero, align);
+    let wanted = match width {
+        Some(width) if width > len => width,
+        _ => len,
+    };
+    let total = before as u128 + zeros as u128 + len as u128 + after as u128;
+    assert!(total == wanted as u128);
+    if zero {
+        assert!(before == 0 && after == 0);
+    } else {
+        assert!(zeros == 0);
+        match align {
+            Some(Left) => assert!(before == 0),
+            Some(Center) => assert!(before <= after && after - before <= 1),
+            Some(Right) | None => assert!(after == 0),
+        }
+    }
+}
+
+/// The number of decimal digits, every `u64`: between 1 and 20, and the
+/// value lies between the two powers of ten that the count names.
+#[kani::proof]
+#[kani::unwind(21)]
+fn decimal_len_total() {
+    let x: u64 = kani::any();
+    let len = decimal_len(x);
+    assert!(1 <= len && len <= 20);
+    // 10^len > x, read without overflow at len = 20.
+    match 10u64.checked_pow(len as u32) {
+        Some(above) => assert!(x < above),
+        None => assert!(len == 20),
+    }
+    assert!(len == 1 || x >= 10u64.pow(len as u32 - 1));
+}
+
+/// The name that `Debug` writes before a value, every `u64` parameter: no
+/// panic and no write outside the buffer; the text is the name, `<`, the
+/// decimal digits of the parameter and `>`, and nothing else. (The bytes
+/// are read before `core::str::from_utf8` checks them: they are ASCII.)
+#[kani::proof]
+#[kani::unwind(21)]
+fn type_name_total() {
+    let param: u64 = kani::any();
+    let name = TypeName::new("Fx32", &[param]);
+    let text = name.as_bytes();
+    let mut digits = 1;
+    let mut rest = param;
+    while rest >= 10 {
+        rest /= 10;
+        digits += 1;
+    }
+    assert!(text.len() == 6 + digits);
+    assert!(text[0] == b'F' && text[3] == b'2' && text[4] == b'<');
+    assert!(text[text.len() - 1] == b'>');
+    // The last digit, and the first one, which is never a zero padding.
+    assert!(text[text.len() - 2] == b'0' + (param % 10) as u8);
+    assert!(text[5] == b'0' + rest as u8);
+}
+
 /// Parsing never panics and never reads out of bounds, for every text of
 /// up to four bytes; an accepted text is at least one character long.
 #[kani::proof]
@@ -1582,6 +1663,34 @@ fn signal_decode_exact() {
     }
 }
 
+/// The fill around the word of a signal in a field, every length, width
+/// and alignment: no overflow; the fill and the text make the width, or
+/// nothing is added to a text that is already as long; the fill is after
+/// the text on the left, before it on the right and when no alignment is
+/// asked, and split with the odd unit after the text in the centre.
+#[kani::proof]
+fn signal_padding_total() {
+    use core::fmt::Alignment::{Center, Left, Right};
+    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
+    let align = match kani::any::<u8>() % 4 {
+        0 => None,
+        1 => Some(Left),
+        2 => Some(Center),
+        _ => Some(Right),
+    };
+    let (before, after) = padding(len, width, align);
+    let field = match width {
+        Some(width) if width > len => width,
+        _ => len,
+    };
+    assert!(before as u128 + len as u128 + after as u128 == field as u128);
+    match align {
+        Some(Left) => assert!(before == 0),
+        Some(Center) => assert!(before <= after && after - before <= 1),
+        Some(Right) | None => assert!(after == 0),
+    }
+}
+
 /// Encoding a signal, every value with every coding: no panic, and a
 /// quotient below 2^32 in magnitude. Its value is checked by the tests
 /// and, on small domains, by the two harnesses that follow.
@@ -2207,6 +2316,58 @@ fn wide_conversions_small() {
     };
     assert!(is_rounded_wide(a as i128 * 100, 32, mode, y.raw() as i128));
     assert!(Fx64::<5>::from_raw(a).saturating_to_dec::<2>(mode).raw() == y.raw());
+}
+
+/// Decimal text into a binary value, every text of up to four bytes and
+/// every mode: no panic and no read out of bounds, for a 32-bit and a
+/// 64-bit format; a text is refused by both or by neither, with the same
+/// error, an accepted one is at least one character long, and the two
+/// values agree, since every value of four characters fits both.
+#[kani::proof]
+#[kani::unwind(6)]
+fn fx_parse_total() {
+    let bytes: [u8; 4] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= 4);
+    let mode = any_mode();
+    if let Some(head) = bytes.get(..len) {
+        if let Ok(text) = core::str::from_utf8(head) {
+            match (Fx32::<16>::parse(text, mode), Fx64::<16>::parse(text, mode)) {
+                (Ok(narrow), Ok(wide)) => {
+                    assert!(len > 0);
+                    assert!(wide.raw() == narrow.raw() as i64);
+                }
+                (Err(narrow), Err(wide)) => assert!(narrow == wide),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+/// The fraction of a decimal text times a power of two, every fraction of
+/// three digits: the integer part of the product and the comparison of its
+/// fractional part with a half are those of the exact product
+/// `0.abc * 2^bits = abc * 2^bits / 1000`, for the 32-bit kernel with 24
+/// bits and for the 64-bit kernel with 40.
+#[kani::proof]
+#[kani::unwind(5)]
+fn scale_fraction_exact() {
+    let digits: [u8; 3] = kani::any();
+    kani::assume(digits[0] <= 9 && digits[1] <= 9 && digits[2] <= 9);
+    let text = [b'0' + digits[0], b'0' + digits[1], b'0' + digits[2]];
+    let value = digits[0] as u64 * 100 + digits[1] as u64 * 10 + digits[2] as u64;
+    let class = |rem: u64| match (rem, (2 * rem).cmp(&1000)) {
+        (0, _) => 0u8,
+        (_, core::cmp::Ordering::Less) => 1,
+        (_, core::cmp::Ordering::Equal) => 2,
+        (_, core::cmp::Ordering::Greater) => 3,
+    };
+    let exact = value << 24;
+    let (carry, quarters) = scale_fraction(&text, 24);
+    assert!(carry == exact / 1000 && quarters == class(exact % 1000));
+    let exact = value << 40;
+    let (carry, quarters) = scale_fraction_wide(&text, 40);
+    assert!(carry == (exact / 1000) as u128 && quarters == class(exact % 1000));
 }
 
 /// Parsing a `Dec64` never panics and never reads out of bounds, for every
@@ -2904,6 +3065,65 @@ mod float {
     }
 }
 
+/// The `serde` feature, through the minimal format of
+/// `tests/common/wire.rs`.
+#[cfg(feature = "serde")]
+mod serde_proofs {
+    use crate::serde::wire::{Wire, from_wire_quiet, to_wire_quiet};
+    use crate::{Dec32, Dec64, Fx32, Fx64};
+
+    /// The raw-integer form of the 32-bit types, every raw value: a binary
+    /// value in both kinds of format, a decimal value in a format that is
+    /// not human-readable. The format receives the raw integer as an `i32`
+    /// and the value read back is the same; an `i64` is accepted exactly
+    /// when it fits an `i32`, and is then that value.
+    #[kani::proof]
+    fn serde_raw_round_trip() {
+        let (raw, human): (i32, bool) = kani::any();
+        let wire = Wire::I32(raw);
+        let x = Fx32::<16>::from_raw(raw);
+        assert!(to_wire_quiet(&x, human) == Ok(wire));
+        assert!(from_wire_quiet(&wire, human) == Ok(x));
+        let x = Dec32::<2>::from_raw(raw);
+        assert!(to_wire_quiet(&x, false) == Ok(wire));
+        assert!(from_wire_quiet(&wire, false) == Ok(x));
+        // The decimal type does not read an integer where text is expected.
+        assert!(from_wire_quiet::<Dec32<2>>(&wire, true).is_err());
+
+        let wide: i64 = kani::any();
+        let wire = Wire::I64(wide);
+        let fits = i32::MIN as i64 <= wide && wide <= i32::MAX as i64;
+        match from_wire_quiet::<Fx32<16>>(&wire, human) {
+            Ok(x) => assert!(fits && x.raw() as i64 == wide),
+            Err(_) => assert!(!fits),
+        }
+        match from_wire_quiet::<Dec32<2>>(&wire, false) {
+            Ok(x) => assert!(fits && x.raw() as i64 == wide),
+            Err(_) => assert!(!fits),
+        }
+    }
+
+    /// The same for the 64-bit types, every raw value: the format receives
+    /// an `i64`, the value read back is the same, and an `i32` is read as
+    /// the same integer.
+    #[kani::proof]
+    fn serde_raw_round_trip_wide() {
+        let (raw, human): (i64, bool) = kani::any();
+        let wire = Wire::I64(raw);
+        let x = Fx64::<32>::from_raw(raw);
+        assert!(to_wire_quiet(&x, human) == Ok(wire));
+        assert!(from_wire_quiet(&wire, human) == Ok(x));
+        let x = Dec64::<4>::from_raw(raw);
+        assert!(to_wire_quiet(&x, false) == Ok(wire));
+        assert!(from_wire_quiet(&wire, false) == Ok(x));
+        assert!(from_wire_quiet::<Dec64<4>>(&wire, true).is_err());
+
+        let narrow: i32 = kani::any();
+        let wire = Wire::I32(narrow);
+        assert!(from_wire_quiet(&wire, human) == Ok(Fx64::<32>::from_raw(narrow as i64)));
+        assert!(from_wire_quiet(&wire, false) == Ok(Dec64::<4>::from_raw(narrow as i64)));
+    }
+}
 /// What a decimal text written into a buffer must be, for the harnesses
 /// below: `Some` exactly when the buffer holds the text; then the sign first
 /// for a negative value and nowhere else, the point `digits` bytes from the
@@ -3004,4 +3224,36 @@ fn text_bytes_value() {
     assert!(read(write_decimal_32(&mut buf, false, mag as u32, digits)) == mag as u32);
     let mut buf = [0u8; 8];
     assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
+}
+
+/// The `defmt` feature. A `Format` implementation itself hands its bytes
+/// to the logger of the program, which a proof does not have: these
+/// harnesses cover the step before it, the text a decimal type logs.
+#[cfg(feature = "defmt")]
+mod defmt_proofs {
+    use super::any_mode;
+    use crate::defmt::text;
+    use crate::{Dec32, Dec64, Fx32};
+
+    /// The text of every `Dec32<2>`, in the 12-byte buffer of its `Format`
+    /// implementation: the buffer is long enough and the bytes are a `str`,
+    /// so neither fallback of `text` is taken and the text logged is the one
+    /// `checked_text` wrote. The 21-byte buffer of `Dec64` and `FxDisplay`
+    /// has no such harness: validating 21 bytes as a `str` did not finish.
+    /// `text_bytes_wide_total` proves that 21 bytes suffice and that every
+    /// byte written is a digit, the sign or the point.
+    #[kani::proof]
+    #[kani::unwind(15)]
+    fn defmt_text_total() {
+        let x = Dec32::<2>::from_raw(kani::any());
+        let mut buf = [0u8; 12];
+        let mut copy = [0u8; 12];
+        let len = match x.checked_text(&mut copy) {
+            Some(written) => written.len(),
+            None => 0,
+        };
+        let logged = text(x.checked_text(&mut buf));
+        assert!(len >= 4 && logged.len() == len);
+        assert!(logged.as_bytes().first() != Some(&b'?'));
+    }
 }
