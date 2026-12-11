@@ -1,7 +1,5 @@
-use core::fmt;
-
 use crate::{
-    Dec32, Fx64, ParseDecError, Rounding,
+    Dec32, Fx64, Rounding,
     convert::{Divisor, div_round, div_round_by, div_round_wide_by, div_round_wide_run},
     int128::{fit_i64, sat_i64},
 };
@@ -272,114 +270,11 @@ impl<const D: u32> Dec64<D> {
     pub const fn saturating_to_fx<const F: u32>(self, mode: Rounding) -> Fx64<F> {
         Fx64(sat_i64(self.to_fx_wide::<F>(mode)))
     }
-
-    /// Parse exact decimal text, with the grammar of [`Dec32::parse`]: an
-    /// optional `-`, at least one digit, then optionally a `.` followed by
-    /// one to `D` digits. Nothing is rounded.
-    ///
-    /// ```
-    /// use safenum::{Dec64, ParseDecError};
-    /// assert_eq!(Dec64::<3>::parse("-12345678901.5"), Ok(Dec64::from_raw(-12_345_678_901_500)));
-    /// assert_eq!(Dec64::<3>::parse("0.0001"), Err(ParseDecError::TooManyDigits));
-    /// assert_eq!(Dec64::<0>::parse("9223372036854775808"), Err(ParseDecError::OutOfRange));
-    /// ```
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "mag <= 2^63 + 1 before each digit, a value in 0..=9, is added: below 2^67; frac_digits <= D <= 18 after the test above, so the padded value is below 2^124"
-    )]
-    pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
-        let () = Self::SCALE_OK;
-        // Magnitudes above 2^63 never fit; the accumulator stops there so
-        // that it cannot overflow, and the syntax check carries on.
-        const CAP: i128 = 1 << 63;
-        let mut bytes = text.as_bytes();
-        let negative = match bytes {
-            [b'-', rest @ ..] => {
-                bytes = rest;
-                true
-            }
-            _ => false,
-        };
-        let mut mag: i128 = 0;
-        let mut int_digits = false;
-        while let [b @ b'0'..=b'9', rest @ ..] = bytes {
-            // mag <= 2^63 + 1 here: the next value stays below 2^67.
-            mag = mag * 10 + (*b - b'0') as i128;
-            if mag > CAP {
-                mag = CAP + 1;
-            }
-            int_digits = true;
-            bytes = rest;
-        }
-        if !int_digits {
-            return Err(ParseDecError::Invalid);
-        }
-        let mut frac_digits: u32 = 0;
-        if let [b'.', rest @ ..] = bytes {
-            bytes = rest;
-            while let [b @ b'0'..=b'9', rest @ ..] = bytes {
-                frac_digits = frac_digits.saturating_add(1);
-                if frac_digits <= D {
-                    mag = mag * 10 + (*b - b'0') as i128;
-                    if mag > CAP {
-                        mag = CAP + 1;
-                    }
-                }
-                bytes = rest;
-            }
-            if frac_digits == 0 {
-                return Err(ParseDecError::Invalid);
-            }
-        }
-        if !bytes.is_empty() {
-            return Err(ParseDecError::Invalid);
-        }
-        if frac_digits > D {
-            return Err(ParseDecError::TooManyDigits);
-        }
-        // Pad the missing digits: mag <= 2^63 + 1 and the factor is at
-        // most 10^18, so the product stays below 2^124 without a cap.
-        mag *= 10i128.pow(D - frac_digits);
-        match fit_i64(if negative { -mag } else { mag }) {
-            Some(raw) => Ok(Self(raw)),
-            None => Err(ParseDecError::OutOfRange),
-        }
-    }
 }
 
 impl<const D: u32> Default for Dec64<D> {
     fn default() -> Self {
         Self::ZERO
-    }
-}
-
-impl<const D: u32> core::str::FromStr for Dec64<D> {
-    type Err = ParseDecError;
-
-    /// Same grammar as [`Dec64::parse`].
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
-    }
-}
-
-/// The sign, the integer part and, for `D > 0`, a point and exactly `D`
-/// digits. Formatter flags are ignored. [`Dec64::parse`] reads it back to
-/// the same value.
-impl<const D: u32> fmt::Display for Dec64<D> {
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "the scale is 10^D, at least 1: not zero, and the operands are unsigned"
-    )]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mag = self.0.unsigned_abs();
-        let scale = Self::SCALE.cast_unsigned();
-        let (int, frac) = (mag / scale, mag % scale);
-        let sign = if self.0 < 0 { "-" } else { "" };
-        if D == 0 {
-            write!(f, "{sign}{int}")
-        } else {
-            write!(f, "{sign}{int}.{frac:0width$}", width = D as usize)
-        }
     }
 }
 
@@ -401,10 +296,6 @@ impl<const D: u32> Dec32<D> {
 
 #[cfg(test)]
 mod tests {
-    extern crate std;
-    use std::format;
-    use std::string::ToString;
-
     use super::*;
     use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
 
@@ -736,106 +627,5 @@ mod tests {
         };
         let f = 461_168_601_842_738_790;
         assert_eq!(MODES.map(tenth), [f, f + 1, f, f, f, f].map(Some));
-    }
-
-    #[test]
-    fn display() {
-        assert_eq!(D2::from_raw(1234).to_string(), "12.34");
-        assert_eq!(D2::from_raw(-5).to_string(), "-0.05");
-        assert_eq!(D2::from_raw(5).to_string(), "0.05");
-        assert_eq!(D2::ZERO.to_string(), "0.00");
-        assert_eq!(D2::from_raw(-100).to_string(), "-1.00");
-        assert_eq!(Dec64::<0>::from_raw(-42).to_string(), "-42");
-        assert_eq!(Dec64::<0>::MIN.to_string(), "-9223372036854775808");
-        assert_eq!(Dec64::<0>::MAX.to_string(), "9223372036854775807");
-        assert_eq!(D2::MIN.to_string(), "-92233720368547758.08");
-        assert_eq!(Dec64::<18>::MAX.to_string(), "9.223372036854775807");
-        assert_eq!(Dec64::<18>::MIN.to_string(), "-9.223372036854775808");
-        assert_eq!(Dec64::<18>::from_raw(1).to_string(), "0.000000000000000001");
-        // Formatter flags are ignored.
-        assert_eq!(format!("{:>12.1}", D2::from_raw(1234)), "12.34");
-        assert_eq!(format!("{:+}", D2::from_raw(1234)), "12.34");
-    }
-
-    #[test]
-    fn parse_reads_back_display() {
-        for raw in [
-            0,
-            1,
-            -1,
-            5,
-            -5,
-            99,
-            100,
-            -100,
-            1234,
-            i64::MAX,
-            i64::MIN,
-            i64::MIN + 1,
-        ] {
-            assert_eq!(D2::from_raw(raw).to_string().parse(), Ok(D2::from_raw(raw)));
-            let x = Dec64::<18>::from_raw(raw);
-            assert_eq!(Dec64::parse(&x.to_string()), Ok(x));
-            let x = Dec64::<0>::from_raw(raw);
-            assert_eq!(Dec64::parse(&x.to_string()), Ok(x));
-        }
-    }
-
-    #[test]
-    fn parse_grammar() {
-        use ParseDecError::{Invalid, OutOfRange, TooManyDigits};
-        let p = D2::parse;
-        assert_eq!(p("12.34"), Ok(D2::from_raw(1234)));
-        assert_eq!(p("12.3"), Ok(D2::from_raw(1230)));
-        assert_eq!(p("12"), Ok(D2::from_raw(1200)));
-        assert_eq!(p("-0.07"), Ok(D2::from_raw(-7)));
-        assert_eq!(p("-0"), Ok(D2::ZERO));
-        assert_eq!(p("007.50"), Ok(D2::from_raw(750)));
-        for bad in [
-            "", "-", ".", "1.", ".5", "+1", "1e3", " 1", "1 ", "1.2.3", "--1", "1,5", "1.-5", "٣",
-        ] {
-            assert_eq!(p(bad), Err(Invalid), "{bad:?}");
-        }
-        assert_eq!(p("1.234"), Err(TooManyDigits));
-        assert_eq!(p("1.230"), Err(TooManyDigits));
-        assert_eq!(Dec64::<0>::parse("1.0"), Err(TooManyDigits));
-        // A text with too many digits that is also invalid is invalid.
-        assert_eq!(p("1.234x"), Err(Invalid));
-        // The ends of the range, and one beyond.
-        assert_eq!(p("92233720368547758.07"), Ok(D2::MAX));
-        assert_eq!(p("-92233720368547758.08"), Ok(D2::MIN));
-        assert_eq!(p("92233720368547758.08"), Err(OutOfRange));
-        assert_eq!(p("-92233720368547758.09"), Err(OutOfRange));
-        assert_eq!(p("92233720368547759"), Err(OutOfRange));
-        assert_eq!(p("92233720368547758.1"), Err(OutOfRange));
-        assert_eq!(Dec64::<0>::parse("9223372036854775808"), Err(OutOfRange));
-        assert_eq!(Dec64::<0>::parse("-9223372036854775808"), Ok(Dec64::MIN));
-        // One beyond each end, where the accumulator is capped: in the
-        // integer digits and in the fractional ones.
-        assert_eq!(Dec64::<0>::parse("9223372036854775807"), Ok(Dec64::MAX));
-        assert_eq!(Dec64::<0>::parse("9223372036854775809"), Err(OutOfRange));
-        assert_eq!(Dec64::<0>::parse("-9223372036854775809"), Err(OutOfRange));
-        assert_eq!(Dec64::<0>::parse("-99999999999999999999"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("9.223372036854775807"), Ok(Dec64::MAX));
-        assert_eq!(Dec64::<18>::parse("9.223372036854775808"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("9.223372036854775809"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("-9.223372036854775809"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("-9.999999999999999999"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("9.3"), Err(OutOfRange));
-        assert_eq!(Dec64::<18>::parse("-9.223372036854775808"), Ok(Dec64::MIN));
-        // Far beyond: the accumulator does not overflow, and the syntax is
-        // still checked to the end.
-        let long = "9".repeat(200);
-        assert_eq!(p(&long), Err(OutOfRange));
-        assert_eq!(p(&format!("-{long}.99")), Err(OutOfRange));
-        assert_eq!(p(&format!("{long}x")), Err(Invalid));
-        assert_eq!(p(&format!("{long}.999")), Err(TooManyDigits));
-        assert_eq!(Dec64::<18>::parse(&format!("0.{long}")), Err(TooManyDigits));
-        // A const context.
-        const LIMIT: D2 = match D2::parse("130.5") {
-            Ok(v) => v,
-            Err(_) => D2::ZERO,
-        };
-        assert_eq!(LIMIT.raw(), 13050);
     }
 }

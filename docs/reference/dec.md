@@ -173,7 +173,9 @@ more digits are exact: there is no rounding inside them.
   `None` on a zero divisor; the value of the quotient is established by the
   tests), `dec2_parse_total` (no panic on any text of up to four bytes).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
-  `div_to_rounds_once` and `div_to_range` for the quotient).
+  `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
+  in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
+  `parse_reads_display_back`).
 - `Debug`: harness `type_name_total` (the name written before the value, for
   every `u64` parameter: the name, `<`, the digits, `>`, inside its buffer);
   unit tests `type_name_is_the_name_and_its_parameters`,

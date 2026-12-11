@@ -195,9 +195,9 @@ converting to `Dec32`, with an explicit rounding mode either way.
   `saturating_div_clamps` for the sign combinations on each way out of range).
 - `display`: harness `fx_display_bound` (every `i32`: error bound per mode into
   nine digits, exact when the digits cover the bits), unit test
-  `display_rounds_once`, oracle tests `fx_display_*` (the rounded integer, the
-  shape of the text, and reading it back as a `Dec32`), grid test
-  `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
+  `display_rounds_once` in `src/text.rs`, oracle tests `fx_display_*` (the
+  rounded integer, the shape of the text, and reading it back as a `Dec32`),
+  grid test `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
   `compile_fail` doctest for `DIGITS = 10`.
 - `Debug`: unit test `debug_of_a_binary_value_is_the_type_and_the_raw_integer`
   in `src/debug.rs`, and the harness, oracle and grid tests listed for

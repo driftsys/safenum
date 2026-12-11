@@ -98,8 +98,8 @@ the 32-bit types only.
   per mode; `mul_range`, `div_range` (with the clamped quotient),
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
-  and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
-  `parse_grammar`, `parse_reads_back_display`).
+  and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
