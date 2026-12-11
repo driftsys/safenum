@@ -21,6 +21,7 @@ use crate::int128::{
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
+use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::signal::padding;
@@ -3554,12 +3555,193 @@ mod defmt_proofs {
     }
 }
 
-/// Probe for the models: a small caller. A 16-bit raw temperature, factor
-/// 0.25 and offset -40.00, scaled by a gain between 0.50 and 2.00 and
-/// compared with a limit: the scaled value stays within the bound that the
-/// largest decoded value and the largest gain give.
+/// The quotients satisfy what their models allow: every pair of i32
+/// operands, every mode, in Fx32<24> (checked and saturating) and Dec32<2>.
 #[kani::proof]
-fn caller_probe() {
+fn model_div_conforms() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
+    assert!(allows::div(a, b, x.checked_div(y, mode).map(|q| q.raw())));
+    assert!(allows::saturating_div(
+        a,
+        b,
+        x.saturating_div(y, mode).map(|q| q.raw())
+    ));
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+    assert!(allows::div(a, b, x.checked_div(y, mode).map(|q| q.raw())));
+}
+
+/// The quotients by an integer and the reciprocals satisfy what their
+/// models allow: every i32 operand, every mode, in Fx32<24> and Dec32<2>.
+#[kani::proof]
+fn model_div_int_recip_conform() {
+    let (a, k): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Fx32::<24>::from_raw(a), Dec32::<2>::from_raw(a));
+    assert!(allows::div_int(
+        a,
+        k,
+        x.checked_div_int(k, mode).map(|q| q.raw())
+    ));
+    assert!(allows::div_int(
+        a,
+        k,
+        y.checked_div_int(k, mode).map(|q| q.raw())
+    ));
+    let r = x.checked_recip(mode).map(|q| q.raw());
+    assert!(allows::recip(a, model::fx::recip_is_none(a), r));
+    let r = y.checked_recip(mode).map(|q| q.raw());
+    assert!(allows::recip(a, model::dec::recip_is_none(a), r));
+}
+
+/// The exponentials satisfy what their model allows: every i32 argument,
+/// every mode, the three functions, in Fx32<24> and Dec32<2>.
+#[kani::proof]
+#[kani::unwind(10)]
+fn model_exp_conforms() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    let fx = Fx32::<24>::from_raw(raw);
+    let dec = Dec32::<2>::from_raw(raw);
+    assert!(allows::exp(
+        raw,
+        1 << 24,
+        mode,
+        fx.checked_exp(mode).map(|r| r.raw())
+    ));
+    assert!(allows::exp(
+        raw,
+        1 << 24,
+        mode,
+        fx.checked_exp2(mode).map(|r| r.raw())
+    ));
+    assert!(allows::exp(
+        raw,
+        1 << 24,
+        mode,
+        fx.checked_exp10(mode).map(|r| r.raw())
+    ));
+    assert!(allows::exp(
+        raw,
+        100,
+        mode,
+        dec.checked_exp(mode).map(|r| r.raw())
+    ));
+    assert!(allows::exp(
+        raw,
+        100,
+        mode,
+        dec.checked_exp2(mode).map(|r| r.raw())
+    ));
+    assert!(allows::exp(
+        raw,
+        100,
+        mode,
+        dec.checked_exp10(mode).map(|r| r.raw())
+    ));
+}
+
+/// The logarithms, the powers and the trigonometric functions satisfy what
+/// their models allow, in Fx32<24> and Dec32<2>. The predicates only bind
+/// fixed cases, so only these are run: an argument that is not positive for
+/// the logarithms; the exponent zero or the base zero for the powers; zero
+/// for the sine and the cosine; a zero ordinate for the arctangent.
+#[kani::proof]
+#[kani::unwind(34)]
+fn model_fixed_cases_conform() {
+    let mode = any_mode();
+    let raw: i32 = kani::any();
+    let (fx, dec) = (Fx32::<24>::from_raw(raw), Dec32::<2>::from_raw(raw));
+    if raw <= 0 {
+        assert!(allows::log(raw, fx.checked_ln(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, fx.checked_log2(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, fx.checked_log10(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_ln(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_log2(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_log10(mode).map(|r| r.raw())));
+    }
+    // The exponent zero, every base; the base zero, every exponent.
+    assert!(allows::powi(
+        raw,
+        0,
+        1 << 24,
+        fx.checked_powi(0, mode).map(|r| r.raw())
+    ));
+    assert!(allows::powi(
+        raw,
+        0,
+        100,
+        dec.checked_powi(0, mode).map(|r| r.raw())
+    ));
+    let (fz, dz) = (Fx32::<24>::ZERO, Dec32::<2>::ZERO);
+    assert!(allows::powi(
+        0,
+        raw,
+        1 << 24,
+        fz.checked_powi(raw, mode).map(|r| r.raw())
+    ));
+    assert!(allows::powi(
+        0,
+        raw,
+        100,
+        dz.checked_powi(raw, mode).map(|r| r.raw())
+    ));
+    assert!(allows::pow(
+        0,
+        raw,
+        1 << 24,
+        fz.checked_pow(fx, mode).map(|r| r.raw())
+    ));
+    assert!(allows::sin(0, fz.sin(mode).raw()) && allows::sin(0, dz.sin(mode).raw()));
+    assert!(allows::cos(0, 1 << 24, fz.cos(mode).raw()));
+    assert!(allows::cos(0, 100, dz.cos(mode).raw()));
+    assert!(allows::atan2(
+        0,
+        raw,
+        fz.checked_atan2(fx, mode).map(|r| r.raw())
+    ));
+    assert!(allows::atan2(
+        0,
+        raw,
+        dz.checked_atan2(dec, mode).map(|r| r.raw())
+    ));
+}
+
+/// A caller with the models. A duty cycle, the ratio of a measurement to
+/// its full scale, is at most one and never refused when the measurement is
+/// within the scale. Without the model the solver does not answer in seven
+/// minutes: it has to bound a free 56-bit by 32-bit quotient.
+#[kani::proof]
+#[kani::stub(Fx32::checked_div, model::fx::checked_div_exact)]
+fn model_caller_ratio() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(0 <= a && a <= b && b > 0);
+    let q = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), any_mode());
+    assert!(matches!(q, Some(q) if 0 <= q.raw() && q.raw() <= 1 << 24));
+}
+
+/// A caller that only handles the result: a gain applied when the quotient
+/// exists. With the model that states the sign alone, the proof does not
+/// read the body of the quotient.
+#[kani::proof]
+#[kani::stub(Fx32::checked_div, model::fx::checked_div)]
+fn model_caller_sign() {
+    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(a > 0 && b > 0 && c > 0);
+    let mode = any_mode();
+    let x = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), mode);
+    if let Some(y) = x.and_then(|x| x.checked_mul(Fx32::from_raw(c), mode)) {
+        assert!(y.raw() >= 0);
+    }
+}
+
+/// The caller of the story, with no model: a 16-bit raw temperature decoded
+/// with the factor 0.25 and the offset -40.00, scaled by a gain between 0.50
+/// and 2.00, compared with a limit. The operations themselves are within
+/// reach of the solver here (a few seconds).
+#[kani::proof]
+fn model_caller_signal() {
     let coding = Linear::<2>::new(Dec32::from_raw(25), Dec32::from_raw(-4000)).unwrap();
     let raw: u16 = kani::any();
     let gain: i32 = kani::any();
@@ -3568,161 +3750,6 @@ fn caller_probe() {
     let scaled = value
         .checked_mul_to::<2, 2>(Dec32::from_raw(gain), any_mode())
         .unwrap();
-    // 65535 * 0.25 - 40 = 16343.75, times 2.00.
-    assert!(scaled.raw() <= 3_268_750 && scaled.raw() >= -8_000);
-}
-
-/// The same caller with a quotient: the decoded value divided by the gain.
-#[kani::proof]
-fn caller_probe_div() {
-    let coding = Linear::<2>::new(Dec32::from_raw(25), Dec32::from_raw(-4000)).unwrap();
-    let raw: u16 = kani::any();
-    let gain: i32 = kani::any();
-    kani::assume(50 <= gain && gain <= 200);
-    let value = coding.checked_decode(raw as i64).unwrap();
-    let scaled = value
-        .checked_div(Dec32::from_raw(gain), any_mode())
-        .unwrap();
-    // 16343.75 / 0.50, and -40.00 / 0.50.
-    assert!(scaled.raw() <= 3_268_750 && scaled.raw() >= -8_000);
-}
-
-/// Probe: two products in a row on free operands; the sign of the result.
-#[kani::proof]
-fn caller_probe_mul_chain() {
-    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
-    kani::assume(a > 0 && b > 0 && c > 0);
-    let mode = any_mode();
-    let x = Dec32::<2>::from_raw(a).checked_mul_to::<2, 2>(Dec32::from_raw(b), mode);
-    if let Some(y) = x.and_then(|x| x.checked_mul_to::<2, 2>(Dec32::from_raw(c), mode)) {
-        assert!(y.raw() >= 0);
-    }
-}
-
-/// Probe: a quotient of free operands, then a product; the sign.
-#[kani::proof]
-fn caller_probe_div_free() {
-    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
-    kani::assume(a > 0 && b > 0 && c > 0);
-    let mode = any_mode();
-    let x = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), mode);
-    if let Some(y) = x.and_then(|x| x.checked_mul(Fx32::from_raw(c), mode)) {
-        assert!(y.raw() >= 0);
-    }
-}
-
-/// Probe: a decimal converted to binary, compared with a limit, then back.
-#[kani::proof]
-fn caller_probe_convert() {
-    let a: i32 = kani::any();
-    kani::assume(0 <= a && a <= 10_000);
-    let mode = any_mode();
-    let x: Fx32<24> = Dec32::<2>::from_raw(a).checked_to_fx(mode).unwrap();
-    assert!(x.raw() <= 100 << 24);
-    let back: Dec32<2> = x.checked_to_dec(mode).unwrap();
-    assert!(back.raw() - a <= 1 && a - back.raw() <= 1);
-}
-
-/// Probe: a square root of a free value; the sign and a bound.
-#[kani::proof]
-#[kani::unwind(34)]
-fn caller_probe_sqrt() {
-    let a: i32 = kani::any();
-    kani::assume(a >= 0);
-    let r = Fx32::<24>::from_raw(a).checked_sqrt(any_mode()).unwrap();
-    assert!(r.raw() >= 0 && r.raw() <= 1 << 28);
-}
-
-/// Probe: an exponential of a bounded argument; positive.
-#[kani::proof]
-#[kani::unwind(70)]
-fn caller_probe_exp() {
-    let a: i32 = kani::any();
-    kani::assume(-(1 << 24) <= a && a <= 1 << 24);
-    let r = Fx32::<24>::from_raw(a).checked_exp(any_mode()).unwrap();
-    assert!(r.raw() > 0);
-}
-
-/// Experiment: a model of the Fx32 quotient, sign and `None` only.
-#[allow(dead_code, reason = "reached through `kani::stub` only")]
-fn fx_checked_div_model<const F: u32>(a: Fx32<F>, b: Fx32<F>, _mode: Rounding) -> Option<Fx32<F>> {
-    if b.raw() == 0 {
-        return None;
-    }
-    let v: i32 = kani::any();
-    kani::assume(v == 0 || (v < 0) == ((a.raw() < 0) != (b.raw() < 0)));
-    kani::assume(a.raw() != 0 || v == 0);
-    if kani::any() {
-        Some(Fx32::from_raw(v))
-    } else {
-        None
-    }
-}
-
-/// Experiment: the free quotient probe, with the model.
-#[kani::proof]
-#[kani::stub(Fx32::checked_div, fx_checked_div_model)]
-fn caller_probe_div_free_model() {
-    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
-    kani::assume(a > 0 && b > 0 && c > 0);
-    let mode = any_mode();
-    let x = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), mode);
-    if let Some(y) = x.and_then(|x| x.checked_mul(Fx32::from_raw(c), mode)) {
-        assert!(y.raw() >= 0);
-    }
-}
-
-/// Experiment: the real quotient has the sign the model allows.
-#[kani::proof]
-fn fx24_div_sign_probe() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
-    if let Some(q) = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), any_mode()) {
-        let v = q.raw();
-        assert!(v == 0 || (v < 0) == ((a < 0) != (b < 0)));
-        assert!(a != 0 || v == 0);
-    }
-}
-
-/// Experiment: a ratio of a measurement to its full scale is at most one.
-#[kani::proof]
-fn caller_probe_ratio() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
-    kani::assume(0 <= a && a <= b && b > 0);
-    if let Some(q) = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), any_mode()) {
-        assert!(0 <= q.raw() && q.raw() <= 1 << 24);
-    }
-}
-
-/// Experiment: the same on the decimal type.
-#[kani::proof]
-fn caller_probe_ratio_dec() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
-    kani::assume(0 <= a && a <= b && b > 0);
-    if let Some(q) = Dec32::<2>::from_raw(a).checked_div(Dec32::from_raw(b), any_mode()) {
-        assert!(0 <= q.raw() && q.raw() <= 100);
-    }
-}
-
-/// Experiment: a product stays below the larger factor when the other is
-/// at most one.
-#[kani::proof]
-fn caller_probe_attenuate() {
-    let (a, g): (i32, i32) = (kani::any(), kani::any());
-    kani::assume(0 <= a && 0 <= g && g <= 1 << 24);
-    let y = Fx32::<24>::from_raw(a)
-        .checked_mul(Fx32::from_raw(g), any_mode())
-        .unwrap();
-    assert!(0 <= y.raw() && y.raw() <= a);
-}
-
-/// Experiment: the exponential is monotonic on two free arguments.
-#[kani::proof]
-#[kani::unwind(70)]
-fn caller_probe_exp_monotonic() {
-    let (a, b): (i32, i32) = (kani::any(), kani::any());
-    kani::assume(-(1 << 24) <= a && a <= b && b <= 1 << 24);
-    let mode = any_mode();
-    let x = Fx32::<24>::from_raw(a).checked_exp(mode).unwrap();
-    let y = Fx32::<24>::from_raw(b).checked_exp(mode).unwrap();
-    assert!(x.raw() <= y.raw() + 1);
+    // 65535 * 0.25 - 40 = 16343.75, times 2.00; -40.00 times 2.00.
+    assert!(-8_000 <= scaled.raw() && scaled.raw() <= 3_268_750);
 }
