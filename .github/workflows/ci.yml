@@ -199,6 +199,34 @@ jobs:
           tool: just@${{ env.JUST_VERSION }},cargo-semver-checks
       - run: just semver
 
+  # Lines of library code that no test runs: the list is recorded, and a new
+  # one is covered or given its reason (docs/guide/verification.md).
+  coverage:
+    name: coverage
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install the pinned toolchain
+        run: |
+          rustup show
+          rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@${{ env.JUST_VERSION }},cargo-llvm-cov
+      - run: just coverage-check
+      - name: publish the table
+        if: always()
+        run: |
+          {
+            echo '### Line coverage'
+            echo '```text'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # The crate is no_std: build it for two bare-metal targets so an accidental
   # std dependency fails here.
   no-std:
