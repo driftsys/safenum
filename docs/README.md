@@ -45,6 +45,8 @@ one-line formula with a one-line bound.
 5. **Nothing else.** No floating-point operation, no `unsafe`, no allocation, no
    panic, no dependency, `no_std`. The optional `float` feature
    [converts from and to the bits of a float](reference/float.md), on integers.
+   The optional `serde` feature adds
+   [`Serialize` and `Deserialize`](reference/serde.md), and serde with them.
    Every operation of the 32-bit types is on integers of at most 64 bits; the
    64-bit types use 128-bit integers inside.
 
