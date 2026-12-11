@@ -15,7 +15,9 @@ publish = false
 canary = []
 
 [dependencies]
-safenum = { path = "../..", features = ["float", "serde"] }
+# The optional features too: their operations are public operations.
+safenum = { path = "../..", features = ["defmt", "float", "serde"] }
+defmt = "1"
 # For the minimal data format that the `serde` entries go through.
 serde = { version = "1", default-features = false }
 
