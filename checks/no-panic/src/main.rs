@@ -202,6 +202,12 @@ macro_rules! dec64 {
         bb(a.saturating_div_to::<$d, 0>(b, m));
         bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
     })*};
 }
 
@@ -228,6 +234,12 @@ macro_rules! fx64 {
         bb(a.checked_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));
         bb(a.saturating_to_dec::<18>(m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));

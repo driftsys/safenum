@@ -1,3 +1,5 @@
+use crate::exp64::{dec_exp, dec_exp2, dec_exp10};
+use crate::log64::{dec_ln, dec_log2, dec_log10};
 use crate::{
     Dec32, Fx64, Rounding,
     convert::{Divisor, div_nz, div_round, div_round_by, div_round_wide_by, div_round_wide_run},
@@ -595,6 +597,148 @@ impl<const D: u32> Dec64<D> {
     /// `Fx64<F>`.
     pub const fn saturating_to_fx<const F: u32>(self, mode: Rounding) -> Fx64<F> {
         Fx64(sat_i64(self.to_fx_wide::<F>(mode)))
+    }
+}
+
+/// The faithful functions.
+impl<const D: u32> Dec64<D> {
+    /// The exponential `e^self`, faithfully rounded per `mode`. `None` when
+    /// the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-34)` of a step; `Floor` and
+    /// `Trunc` never return a value above the true result, `Ceil` never one
+    /// below, within `(1 + 2^-33)` of a step. `e^0` is exactly one.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let one = Dec64::<15>::ONE;
+    /// // e = 2.718281828459045235...
+    /// assert_eq!(one.checked_exp(Rounding::Floor).unwrap().to_string(), "2.718281828459045");
+    /// assert_eq!(one.checked_exp(Rounding::Ceil).unwrap().to_string(), "2.718281828459046");
+    /// assert_eq!(Dec64::<15>::ZERO.checked_exp(Rounding::Ceil), Some(one));
+    /// assert_eq!(Dec64::<15>::MAX.checked_exp(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of two `2^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. For an integer argument the result is the exact power, rounded
+    /// once.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+    /// assert_eq!(d("10").checked_exp2(Rounding::Floor), Some(d("1024")));
+    /// assert_eq!(d("-3").checked_exp2(Rounding::Floor), Some(d("0.125")));
+    /// // 2^0.1 = 1.0717734625362931...
+    /// assert_eq!(d("0.1").checked_exp2(Rounding::Floor), Some(d("1.071773462536")));
+    /// assert_eq!(d("24").checked_exp2(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp2(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power of ten `10^self`, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp). `None` when the result does not
+    /// fit. A power of ten that the format holds is returned exactly.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+    /// assert_eq!(d("3").checked_exp10(Rounding::Floor), Some(d("1000")));
+    /// assert_eq!(d("-12").checked_exp10(Rounding::Ceil), Some(d("0.000000000001")));
+    /// // 10^0.5 = 3.16227766016837933...
+    /// assert_eq!(d("0.5").checked_exp10(Rounding::Ceil), Some(d("3.162277660169")));
+    /// assert_eq!(d("7").checked_exp10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_exp10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_exp10(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The natural logarithm, faithfully rounded per `mode`. `None` for zero
+    /// or a negative value, or when the result does not fit.
+    ///
+    /// Faithful means: a nearest mode returns one of the two values around
+    /// the true result, within `(1/2 + 2^-37)` of a step; `Floor` never
+    /// returns a value above the true result and `Ceil` never one below,
+    /// within `(1 + 2^-36)` of a step; `Trunc` never exceeds it in
+    /// magnitude. `ln 1` is exactly zero.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<15>>().unwrap();
+    /// // ln 10 = 2.3025850929940456...
+    /// assert_eq!(d("10").checked_ln(Rounding::Floor), Some(d("2.302585092994045")));
+    /// assert_eq!(d("10").checked_ln(Rounding::Ceil), Some(d("2.302585092994046")));
+    /// // ln 0.5 = -0.69314718055994530...
+    /// assert_eq!(d("0.5").checked_ln(Rounding::Floor), Some(d("-0.693147180559946")));
+    /// assert_eq!(d("0.5").checked_ln(Rounding::Trunc), Some(d("-0.693147180559945")));
+    /// assert_eq!(d("1").checked_ln(Rounding::Ceil), Some(d("0")));
+    /// assert_eq!(d("0").checked_ln(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_ln(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_ln(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-2 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). The logarithm of a power of two is
+    /// the exact integer, or `None` when the format does not hold it.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+    /// assert_eq!(d("1024").checked_log2(Rounding::Floor), Some(d("10")));
+    /// assert_eq!(d("0.125").checked_log2(Rounding::Ceil), Some(d("-3")));
+    /// // log2 10 = 3.32192809488736234...
+    /// assert_eq!(d("10").checked_log2(Rounding::Floor), Some(d("3.321928094887")));
+    /// assert_eq!(d("-8").checked_log2(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_log2(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_log2(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The base-10 logarithm, with the guarantees of
+    /// [`checked_ln`](Self::checked_ln). The logarithm of a power of ten is
+    /// the exact integer, or `None` when the format does not hold it.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+    /// assert_eq!(d("1000000").checked_log10(Rounding::Floor), Some(d("6")));
+    /// assert_eq!(d("0.001").checked_log10(Rounding::Ceil), Some(d("-3")));
+    /// // log10 2 = 0.30102999566398119...
+    /// assert_eq!(d("2").checked_log10(Rounding::Ceil), Some(d("0.301029995664")));
+    /// assert_eq!(d("0").checked_log10(Rounding::Floor), None);
+    /// ```
+    pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_log10(self.0, D as usize, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
     }
 }
 
@@ -1622,5 +1766,240 @@ mod tests {
             let q: Option<D2> = D2::MIN.checked_div_to(Dec64::<5>::ONE, mode);
             assert_eq!(q, Some(D2::MIN));
         }
+    }
+
+    /// Known values of a faithful function: for each raw argument, the
+    /// floor of the true result in steps and whether the nearest value is
+    /// the next one, from an independent high-precision computation. Every
+    /// true result here is far from a rounding boundary, so each mode has
+    /// one right answer, or `None` when that answer is not an `i64`.
+    fn known(what: &str, rows: &[(i64, i128, bool)], call: impl Fn(i64, Rounding) -> Option<i64>) {
+        use Rounding::*;
+        for &(raw, floor, up) in rows {
+            let trunc = if floor >= 0 { floor } else { floor + 1 };
+            let near = floor + up as i128;
+            for (mode, want) in [
+                (Floor, floor),
+                (Ceil, floor + 1),
+                (Trunc, trunc),
+                (NearestTiesAway, near),
+                (NearestTiesEven, near),
+                (NearestTiesUp, near),
+            ] {
+                assert_eq!(
+                    call(raw, mode),
+                    i64::try_from(want).ok(),
+                    "{what} {raw} {mode:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn exp_known_values() {
+        // exp, Dec64<9>
+        let rows: &[(i64, i128, bool)] = &[
+            (1_000_000_000, 2_718_281_828, false),
+            (-1_000_000_000, 367_879_441, false),
+            (500_000_000, 1_648_721_270, true),
+            (20_250_000_000, 622_964_442_198_445_483, true),
+            (-20_700_000_000, 1, false),
+            (22_800_000_000, 7_978_370_264_144_276_936, false),
+            (23_000_000_000, 9_744_803_446_248_902_600, false),
+        ];
+        known("exp Dec64<9>", rows, |r, m| {
+            Dec64::<9>::from_raw(r).checked_exp(m).map(Dec64::raw)
+        });
+        // exp, Dec64<18>
+        let rows: &[(i64, i128, bool)] = &[
+            (500_000_000_000_000_000, 1_648_721_270_700_128_146, true),
+            (-1_750_000_000_000_000_000, 173_773_943_450_445_126, true),
+            (2_200_000_000_000_000_000, 9_025_013_499_434_120_926, false),
+            (2_300_000_000_000_000_000, 9_974_182_454_814_720_739, true),
+        ];
+        known("exp Dec64<18>", rows, |r, m| {
+            Dec64::<18>::from_raw(r).checked_exp(m).map(Dec64::raw)
+        });
+        // exp, Dec64<0>
+        let rows: &[(i64, i128, bool)] = &[
+            (1, 2, true),
+            (5, 148, false),
+            (43, 4_727_839_468_229_346_561, false),
+            (44, 12_851_600_114_359_308_275, true),
+        ];
+        known("exp Dec64<0>", rows, |r, m| {
+            Dec64::<0>::from_raw(r).checked_exp(m).map(Dec64::raw)
+        });
+        // exp2, Dec64<12>
+        let rows: &[(i64, i128, bool)] = &[
+            (500_000_000_000, 1_414_213_562_373, false),
+            (-500_000_000_000, 707_106_781_186, true),
+            (22_900_000_000_000, 7_826_848_017_069_594_984, false),
+            (-39_500_000_000_000, 1, false),
+            (-41_500_000_000_000, 0, false),
+        ];
+        known("exp2 Dec64<12>", rows, |r, m| {
+            Dec64::<12>::from_raw(r).checked_exp2(m).map(Dec64::raw)
+        });
+        // exp10, Dec64<6>
+        let rows: &[(i64, i128, bool)] = &[
+            (500_000, 3_162_277, true),
+            (-2_500_000, 3_162, false),
+            (12_250_000, 1_778_279_410_038_922_801, false),
+            (12_970_000, 9_332_543_007_969_910_435, false),
+        ];
+        known("exp10 Dec64<6>", rows, |r, m| {
+            Dec64::<6>::from_raw(r).checked_exp10(m).map(Dec64::raw)
+        });
+    }
+
+    #[test]
+    fn log_known_values() {
+        // ln, Dec64<9>
+        let rows: &[(i64, i128, bool)] = &[
+            (2_000_000_000, 693_147_180, true),
+            (500_000_000, -693_147_181, false),
+            (10_000_000_000, 2_302_585_092, true),
+            (1_000_000_700_000_000, 13_815_511_257, true),
+            (1_000, -13_815_510_558, false),
+            (3, -19_624_653_549, true),
+            (9_223_372_036_854_775_807, 22_945_006_538, false),
+        ];
+        known("ln Dec64<9>", rows, |r, m| {
+            Dec64::<9>::from_raw(r).checked_ln(m).map(Dec64::raw)
+        });
+        // ln, Dec64<18>
+        let rows: &[(i64, i128, bool)] = &[
+            (1_500_000_000_000_000_000, 405_465_108_108_164_381, true),
+            (300_000_000_000_000_000, -1_203_972_804_325_935_993, false),
+            (100_000_000_000_000, -9_210_340_371_976_182_737, true),
+            (90_000_000_000_000, -9_315_700_887_634_009_038, true),
+            (3, -40_347_919_385_224_712_621, false),
+        ];
+        known("ln Dec64<18>", rows, |r, m| {
+            Dec64::<18>::from_raw(r).checked_ln(m).map(Dec64::raw)
+        });
+        // log2, Dec64<12>
+        let rows: &[(i64, i128, bool)] = &[
+            (3_000_000_000_000, 1_584_962_500_721, false),
+            (300_000_000_000, -1_736_965_594_167, true),
+            (10_000_000_000_000, 3_321_928_094_887, false),
+            (1_000_000_000_001, 1, false),
+        ];
+        known("log2 Dec64<12>", rows, |r, m| {
+            Dec64::<12>::from_raw(r).checked_log2(m).map(Dec64::raw)
+        });
+        // log10, Dec64<6>
+        let rows: &[(i64, i128, bool)] = &[
+            (2_000_000, 301_029, true),
+            (500_000, -301_030, false),
+            (8_000_000_000_000, 6_903_089, true),
+            (7, -5_154_902, false),
+        ];
+        known("log10 Dec64<6>", rows, |r, m| {
+            Dec64::<6>::from_raw(r).checked_log10(m).map(Dec64::raw)
+        });
+    }
+
+    #[test]
+    fn exp_exact_points_and_ends() {
+        use Rounding::*;
+        let d = |i: i64| Dec64::<9>::from_raw(i * 1_000_000_000);
+        for m in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            assert_eq!(Dec64::<9>::ZERO.checked_exp(m), Some(Dec64::ONE));
+            assert_eq!(Dec64::<18>::ZERO.checked_exp(m), Some(Dec64::ONE));
+            assert_eq!(d(33).checked_exp2(m), Some(d(8589934592)));
+            assert_eq!(d(34).checked_exp2(m), None);
+            assert_eq!(d(-9).checked_exp2(m), Some(Dec64::<9>::from_raw(1953125)));
+            assert_eq!(d(9).checked_exp10(m), Some(d(1000000000)));
+            assert_eq!(d(10).checked_exp10(m), None);
+            assert_eq!(d(-9).checked_exp10(m), Some(Dec64::<9>::from_raw(1)));
+            assert_eq!(
+                Dec64::<0>::from_raw(18).checked_exp10(m).map(Dec64::raw),
+                Some(10i64.pow(18))
+            );
+            assert_eq!(Dec64::<0>::from_raw(19).checked_exp10(m), None);
+            assert_eq!(
+                Dec64::<18>::from_raw(-9 * 10i64.pow(18))
+                    .checked_exp10(m)
+                    .map(Dec64::raw),
+                Some(10i64.pow(9))
+            );
+            // Far below one step: zero, or one step upward.
+            let tiny = Some(Dec64::from_raw((m == Ceil) as i64));
+            assert_eq!(Dec64::<9>::MIN.checked_exp(m), tiny);
+            assert_eq!(Dec64::<9>::MIN.checked_exp2(m), tiny);
+            assert_eq!(Dec64::<9>::MIN.checked_exp10(m), tiny);
+            assert_eq!(d(-200).checked_exp2(m), tiny);
+            assert_eq!(d(-10).checked_exp10(m), tiny);
+            assert_eq!(Dec64::<9>::MAX.checked_exp(m), None);
+            assert_eq!(Dec64::<9>::MAX.checked_exp2(m), None);
+            assert_eq!(Dec64::<9>::MAX.checked_exp10(m), None);
+        }
+        // 2^-10 = 0.0009765625: an integer argument is rounded once, so a
+        // tie is a tie.
+        assert_eq!(
+            d(-10).checked_exp2(NearestTiesEven),
+            Some(Dec64::<9>::from_raw(976562))
+        );
+        assert_eq!(
+            d(-10).checked_exp2(NearestTiesAway),
+            Some(Dec64::<9>::from_raw(976563))
+        );
+        assert_eq!(
+            d(-10).checked_exp2(Floor),
+            Some(Dec64::<9>::from_raw(976562))
+        );
+        assert_eq!(
+            d(-10).checked_exp2(Ceil),
+            Some(Dec64::<9>::from_raw(976563))
+        );
+        // Beside zero in the finest format, e^x exceeds 1 + x by less than
+        // the allowance: Floor steps outward, within the bound.
+        let one = 10i64.pow(18);
+        let x = Dec64::<18>::from_raw(1);
+        assert_eq!(x.checked_exp(Floor).map(Dec64::raw), Some(one));
+        assert_eq!(x.checked_exp(Ceil).map(Dec64::raw), Some(one + 2));
+        assert_eq!(
+            x.checked_exp(NearestTiesEven).map(Dec64::raw),
+            Some(one + 1)
+        );
+    }
+
+    #[test]
+    fn log_exact_points_and_ends() {
+        use Rounding::*;
+        let d = |i: i64| Dec64::<9>::from_raw(i * 1_000_000_000);
+        for m in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            assert_eq!(Dec64::<9>::ONE.checked_ln(m), Some(Dec64::ZERO));
+            assert_eq!(d(1073741824).checked_log2(m), Some(d(30)));
+            assert_eq!(Dec64::<9>::from_raw(1953125).checked_log2(m), Some(d(-9)));
+            assert_eq!(d(1000000000).checked_log10(m), Some(d(9)));
+            assert_eq!(Dec64::<9>::from_raw(1).checked_log10(m), Some(d(-9)));
+            assert_eq!(Dec64::<18>::from_raw(1).checked_log10(m), None); // -18
+            for x in [Dec64::<9>::ZERO, d(-1), Dec64::MIN] {
+                assert_eq!(x.checked_ln(m), None);
+                assert_eq!(x.checked_log2(m), None);
+                assert_eq!(x.checked_log10(m), None);
+            }
+        }
+        // ln of the smallest value of Dec64<18> is about -41.4: outside the
+        // range of the format, which ends near -9.22.
+        assert_eq!(Dec64::<18>::from_raw(1).checked_ln(Floor), None);
+        assert_eq!(Dec64::<18>::from_raw(1).checked_ln(Ceil), None);
     }
 }
