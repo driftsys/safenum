@@ -85,6 +85,47 @@ msrv:
     rustup toolchain install {{ msrv }} --profile minimal
     cargo +{{ msrv }} test --all --locked --all-features
 
+# Line coverage of the library code by the whole test suite (needs
+# cargo-llvm-cov and the llvm-tools-preview component). Prints the table of
+# the tool, then the uncovered lines of library code as `file | text | count`:
+# by their text and not their number, so that the list does not move when
+# lines are added above. Test modules are left out.
+coverage:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    report="$(mktemp)"
+    trap 'rm -f "$report"' EXIT
+    cargo llvm-cov --all-features --locked --show-missing-lines >"$report" 2>&1 \
+        || { cat "$report" >&2; exit 1; }
+    sed -n '/^Filename/,/^TOTAL/p' "$report" >&2
+    sed -n '/^Uncovered Lines:/,$p' "$report" | grep -E '^/.*/src/[a-z0-9_]+\.rs: ' \
+        | while IFS=: read -r path lines; do
+            file="src/$(basename "$path")"
+            tests="$(grep -n '^#\[cfg(test)\]' "$file" | head -1 | cut -d: -f1)"
+            for line in ${lines//,/ }; do
+                if [ -z "$tests" ] || [ "$line" -lt "$tests" ]; then
+                    printf '%s | %s\n' "$file" "$(sed -n "${line}p" "$file" | sed -E 's/^ +//; s/ +$//')"
+                fi
+            done
+        done | sort | uniq -c | awk '{ n = $1; $1 = ""; sub(/^ /, ""); print $0 " | " n }'
+
+# The same, compared with checks/coverage/uncovered.txt: a line of library
+# code that no test runs must be listed there, and docs/guide/verification.md
+# says why each kind of line is. Record a change with
+# `just coverage > checks/coverage/uncovered.txt`.
+coverage-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    now="$(mktemp)"
+    trap 'rm -f "$now"' EXIT
+    just coverage >"$now"
+    if ! diff -u checks/coverage/uncovered.txt "$now"; then
+        echo "coverage-check: the uncovered lines of library code changed (see above)." >&2
+        echo "Cover the new line with a test, or record it and give its reason." >&2
+        exit 1
+    fi
+    echo "coverage-check: the uncovered lines are the recorded ones ($(wc -l <"$now") kinds)."
+
 # Compare the public interface with the last published version and fail on a
 # breaking change that no commit announces. A commit since the last release tag
 # that carries the `!` mark or a `BREAKING CHANGE:` footer announces one: the

@@ -4,8 +4,8 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
-    powi_spec,
+    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
+    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, powi_spec,
 };
 use common::{
     MODES, exact_round, fit, is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt,
@@ -1093,6 +1093,114 @@ fn wide_types_small_values() {
     }
 }
 
+/// The functions of the 64-bit types on every small raw value: the square
+/// root, the reciprocal, the hypotenuse, and the product and the quotient
+/// of two formats into a third, against the definitions of the 32-bit
+/// tests. Fx64<3> is in eighths and Dec64<1> in tenths.
+#[test]
+fn wide_functions_small_values() {
+    for a in -300i64..=300 {
+        for mode in MODES {
+            let wa = a as i128;
+            let (x, u) = (Fx64::<3>::from_raw(a), Dec64::<1>::from_raw(a));
+            match (x.checked_sqrt(mode), u.checked_sqrt(mode)) {
+                (Some(r), Some(s)) => {
+                    assert!(a >= 0);
+                    let (r, s) = (r.raw() as u128, s.raw() as u128);
+                    assert!(is_rounded_sqrt(a as u128 * 8, mode, r), "{a} {mode:?}");
+                    assert!(is_rounded_sqrt(a as u128 * 10, mode, s), "{a} {mode:?}");
+                }
+                (None, None) => assert!(a < 0),
+                other => panic!("{a} {mode:?} {other:?}"),
+            }
+            match (x.checked_recip(mode), u.checked_recip(mode)) {
+                (Some(r), Some(s)) => {
+                    let (r, s) = (r.raw() as i128, s.raw() as i128);
+                    assert!(is_rounded_quotient(64, wa, mode, r), "{a} {mode:?}");
+                    assert!(is_rounded_quotient(100, wa, mode, s), "{a} {mode:?}");
+                }
+                (None, None) => assert!(a == 0),
+                other => panic!("{a} {mode:?} {other:?}"),
+            }
+        }
+    }
+    for a in -70i64..=70 {
+        for b in -70i64..=70 {
+            for mode in MODES {
+                let (wa, wb) = (a as i128, b as i128);
+                let sum = (wa * wa + wb * wb) as u128;
+                let r = Fx64::<3>::from_raw(a)
+                    .checked_hypot(Fx64::from_raw(b), mode)
+                    .unwrap()
+                    .raw();
+                assert!(is_rounded_sqrt(sum, mode, r as u128), "{a} {b} {mode:?}");
+                let s = Dec64::<1>::from_raw(a).checked_hypot(Dec64::from_raw(b), mode);
+                assert_eq!(s.map(Dec64::raw), Some(r));
+
+                // Eighths by quarters into halves: a * b / 16. Hundredths by
+                // tenths into tenths: a * b / 100. More bits or digits than
+                // the product has: exact.
+                let (x, y) = (Fx64::<3>::from_raw(a), Fx64::<2>::from_raw(b));
+                let (u, v) = (Dec64::<2>::from_raw(a), Dec64::<1>::from_raw(b));
+                let p: Fx64<1> = x.checked_mul_to(y, mode).unwrap();
+                assert!(is_rounded_quotient(wa * wb, 16, mode, p.raw() as i128));
+                assert_eq!(x.saturating_mul_to::<2, 1>(y, mode), p);
+                let p: Dec64<1> = u.checked_mul_to(v, mode).unwrap();
+                assert!(is_rounded_quotient(wa * wb, 100, mode, p.raw() as i128));
+                assert_eq!(u.saturating_mul_to::<1, 1>(v, mode), p);
+                let p: Fx64<7> = x.checked_mul_to(y, mode).unwrap();
+                assert_eq!(p.raw() as i128, wa * wb * 4);
+                let p: Dec64<5> = u.checked_mul_to(v, mode).unwrap();
+                assert_eq!(p.raw() as i128, wa * wb * 100);
+
+                // Quotients, scaled up and scaled down: eighths by quarters
+                // into halves is a / b, into sixteenths 8 a / b, and eighths
+                // by integers into halves a / (4 b); hundredths by tenths
+                // into tenths is a / b, into thousandths 100 a / b, and
+                // hundredths by integers into tenths a / (10 b).
+                let int = (Fx64::<0>::from_raw(b), Dec64::<0>::from_raw(b));
+                let quotients: [(Option<i64>, i128, i128); 6] = [
+                    (x.checked_div_to::<2, 1>(y, mode).map(Fx64::raw), wa, wb),
+                    (x.checked_div_to::<2, 4>(y, mode).map(Fx64::raw), wa * 8, wb),
+                    (
+                        x.checked_div_to::<0, 1>(int.0, mode).map(Fx64::raw),
+                        wa,
+                        wb * 4,
+                    ),
+                    (u.checked_div_to::<1, 1>(v, mode).map(Dec64::raw), wa, wb),
+                    (
+                        u.checked_div_to::<1, 3>(v, mode).map(Dec64::raw),
+                        wa * 100,
+                        wb,
+                    ),
+                    (
+                        u.checked_div_to::<0, 1>(int.1, mode).map(Dec64::raw),
+                        wa,
+                        wb * 10,
+                    ),
+                ];
+                for (got, n, d) in quotients {
+                    match got {
+                        Some(q) => assert!(
+                            b != 0 && is_rounded_quotient(n, d, mode, q as i128),
+                            "{n} / {d} {mode:?}: {q}"
+                        ),
+                        None => assert!(b == 0),
+                    }
+                }
+                assert_eq!(
+                    x.saturating_div_to::<0, 1>(int.0, mode),
+                    x.checked_div_to::<0, 1>(int.0, mode)
+                );
+                assert_eq!(
+                    u.saturating_div_to::<1, 3>(v, mode),
+                    u.checked_div_to::<1, 3>(v, mode)
+                );
+            }
+        }
+    }
+}
+
 /// Every text of up to four characters over the alphabet of a decimal:
 /// `Dec64` reads exactly what `Dec32` reads.
 #[test]
@@ -1224,6 +1332,128 @@ fn interp64_small_tables() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The three 64-bit exponentials on every argument for which the result is
+/// neither zero nor out of range, with a margin on both sides, in four
+/// small formats and every mode.
+#[test]
+fn exp64_small_formats() {
+    fn run(den: u64, name: &str, f: impl Fn(Base, i64, safenum::Rounding) -> Option<i64>) {
+        for base in [Base::Two, Base::E, Base::Ten] {
+            let (lo, hi) = exp_window_wide(base, den);
+            for raw in lo - 40..=hi + 40 {
+                let y = exp_ref(base, raw, den, den);
+                for mode in MODES {
+                    if let Err(e) = check_exp_wide(f(base, raw, mode), &y, mode) {
+                        panic!("{name} {base:?} {raw} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn fx<const F: u32>() {
+        run(1 << F, "Fx64", |base, raw, mode| {
+            let x = Fx64::<F>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_exp2(mode),
+                Base::E => x.checked_exp(mode),
+                Base::Ten => x.checked_exp10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fn dec<const D: u32>() {
+        run(10u64.pow(D), "Dec64", |base, raw, mode| {
+            let x = Dec64::<D>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_exp2(mode),
+                Base::E => x.checked_exp(mode),
+                Base::Ten => x.checked_exp10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fx::<0>();
+    fx::<7>();
+    dec::<0>();
+    dec::<2>();
+}
+
+/// The three 64-bit logarithms of every raw value from 1 to 6,000, in four
+/// small formats and every mode.
+#[test]
+fn log64_small_arguments() {
+    fn run(den: u64, name: &str, f: impl Fn(Base, i64, safenum::Rounding) -> Option<i64>) {
+        for base in [Base::Two, Base::E, Base::Ten] {
+            for raw in 1..=6_000i64 {
+                let (neg, y) = log_ref(base, raw as u64, den, den);
+                for mode in MODES {
+                    let got = f(base, raw, mode);
+                    if let Err(e) = check_faithful_wide(got, neg, &y, mode, &log_eta_wide(den)) {
+                        panic!("{name} {base:?} {raw} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn fx<const F: u32>() {
+        run(1 << F, "Fx64", |base, raw, mode| {
+            let x = Fx64::<F>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_log2(mode),
+                Base::E => x.checked_ln(mode),
+                Base::Ten => x.checked_log10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fn dec<const D: u32>() {
+        run(10u64.pow(D), "Dec64", |base, raw, mode| {
+            let x = Dec64::<D>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_log2(mode),
+                Base::E => x.checked_ln(mode),
+                Base::Ten => x.checked_log10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fx::<0>();
+    fx::<7>();
+    dec::<0>();
+    dec::<2>();
+}
+
+/// `checked_text` on every 16-bit raw value of a `Dec32<2>`, a `Dec64<2>`
+/// and a `Dec32<0>`, and on every `Fx32<8>` of 16 bits shown with three
+/// digits: the bytes of `Display`, and `None` in a buffer one byte short.
+#[test]
+fn text_bytes_small_values() {
+    use std::string::ToString;
+    for raw in i16::MIN as i32..=i16::MAX as i32 {
+        let mut buf = [0u8; 24];
+        let x = Dec32::<2>::from_raw(raw);
+        let want = x.to_string();
+        assert_eq!(x.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(x.checked_text(&mut buf[..want.len() - 1]), None);
+
+        let wide = Dec64::<2>::from_raw(raw as i64);
+        assert_eq!(wide.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(wide.checked_text(&mut buf[..want.len() - 1]), None);
+
+        let int = Dec32::<0>::from_raw(raw);
+        let want = int.to_string();
+        assert_eq!(int.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(int.checked_text(&mut buf[..want.len() - 1]), None);
+
+        for mode in MODES {
+            let shown = Fx32::<8>::from_raw(raw).display::<3>(mode);
+            let want = shown.to_string();
+            assert_eq!(shown.checked_text(&mut buf), Some(want.as_bytes()));
+            assert_eq!(shown.checked_text(&mut buf[..want.len() - 1]), None);
         }
     }
 }
