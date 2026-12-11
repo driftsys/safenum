@@ -5,11 +5,13 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
+use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+
 use crate::atan::angle;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
-    div_round_wide_run_mul, interp_round, isqrt_rem, round_neg, round_pos, sat_i32, shr_round,
+    div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
 use crate::exp::exp2_magnitude;
 use crate::exp64;
@@ -300,9 +302,8 @@ fn fx24_mul_total() {
 }
 
 /// Fx32<24> divide, every pair of i32 operands: no panic, and `None` on a
-/// zero divisor. The value of the quotient is checked by the tests only: a
-/// symbolic 64-bit division against a symbolic multiplier is out of reach
-/// of the solver, even on 16-bit operands.
+/// zero divisor. The value of the quotient is the subject of
+/// `fx24_div_value`.
 #[kani::proof]
 fn fx24_div_total() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
@@ -537,104 +538,234 @@ fn assert_rounded(v: i128, tq: i128, srem: i128, d: i128, mode: Rounding) {
     }
 }
 
-/// The rounding step of `div_round` with a positive divisor meets the
-/// definition of each mode, for every truncated quotient and remainder that
-/// a division of an i64 by a positive i64 can give. The division itself is
-/// the one of the language, taken as given: `t = n / d` and `rem = n % d`
-/// satisfy `n = t * d + rem`, `|rem| < d`, `rem` of the sign of `n`, and so
-/// `|t| <= 2^62` as soon as `d >= 2`.
-#[kani::proof]
-fn div_round_pos_rounding() {
-    let (n, t, rem, d): (i64, i64, i64, i64) = (kani::any(), kani::any(), kani::any(), kani::any());
-    kani::assume(d > 0);
-    kani::assume(-d < rem && rem < d);
-    kani::assume(rem == 0 || (rem < 0) == (n < 0));
-    kani::assume(d == 1 || (-(1i64 << 62) <= t && t <= 1i64 << 62));
-    let mode = any_mode();
-    let v = round_pos(n, t, rem, d, mode);
-    assert_rounded(v as i128, t as i128, rem as i128, d as i128, mode);
+/// The quotient and the remainder that the models of the division below
+/// last gave. Atomics, as the crate forbids `unsafe`; the harnesses are
+/// single-threaded.
+static QUOT_I64: AtomicI64 = AtomicI64::new(0);
+static REM_I64: AtomicI64 = AtomicI64::new(0);
+static QUOT_U64: AtomicU64 = AtomicU64::new(0);
+static REM_U64: AtomicU64 = AtomicU64::new(0);
+
+/// A model of `i64::checked_div` by a positive divisor: any `t` that the
+/// truncated quotient `n / d` can be. Only what the rounding relies on is
+/// kept: `t = n` for `d = 1`, and `|t| <= 2^62` for `d >= 2`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_div_model(n: i64, d: i64) -> Option<i64> {
+    assert!(d > 0);
+    let t: i64 = kani::any();
+    kani::assume(if d == 1 {
+        t == n
+    } else {
+        -(1i64 << 62) <= t && t <= 1i64 << 62
+    });
+    QUOT_I64.store(t, Ordering::Relaxed);
+    Some(t)
 }
 
-/// The same for a negative divisor, on the quotient and remainder of the
-/// magnitudes: `q = |n| / |d|` and `r = |n| % |d|`, with `q <= 2^62` as soon
-/// as `|d| >= 2`. `None` exactly for the one quotient that leaves an i64,
-/// `2^63`.
+/// A model of `i64::checked_rem` by a positive divisor: any `rem` that
+/// `n % d` can be, below `d` in magnitude and of the sign of `n`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_rem_model(n: i64, d: i64) -> Option<i64> {
+    assert!(d > 0);
+    let rem: i64 = kani::any();
+    kani::assume(-d < rem && rem < d);
+    kani::assume(rem == 0 || (rem < 0) == (n < 0));
+    REM_I64.store(rem, Ordering::Relaxed);
+    Some(rem)
+}
+
+/// A model of `u64::checked_div` on the magnitudes of two i64, the divisor
+/// not zero: any `q` that `un / ud` can be, at most `2^63`, `un` itself for
+/// `ud = 1` and at most `2^62` for `ud >= 2`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_div_u_model(un: u64, ud: u64) -> Option<u64> {
+    assert!(ud >= 1 && ud <= 1 << 63 && un <= 1 << 63);
+    let q: u64 = kani::any();
+    kani::assume(if ud == 1 { q == un } else { q <= 1 << 62 });
+    QUOT_U64.store(q, Ordering::Relaxed);
+    Some(q)
+}
+
+/// A model of `u64::checked_rem`: any `r` below the divisor, zero for a
+/// zero dividend.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_rem_u_model(un: u64, ud: u64) -> Option<u64> {
+    assert!(ud >= 1);
+    let r: u64 = kani::any();
+    kani::assume(r < ud && r <= un);
+    REM_U64.store(r, Ordering::Relaxed);
+    Some(r)
+}
+
+/// `div_round` meets the definition of each rounding mode on top of the
+/// division of the language, for every i64 dividend, every non-zero i64
+/// divisor and every quotient and remainder that division can give. The
+/// division is replaced by a model that answers any pair within what the
+/// language guarantees: `n = t * d + rem` with `|rem| < |d|` and `rem` of
+/// the sign of `n`, of which the rounding uses the bounds stated on the
+/// models. The harness then checks the result against the pair. `None`
+/// exactly for the one quotient that leaves an i64, `2^63`.
 #[kani::proof]
-fn div_round_neg_rounding() {
-    let (q, r, ud): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
-    let negative: bool = kani::any();
-    kani::assume(1 <= ud && ud <= 1 << 63);
-    kani::assume(r < ud);
-    kani::assume(q <= 1 << 63);
-    kani::assume(ud == 1 || q <= 1 << 62);
-    // A zero quotient with no remainder has no sign.
+#[kani::stub(i64::checked_div, checked_div_model)]
+#[kani::stub(i64::checked_rem, checked_rem_model)]
+#[kani::stub(u64::checked_div, checked_div_u_model)]
+#[kani::stub(u64::checked_rem, checked_rem_u_model)]
+fn div_round_rounding() {
+    let (n, d): (i64, i64) = (kani::any(), kani::any());
+    kani::assume(d != 0);
     let mode = any_mode();
-    let (tq, srem) = if negative {
-        (-(q as i128), -(r as i128))
+    let got = div_round(n, d, mode);
+    if d > 0 {
+        let (t, rem) = (
+            QUOT_I64.load(Ordering::Relaxed),
+            REM_I64.load(Ordering::Relaxed),
+        );
+        match got {
+            Some(v) => assert_rounded(v as i128, t as i128, rem as i128, d as i128, mode),
+            None => assert!(false),
+        }
     } else {
-        (q as i128, r as i128)
-    };
-    match round_neg(q, r, ud, negative, mode) {
-        Some(v) => assert_rounded(v as i128, tq, srem, ud as i128, mode),
-        None => assert!(!negative && q == 1 << 63 && r == 0),
+        // The magnitudes are divided; the quotient has the sign of -n.
+        let (q, r) = (
+            QUOT_U64.load(Ordering::Relaxed),
+            REM_U64.load(Ordering::Relaxed),
+        );
+        let (tq, srem) = if n > 0 {
+            (-(q as i128), -(r as i128))
+        } else {
+            (q as i128, r as i128)
+        };
+        match got {
+            Some(v) => assert_rounded(v as i128, tq, srem, d.unsigned_abs() as i128, mode),
+            None => assert!(n < 0 && q == 1 << 63 && r == 0),
+        }
+    }
+}
+
+/// What the model of `div_round` below was last called with, the quotient
+/// it gave, and the number of calls. Atomics, as the crate forbids `unsafe`;
+/// the harnesses are single-threaded.
+static DIV_NUM: AtomicI64 = AtomicI64::new(0);
+static DIV_DEN: AtomicI64 = AtomicI64::new(0);
+static DIV_MODE: AtomicU8 = AtomicU8::new(0);
+static DIV_QUOTIENT: AtomicI64 = AtomicI64::new(0);
+static DIV_CALLS: AtomicU8 = AtomicU8::new(0);
+
+/// Record a call of a model and give its quotient: any i64.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_record(num: i64, den: i64, mode: Rounding) -> i64 {
+    let v: i64 = kani::any();
+    DIV_NUM.store(num, Ordering::Relaxed);
+    DIV_DEN.store(den, Ordering::Relaxed);
+    DIV_MODE.store(mode as u8, Ordering::Relaxed);
+    DIV_QUOTIENT.store(v, Ordering::Relaxed);
+    DIV_CALLS.store(DIV_CALLS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+    v
+}
+
+/// A model of `div_round` for the harnesses that state which division an
+/// operation performs: `None` where `div_round` is, otherwise any i64, with
+/// the call recorded. A harness that holds for every quotient this can give
+/// holds for the one `div_round` gives, whose value is the subject of
+/// `div_round_rounding`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_round_model(num: i64, den: i64, mode: Rounding) -> Option<i64> {
+    if den == 0 || (num == i64::MIN && den == -1) {
+        return None;
+    }
+    Some(div_record(num, den, mode))
+}
+
+/// The same for `div_round_pos`, whose divisor is positive.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_round_pos_model(n: i64, d: i64, mode: Rounding) -> i64 {
+    assert!(d > 0);
+    div_record(n, d, mode)
+}
+
+/// The one call recorded since `calls` calls: dividend, divisor, mode and
+/// the quotient given. Fails if the models were not called exactly once
+/// more.
+fn div_call(calls: u8, mode: Rounding) -> (i64, i64, i64) {
+    assert!(DIV_CALLS.load(Ordering::Relaxed) == calls + 1);
+    assert!(DIV_MODE.load(Ordering::Relaxed) == mode as u8);
+    (
+        DIV_NUM.load(Ordering::Relaxed),
+        DIV_DEN.load(Ordering::Relaxed),
+        DIV_QUOTIENT.load(Ordering::Relaxed),
+    )
+}
+
+/// `Some(v)` for a `v` inside an i32.
+fn fit_i32(v: i64) -> Option<i64> {
+    if i32::MIN as i64 <= v && v <= i32::MAX as i64 {
+        Some(v)
+    } else {
+        None
     }
 }
 
 /// The quotient of two Fx32<24>, every pair of i32 operands and every mode:
-/// it is `div_round` of the dividend scaled by `2^24`, exactly, by the
-/// divisor; `None` in the checked form exactly when that leaves an i32, the
-/// nearest bound in the saturating form. With `div_round_pos_rounding` and
-/// `div_round_neg_rounding` this is the exact quotient rounded per mode.
+/// one call of `div_round`, on the dividend scaled by `2^24`, exactly, and
+/// the divisor, in the mode asked; the result is its quotient, `None` in
+/// the checked form exactly when that leaves an i32, the nearest bound in
+/// the saturating form. With `div_round_rounding`, this
+/// is the exact quotient rounded per mode.
 #[kani::proof]
+#[kani::stub(div_round, div_round_model)]
 fn fx24_div_value() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     kani::assume(b != 0);
     let mode = any_mode();
-    // |a| * 2^24 <= 2^55: exact, and never i64::MIN.
-    let want = div_round((a as i64).checked_mul(1i64 << 24).unwrap(), b as i64, mode).unwrap();
     let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
-    let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
-    let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
-    assert!(checked == if fits { Some(want) } else { None });
-    let sat = x.saturating_div(y, mode).map(|q| q.raw());
-    assert!(sat == Some(sat_i32(want)));
+    let saturating: bool = kani::any();
+    let got = if saturating {
+        x.saturating_div(y, mode)
+    } else {
+        x.checked_div(y, mode)
+    };
+    // |a| * 2^24 <= 2^55: the model is called once, and gives a quotient.
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == (a as i64) << 24 && d == b as i64);
+    let want = if saturating {
+        Some(sat_i32(v) as i64)
+    } else {
+        fit_i32(v)
+    };
+    assert!(got.map(|q| q.raw() as i64) == want);
 }
 
-/// The same for two Dec32<2>: `div_round` of the dividend scaled by `10^2`.
+/// The same for two Dec32<2>: the dividend scaled by `10^2`.
 #[kani::proof]
+#[kani::stub(div_round, div_round_model)]
 fn dec2_div_value() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
     kani::assume(b != 0);
     let mode = any_mode();
-    // |a| * 100 < 2^38: exact.
-    let want = div_round(a as i64 * 100, b as i64, mode).unwrap();
-    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
-    let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
-    let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
-    assert!(checked == if fits { Some(want) } else { None });
+    let got = Dec32::<2>::from_raw(a).checked_div(Dec32::<2>::from_raw(b), mode);
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == a as i64 * 100 && d == b as i64);
+    assert!(got.map(|q| q.raw() as i64) == fit_i32(v));
 }
 
-/// The reciprocal, every non-zero i32 raw value and every mode: `div_round`
-/// of the square of the scale, `2^48` for Fx32<24> and `10^4` for Dec32<2>,
-/// by the raw value; `None` exactly when that leaves an i32.
+/// The reciprocal, every non-zero i32 raw value and every mode: one call of
+/// `div_round`, on the square of the scale (`2^48` for Fx32<24>, `10^4` for
+/// Dec32<2>) and the raw value; `None` exactly when its quotient leaves an
+/// i32.
 #[kani::proof]
+#[kani::stub(div_round, div_round_model)]
 fn recip_value() {
     let raw: i32 = kani::any();
     kani::assume(raw != 0);
     let mode = any_mode();
-    let fit = |want: i64| {
-        if i32::MIN as i64 <= want && want <= i32::MAX as i64 {
-            Some(want)
-        } else {
-            None
-        }
-    };
-    let want = div_round(1i64 << 48, raw as i64, mode).unwrap();
     let got = Fx32::<24>::from_raw(raw).checked_recip(mode);
-    assert!(got.map(|r| r.raw() as i64) == fit(want));
-    let want = div_round(10_000, raw as i64, mode).unwrap();
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == 1i64 << 48 && d == raw as i64);
+    assert!(got.map(|r| r.raw() as i64) == fit_i32(v));
     let got = Dec32::<2>::from_raw(raw).checked_recip(mode);
-    assert!(got.map(|r| r.raw() as i64) == fit(want));
+    let (n, d, v) = div_call(1, mode);
+    assert!(n == 10_000 && d == raw as i64);
+    assert!(got.map(|r| r.raw() as i64) == fit_i32(v));
 }
 
 /// The shift-based kernel is `div_round` by a power of two, for every i64
@@ -901,8 +1032,9 @@ fn fx_saturating_div_clamps() {
 }
 
 /// Dec32 division across formats, every pair of i32 operands: no panic on
-/// either scaling path, and `None` on a zero divisor. As for the binary
-/// quotient, the value is checked by the tests only.
+/// either scaling path, and `None` on a zero divisor. The value is the
+/// subject of `dec2_div_value` in the working format, and checked by the
+/// tests only in the others.
 #[kani::proof]
 fn dec_div_to_total() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
@@ -1192,8 +1324,7 @@ fn interp_total() {
 /// Dec32<2> every non-zero value has a reciprocal that fits), and a result
 /// has the sign of its input or is zero. The same holds without the range
 /// statement at the largest scales, Fx32<30> and Dec32<9>, where the
-/// numerator is 2^60 and 10^18. As for the other divisions by a run-time
-/// value, the value of the quotient is checked by the tests only.
+/// numerator is 2^60 and 10^18. The value is the subject of `recip_value`.
 #[kani::proof]
 fn recip_total() {
     let raw: i32 = kani::any();
@@ -1755,29 +1886,35 @@ fn signal_padding_total() {
 }
 
 /// Encoding a signal, every value with every coding: no panic, and a
-/// quotient below 2^32 in magnitude. Its value is checked by the tests
-/// and, on small domains, by the two harnesses that follow.
+/// quotient below 2^32 in magnitude. Its value is the subject of
+/// `signal_encode_value`.
 #[kani::proof]
 fn signal_encode_total() {
     let raw = any_linear::<2>().encode(Dec32::from_raw(kani::any()), any_mode());
     assert!(-(1i64 << 32) < raw && raw < (1i64 << 32));
 }
 
-/// Encoding is `div_round` of `value - offset`, exact in an i64, by the
-/// factor: every i32 value, every coding of Dec32<2> and every mode. With
-/// the two rounding harnesses of `div_round` this is the exact quotient
-/// rounded per mode.
+/// Encoding, every i32 value, every coding of Dec32<2> and every mode: one
+/// call of `div_round_pos`, on `value - offset`, exact in an i64, and the
+/// factor, both with the opposite sign when the factor is negative (the same
+/// quotient, with a positive divisor); the result is its quotient. With
+/// `div_round_rounding` this is the exact quotient rounded per mode.
 #[kani::proof]
+#[kani::stub(div_round_pos, div_round_pos_model)]
 fn signal_encode_value() {
     let coding = any_linear::<2>();
     let value: i32 = kani::any();
     let mode = any_mode();
-    let want = div_round(
-        value as i64 - coding.offset().raw() as i64,
-        coding.factor().raw() as i64,
-        mode,
-    );
-    assert!(Some(coding.encode(Dec32::from_raw(value), mode)) == want);
+    let got = coding.encode(Dec32::from_raw(value), mode);
+    let (n, d, v) = div_call(0, mode);
+    let num = value as i64 - coding.offset().raw() as i64;
+    let factor = coding.factor().raw() as i64;
+    if factor > 0 {
+        assert!(n == num && d == factor);
+    } else {
+        assert!(n == -num && d == -factor);
+    }
+    assert!(got == v);
 }
 
 /// Encoding is the rounded division of `value - offset` by the factor,

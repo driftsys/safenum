@@ -212,7 +212,8 @@ kani-shard k n:
     set -euo pipefail
     # `cargo kani list` writes kani-list.json in the current directory.
     trap 'rm -f kani-list.json' EXIT
-    cargo kani list --format json >/dev/null
+    # It does not read the unstable features that Cargo.toml turns on.
+    cargo kani list -Z stubbing --format json >/dev/null
     mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
     [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
     args=()

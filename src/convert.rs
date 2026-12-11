@@ -64,6 +64,10 @@ pub const fn div_round(num: i64, den: i64, mode: Rounding) -> Option<i64> {
 /// as `/` and `%` do, but leave no panic path where the compiler cannot see
 /// that `d > 0`; with a constant `d` the test disappears.
 #[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "rem != 0 here, so d >= 2 and |t| <= 2^62: t - 1 and q + 1 fit; rem + d and d - r are in (0, d)"
+)]
 pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
     // d > 0, so neither the quotient nor the remainder can fail. The pair
     // compiles to one division (and stays cheap for the model checker,
@@ -71,21 +75,7 @@ pub(crate) const fn div_round_pos(n: i64, d: i64, mode: Rounding) -> i64 {
     let (Some(t), Some(rem)) = (n.checked_div(d), n.checked_rem(d)) else {
         return 0;
     };
-    round_pos(n, t, rem, d, mode)
-}
-
-/// The rounding step of [`div_round_pos`], on the truncated quotient `t` and
-/// the remainder `rem` of `n` by `d > 0`: `rem` has the sign of `n` and
-/// `|rem| < d`. Apart from its sign, `n` is not read.
-///
-/// Separate from the division so that it can be proved on its own, for every
-/// quotient and remainder a 64-bit division can give.
-#[inline(always)]
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "rem != 0 here, so d >= 2 and |t| <= 2^62: t - 1 and q + 1 fit; rem + d and d - r are in (0, d)"
-)]
-pub(crate) const fn round_pos(n: i64, t: i64, rem: i64, d: i64, mode: Rounding) -> i64 {
+    // t is the truncated quotient; rem has the sign of n, and |rem| < d.
     if rem == 0 {
         return t;
     }
@@ -551,6 +541,10 @@ pub(crate) const fn div_round_by_mul(n: i64, by: Divisor, mode: Rounding) -> i64
 ///
 /// Works on unsigned magnitudes, so `i64::MIN` needs no special case as a
 /// dividend or as a divisor.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r < ud; q + 1 only when r != 0, so ud >= 2 and q <= 2^62"
+)]
 const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     // den < 0: the quotient is negative exactly when num is positive.
     let negative = num.is_positive();
@@ -559,26 +553,6 @@ const fn div_round_neg(num: i64, den: i64, mode: Rounding) -> Option<i64> {
     let (Some(q), Some(r)) = (un.checked_div(ud), un.checked_rem(ud)) else {
         return None;
     };
-    round_neg(q, r, ud, negative, mode)
-}
-
-/// The rounding step of [`div_round_neg`], on the quotient `q` and the
-/// remainder `r < ud` of the magnitudes, for a quotient whose sign is
-/// `negative`. `None` for a result of `2^63`.
-///
-/// Separate from the division so that it can be proved on its own.
-#[inline(always)]
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "r < ud; q + 1 only when r != 0, so ud >= 2 and q <= 2^62"
-)]
-pub(crate) const fn round_neg(
-    q: u64,
-    r: u64,
-    ud: u64,
-    negative: bool,
-    mode: Rounding,
-) -> Option<i64> {
     // Magnitude of the rounded quotient. q <= 2^63, and q + 1 is only
     // taken when r != 0, which implies ud >= 2 and q <= 2^62.
     let mag = if r == 0 {
