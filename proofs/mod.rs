@@ -18,6 +18,7 @@ use crate::int128::{
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
+use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
 use crate::wide::U128;
@@ -2207,6 +2208,58 @@ fn wide_conversions_small() {
     };
     assert!(is_rounded_wide(a as i128 * 100, 32, mode, y.raw() as i128));
     assert!(Fx64::<5>::from_raw(a).saturating_to_dec::<2>(mode).raw() == y.raw());
+}
+
+/// Decimal text into a binary value, every text of up to four bytes and
+/// every mode: no panic and no read out of bounds, for a 32-bit and a
+/// 64-bit format; a text is refused by both or by neither, with the same
+/// error, an accepted one is at least one character long, and the two
+/// values agree, since every value of four characters fits both.
+#[kani::proof]
+#[kani::unwind(6)]
+fn fx_parse_total() {
+    let bytes: [u8; 4] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= 4);
+    let mode = any_mode();
+    if let Some(head) = bytes.get(..len) {
+        if let Ok(text) = core::str::from_utf8(head) {
+            match (Fx32::<16>::parse(text, mode), Fx64::<16>::parse(text, mode)) {
+                (Ok(narrow), Ok(wide)) => {
+                    assert!(len > 0);
+                    assert!(wide.raw() == narrow.raw() as i64);
+                }
+                (Err(narrow), Err(wide)) => assert!(narrow == wide),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+/// The fraction of a decimal text times a power of two, every fraction of
+/// three digits: the integer part of the product and the comparison of its
+/// fractional part with a half are those of the exact product
+/// `0.abc * 2^bits = abc * 2^bits / 1000`, for the 32-bit kernel with 24
+/// bits and for the 64-bit kernel with 40.
+#[kani::proof]
+#[kani::unwind(5)]
+fn scale_fraction_exact() {
+    let digits: [u8; 3] = kani::any();
+    kani::assume(digits[0] <= 9 && digits[1] <= 9 && digits[2] <= 9);
+    let text = [b'0' + digits[0], b'0' + digits[1], b'0' + digits[2]];
+    let value = digits[0] as u64 * 100 + digits[1] as u64 * 10 + digits[2] as u64;
+    let class = |rem: u64| match (rem, (2 * rem).cmp(&1000)) {
+        (0, _) => 0u8,
+        (_, core::cmp::Ordering::Less) => 1,
+        (_, core::cmp::Ordering::Equal) => 2,
+        (_, core::cmp::Ordering::Greater) => 3,
+    };
+    let exact = value << 24;
+    let (carry, quarters) = scale_fraction(&text, 24);
+    assert!(carry == exact / 1000 && quarters == class(exact % 1000));
+    let exact = value << 40;
+    let (carry, quarters) = scale_fraction_wide(&text, 40);
+    assert!(carry == (exact / 1000) as u128 && quarters == class(exact % 1000));
 }
 
 /// Parsing a `Dec64` never panics and never reads out of bounds, for every
