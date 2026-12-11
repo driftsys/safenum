@@ -745,6 +745,41 @@ macro_rules! signal {
                         prop_assert_eq!(def.decode(sent).valid().map(|x| x.raw() as i128), back);
                     }
                 }
+
+                /// The text of a signal: that of the value with the same
+                /// flags, or the word of the state placed in the field as
+                /// the standard library places a string.
+                #[test]
+                fn display(v in raw(), state in 0u8..4, w in 0usize..24, p in 0usize..4) {
+                    let x = Dec32::<$d>::from_raw(v);
+                    let (signal, word) = match state {
+                        0 => (Signal::Valid(x), None),
+                        1 => (Signal::NotAvailable, Some("not available")),
+                        2 => (Signal::Error, Some("error")),
+                        _ => (Signal::OutOfRange, Some("out of range")),
+                    };
+                    match word {
+                        None => {
+                            prop_assert_eq!(signal.to_string(), x.to_string());
+                            prop_assert_eq!(format!("{signal:w$}"), format!("{x:w$}"));
+                            prop_assert_eq!(format!("{signal:<w$}"), format!("{x:<w$}"));
+                            prop_assert_eq!(format!("{signal:*^w$}"), format!("{x:*^w$}"));
+                            prop_assert_eq!(format!("{signal:>+w$.p$}"), format!("{x:>+w$.p$}"));
+                            prop_assert_eq!(format!("{signal:0w$}"), format!("{x:0w$}"));
+                        }
+                        Some(word) => {
+                            prop_assert_eq!(signal.to_string(), word);
+                            prop_assert_eq!(format!("{signal:w$}"), format!("{word:>w$}"));
+                            prop_assert_eq!(format!("{signal:>w$}"), format!("{word:>w$}"));
+                            prop_assert_eq!(format!("{signal:<w$}"), format!("{word:<w$}"));
+                            prop_assert_eq!(format!("{signal:^w$}"), format!("{word:^w$}"));
+                            prop_assert_eq!(format!("{signal:*^w$}"), format!("{word:*^w$}"));
+                            prop_assert_eq!(format!("{signal:#<w$}"), format!("{word:#<w$}"));
+                            // The flags that do not apply to a word.
+                            prop_assert_eq!(format!("{signal:^+0w$.p$}"), format!("{word:^w$}"));
+                        }
+                    }
+                }
             }
         }
     };
