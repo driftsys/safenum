@@ -9,7 +9,7 @@ use crate::atan::angle;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
-    div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
+    div_round_wide_run_mul, interp_round, isqrt_rem, round_neg, round_pos, sat_i32, shr_round,
 };
 use crate::exp::exp2_magnitude;
 use crate::exp64;
@@ -493,6 +493,150 @@ fn div_round_spec_8() {
         // On a tie the result is the upper one: the error is never +d/2.
         Rounding::NearestTiesUp => assert!(-d <= 2 * err && 2 * err < d),
     }
+}
+
+/// The definition of each rounding mode, for a result `v` and the exact
+/// value `tq + srem / d` with `d > 0`: `tq` is the quotient truncated
+/// towards zero and `srem`, of the sign of the value and below `d` in
+/// magnitude, the remainder. `err` is `(exact - v) * d`, as `n - v * d` in
+/// `div_round_spec_8`; `v` is at most one from `tq`, so no product is needed.
+fn assert_rounded(v: i128, tq: i128, srem: i128, d: i128, mode: Rounding) {
+    let step = tq - v;
+    assert!(-1 <= step && step <= 1);
+    let err = match step {
+        -1 => srem - d,
+        0 => srem,
+        _ => srem + d,
+    };
+    let negative = srem < 0;
+    match mode {
+        Rounding::Floor => assert!(0 <= err && err < d),
+        Rounding::Ceil => assert!(-d < err && err <= 0),
+        Rounding::Trunc => {
+            assert!(-d < err && err < d);
+            assert!(err == 0 || (err < 0) == negative);
+        }
+        Rounding::NearestTiesAway => {
+            assert!(-d <= 2 * err && 2 * err <= d);
+            // On a tie the result is the one further from zero.
+            if 2 * err == d {
+                assert!(negative);
+            }
+            if 2 * err == -d {
+                assert!(!negative);
+            }
+        }
+        Rounding::NearestTiesEven => {
+            assert!(-d <= 2 * err && 2 * err <= d);
+            if 2 * err == d || 2 * err == -d {
+                assert!(v % 2 == 0);
+            }
+        }
+        // On a tie the result is the upper one: the error is never +d/2.
+        Rounding::NearestTiesUp => assert!(-d <= 2 * err && 2 * err < d),
+    }
+}
+
+/// The rounding step of `div_round` with a positive divisor meets the
+/// definition of each mode, for every truncated quotient and remainder that
+/// a division of an i64 by a positive i64 can give. The division itself is
+/// the one of the language, taken as given: `t = n / d` and `rem = n % d`
+/// satisfy `n = t * d + rem`, `|rem| < d`, `rem` of the sign of `n`, and so
+/// `|t| <= 2^62` as soon as `d >= 2`.
+#[kani::proof]
+fn div_round_pos_rounding() {
+    let (n, t, rem, d): (i64, i64, i64, i64) = (kani::any(), kani::any(), kani::any(), kani::any());
+    kani::assume(d > 0);
+    kani::assume(-d < rem && rem < d);
+    kani::assume(rem == 0 || (rem < 0) == (n < 0));
+    kani::assume(d == 1 || (-(1i64 << 62) <= t && t <= 1i64 << 62));
+    let mode = any_mode();
+    let v = round_pos(n, t, rem, d, mode);
+    assert_rounded(v as i128, t as i128, rem as i128, d as i128, mode);
+}
+
+/// The same for a negative divisor, on the quotient and remainder of the
+/// magnitudes: `q = |n| / |d|` and `r = |n| % |d|`, with `q <= 2^62` as soon
+/// as `|d| >= 2`. `None` exactly for the one quotient that leaves an i64,
+/// `2^63`.
+#[kani::proof]
+fn div_round_neg_rounding() {
+    let (q, r, ud): (u64, u64, u64) = (kani::any(), kani::any(), kani::any());
+    let negative: bool = kani::any();
+    kani::assume(1 <= ud && ud <= 1 << 63);
+    kani::assume(r < ud);
+    kani::assume(q <= 1 << 63);
+    kani::assume(ud == 1 || q <= 1 << 62);
+    // A zero quotient with no remainder has no sign.
+    let mode = any_mode();
+    let (tq, srem) = if negative {
+        (-(q as i128), -(r as i128))
+    } else {
+        (q as i128, r as i128)
+    };
+    match round_neg(q, r, ud, negative, mode) {
+        Some(v) => assert_rounded(v as i128, tq, srem, ud as i128, mode),
+        None => assert!(!negative && q == 1 << 63 && r == 0),
+    }
+}
+
+/// The quotient of two Fx32<24>, every pair of i32 operands and every mode:
+/// it is `div_round` of the dividend scaled by `2^24`, exactly, by the
+/// divisor; `None` in the checked form exactly when that leaves an i32, the
+/// nearest bound in the saturating form. With `div_round_pos_rounding` and
+/// `div_round_neg_rounding` this is the exact quotient rounded per mode.
+#[kani::proof]
+fn fx24_div_value() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(b != 0);
+    let mode = any_mode();
+    // |a| * 2^24 <= 2^55: exact, and never i64::MIN.
+    let want = div_round((a as i64) << 24, b as i64, mode).unwrap();
+    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
+    let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
+    let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
+    assert!(checked == if fits { Some(want) } else { None });
+    let sat = x.saturating_div(y, mode).map(|q| q.raw());
+    assert!(sat == Some(sat_i32(want)));
+}
+
+/// The same for two Dec32<2>: `div_round` of the dividend scaled by `10^2`.
+#[kani::proof]
+fn dec2_div_value() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(b != 0);
+    let mode = any_mode();
+    // |a| * 100 < 2^38: exact.
+    let want = div_round(a as i64 * 100, b as i64, mode).unwrap();
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+    let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
+    let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
+    assert!(checked == if fits { Some(want) } else { None });
+    let sat = x.saturating_div(y, mode).map(|q| q.raw());
+    assert!(sat == Some(sat_i32(want)));
+}
+
+/// The reciprocal, every non-zero i32 raw value and every mode: `div_round`
+/// of the square of the scale, `2^48` for Fx32<24> and `10^4` for Dec32<2>,
+/// by the raw value; `None` exactly when that leaves an i32.
+#[kani::proof]
+fn recip_value() {
+    let raw: i32 = kani::any();
+    kani::assume(raw != 0);
+    let mode = any_mode();
+    let fit = |want: i64| {
+        if i32::MIN as i64 <= want && want <= i32::MAX as i64 {
+            Some(want)
+        } else {
+            None
+        }
+    };
+    let want = div_round(1i64 << 48, raw as i64, mode).unwrap();
+    let got = Fx32::<24>::from_raw(raw).checked_recip(mode);
+    assert!(got.map(|r| r.raw() as i64) == fit(want));
+    let want = div_round(10_000, raw as i64, mode).unwrap();
+    let got = Dec32::<2>::from_raw(raw).checked_recip(mode);
+    assert!(got.map(|r| r.raw() as i64) == fit(want));
 }
 
 /// The shift-based kernel is `div_round` by a power of two, for every i64
@@ -1619,6 +1763,23 @@ fn signal_padding_total() {
 fn signal_encode_total() {
     let raw = any_linear::<2>().encode(Dec32::from_raw(kani::any()), any_mode());
     assert!(-(1i64 << 32) < raw && raw < (1i64 << 32));
+}
+
+/// Encoding is `div_round` of `value - offset`, exact in an i64, by the
+/// factor: every i32 value, every coding of Dec32<2> and every mode. With
+/// the two rounding harnesses of `div_round` this is the exact quotient
+/// rounded per mode.
+#[kani::proof]
+fn signal_encode_value() {
+    let coding = any_linear::<2>();
+    let value: i32 = kani::any();
+    let mode = any_mode();
+    let want = div_round(
+        value as i64 - coding.offset().raw() as i64,
+        coding.factor().raw() as i64,
+        mode,
+    );
+    assert!(Some(coding.encode(Dec32::from_raw(value), mode)) == want);
 }
 
 /// Encoding is the rounded division of `value - offset` by the factor,
