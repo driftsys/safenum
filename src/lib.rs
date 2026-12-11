@@ -74,6 +74,7 @@ mod debug;
 mod dec;
 mod dec64;
 mod exp;
+mod exp64;
 mod filter;
 // Kani always builds the conversions, so that its harness list does not
 // depend on a feature flag (`just kani-shard`).
@@ -83,6 +84,7 @@ mod fx;
 mod fx64;
 mod int128;
 mod log;
+mod log64;
 mod pow;
 mod rounding;
 mod signal;

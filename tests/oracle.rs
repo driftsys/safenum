@@ -4,8 +4,9 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
-    exp_window, log_eta,
+    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
+    check_pow, check_powi, check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta,
+    log_eta_wide,
 };
 use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
@@ -1951,6 +1952,251 @@ roundtrip64!(roundtrip64_9_30, 9u32, 30u32, false);
 roundtrip64!(roundtrip64_18_62, 18u32, 62u32, true);
 roundtrip64!(roundtrip64_18_60, 18u32, 60u32, false);
 roundtrip64!(roundtrip64_0_0, 0u32, 0u32, true);
+
+/// Arguments of a 64-bit exponential: any raw value, and values in the
+/// window where the result is neither zero nor out of range.
+fn exp_arg64(base: Base, den: u64) -> impl Strategy<Value = i64> {
+    let (lo, hi) = exp_window_wide(base, den);
+    prop_oneof![3 => lo..=hi, 1 => raw64(), 1 => -5000i64..5000]
+}
+
+macro_rules! exp64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_exp(r in exp_arg64(Base::E, FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_exp(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::E, r, FX);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_exp2(r in exp_arg64(Base::Two, FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_exp2(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::Two, r, FX);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_exp10(r in exp_arg64(Base::Ten, FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_exp10(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::Ten, r, FX);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp(r in exp_arg64(Base::E, DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_exp(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::E, r, DEC);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp2(r in exp_arg64(Base::Two, DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_exp2(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::Two, r, DEC);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_exp10(r in exp_arg64(Base::Ten, DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_exp10(m).map(|x| x.raw());
+                    let y = exp_ref_wide(Base::Ten, r, DEC);
+                    prop_assert_eq!(check_exp_wide(got, &y, m), Ok(()));
+                }
+            }
+        }
+    };
+}
+/// An exponent that fits 32 bits: any, or one near the arguments whose
+/// exponential is in the range of the 32-bit format.
+fn narrow_exp_arg(den: u64) -> impl Strategy<Value = i32> {
+    let span = (24 * den as i64).min(i32::MAX as i64) as i32;
+    prop_oneof![raw(), -span..=span, -70_000i32..70_000]
+}
+
+/// A value that fits 32 bits, through both widths. The functions are
+/// faithful, not correctly rounded, so the two results are not always the
+/// same integer: both are faithful to the same true value, so they are at
+/// most one step apart (the 64-bit one has the smaller allowance). Where the
+/// 32-bit result leaves its range, at either end, the 64-bit one is at that
+/// end or beyond.
+macro_rules! explog64_narrow {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            fn same(n: Option<i32>, w: Option<i64>) -> Result<(), String> {
+                match (n, w) {
+                    (Some(n), Some(w)) if (w - n as i64).abs() <= 1 => Ok(()),
+                    (None, Some(w)) if w >= i32::MAX as i64 - 1 || w <= i32::MIN as i64 + 1 => Ok(()),
+                    (None, None) => Ok(()),
+                    _ => Err(format!("32 bits: {n:?}, 64 bits: {w:?}")),
+                }
+            }
+            proptest! {
+                #[test]
+                fn fx(r in narrow_exp_arg(1 << $f), p in raw(), m in mode()) {
+                    let (n, w) = (Fx32::<$f>::from_raw(r), Fx64::<$f>::from_raw(r as i64));
+                    let raw = |x: Fx32<$f>| x.raw();
+                    let wide = |x: Fx64<$f>| x.raw();
+                    prop_assert_eq!(same(n.checked_exp(m).map(raw), w.checked_exp(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp2(m).map(raw), w.checked_exp2(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp10(m).map(raw), w.checked_exp10(m).map(wide)), Ok(()));
+                    for r in [r, p] {
+                        let (n, w) = (Fx32::<$f>::from_raw(r), Fx64::<$f>::from_raw(r as i64));
+                        prop_assert_eq!(same(n.checked_ln(m).map(raw), w.checked_ln(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log2(m).map(raw), w.checked_log2(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log10(m).map(raw), w.checked_log10(m).map(wide)), Ok(()));
+                    }
+                }
+
+                #[test]
+                fn dec(r in narrow_exp_arg(10u64.pow($d)), p in raw(), m in mode()) {
+                    let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                    let raw = |x: Dec32<$d>| x.raw();
+                    let wide = |x: Dec64<$d>| x.raw();
+                    prop_assert_eq!(same(n.checked_exp(m).map(raw), w.checked_exp(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp2(m).map(raw), w.checked_exp2(m).map(wide)), Ok(()));
+                    prop_assert_eq!(same(n.checked_exp10(m).map(raw), w.checked_exp10(m).map(wide)), Ok(()));
+                    for r in [r, p] {
+                        let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                        prop_assert_eq!(same(n.checked_ln(m).map(raw), w.checked_ln(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log2(m).map(raw), w.checked_log2(m).map(wide)), Ok(()));
+                        prop_assert_eq!(same(n.checked_log10(m).map(raw), w.checked_log10(m).map(wide)), Ok(()));
+                    }
+                }
+            }
+        }
+    };
+}
+explog64_narrow!(explog64_narrow_dec2_fx24, 2, 24);
+explog64_narrow!(explog64_narrow_dec0_fx0, 0, 0);
+explog64_narrow!(explog64_narrow_dec9_fx30, 9, 30);
+explog64_narrow!(explog64_narrow_dec4_fx16, 4, 16);
+exp64!(exp64_dec2_fx24, 2, 24);
+exp64!(exp64_dec0_fx0, 0, 0);
+exp64!(exp64_dec18_fx62, 18, 62);
+exp64!(exp64_dec9_fx32, 9, 32);
+exp64!(exp64_dec1_fx1, 1, 1);
+exp64!(exp64_dec12_fx48, 12, 48);
+
+/// Arguments of a 64-bit logarithm: any positive raw value, small ones,
+/// ones of 32 bits, and ones around the value 1 of the format.
+fn log_arg64(den: u64) -> impl Strategy<Value = i64> {
+    let one = den as i64;
+    let span = (one / 16).max(40);
+    prop_oneof![
+        3 => 1..=i64::MAX,
+        1 => 1..=70_000i64,
+        1 => 1..=i32::MAX as i64,
+        1 => (one - span).max(1)..=one.saturating_add(span),
+        1 => (0u32..63, -3i64..=3).prop_map(|(k, o)| ((1i64 << k) + o).max(1)),
+        1 => (0u32..19, -3i64..=3).prop_map(|(k, o)| (10i64.pow(k) + o).max(1)),
+    ]
+}
+
+macro_rules! log64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            fn check(
+                got: Option<i64>,
+                base: Base,
+                r: i64,
+                den: u64,
+                m: Rounding,
+            ) -> Result<(), String> {
+                let (neg, y) = log_ref(base, r as u64, den, den);
+                check_faithful_wide(got, neg, &y, m, &log_eta_wide(den))
+            }
+            proptest! {
+                #[test]
+                fn fx_ln(r in log_arg64(FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_ln(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::E, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_log2(r in log_arg64(FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_log2(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Two, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn fx_log10(r in log_arg64(FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_log10(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Ten, r, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_ln(r in log_arg64(DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_ln(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::E, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_log2(r in log_arg64(DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_log2(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Two, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_log10(r in log_arg64(DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_log10(m).map(|x| x.raw());
+                    prop_assert_eq!(check(got, Base::Ten, r, DEC, m), Ok(()));
+                }
+
+                #[test]
+                fn non_positive(r in i64::MIN..=0, m in mode()) {
+                    prop_assert_eq!(Fx64::<$f>::from_raw(r).checked_ln(m), None);
+                    prop_assert_eq!(Fx64::<$f>::from_raw(r).checked_log2(m), None);
+                    prop_assert_eq!(Fx64::<$f>::from_raw(r).checked_log10(m), None);
+                    prop_assert_eq!(Dec64::<$d>::from_raw(r).checked_ln(m), None);
+                    prop_assert_eq!(Dec64::<$d>::from_raw(r).checked_log2(m), None);
+                    prop_assert_eq!(Dec64::<$d>::from_raw(r).checked_log10(m), None);
+                }
+            }
+        }
+    };
+}
+log64!(log64_dec2_fx24, 2, 24);
+log64!(log64_dec0_fx0, 0, 0);
+log64!(log64_dec18_fx62, 18, 62);
+log64!(log64_dec9_fx32, 9, 32);
+log64!(log64_dec1_fx1, 1, 1);
+log64!(log64_dec15_fx56, 15, 56);
+
+/// Where both widths hold the argument and the result, the 64-bit function
+/// returns a value the 32-bit one could have returned: they agree whenever
+/// the true result is further from a rounding boundary than the bound of
+/// the 32-bit function, and the 64-bit one meets the tighter bound.
+mod exp_log_64_agrees_with_the_contract_of_32 {
+    use super::*;
+    proptest! {
+        #[test]
+        fn exp(r in -(40i64 << 16)..(10 << 16), m in mode()) {
+            let wide = Fx64::<16>::from_raw(r).checked_exp(m).map(|x| x.raw());
+            let y = exp_ref(Base::E, r, 1 << 16, 1 << 16);
+            if let Some(v) = wide.and_then(|v| i32::try_from(v).ok()) {
+                prop_assert_eq!(check_faithful(Some(v), &y, m), Ok(()));
+            }
+        }
+
+        #[test]
+        fn ln(r in 1..=i32::MAX as i64, m in mode()) {
+            let wide = Dec64::<4>::from_raw(r).checked_ln(m).map(|x| x.raw());
+            let (neg, y) = log_ref(Base::E, r as u64, 10_000, 10_000);
+            let v = wide.and_then(|v| i32::try_from(v).ok());
+            prop_assert_eq!(check_faithful_signed(v, neg, &y, m, &log_eta(10_000)), Ok(()));
+        }
+    }
+}
 
 /// Does the rounded root of `n` leave the `i64` range? The root is at least
 /// `2^63` after rounding: from `2^126` on when rounded down, above
