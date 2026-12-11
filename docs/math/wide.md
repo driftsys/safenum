@@ -121,6 +121,167 @@ mention the width. With 62 bits the condition can be met up to \\( D = 18 \\)
 \\) to just below \\( 2 \\). The mirror statement, from binary to decimal and
 back, holds in the same way under the conditions of that chapter.
 
+## Two formats into a third
+
+`checked_mul_to` and `checked_div_to`, with their `saturating_` forms, take two
+operands of different formats and give the result in a third, as for the 32-bit
+types.
+
+**W5 (mixed formats, rounded once).** With \\( S_a \\), \\( S_b \\) and \\( S_o
+\\) the scales of the two operands and of the result,
+
+\\[ a \times b \mapsto \rho\left(\frac{r_a r_b S_o}{S_a S_b}\right), \qquad a /
+b \mapsto \rho\left(\frac{r_a S_o S_b}{r_b S_a}\right). \\]
+
+The three scales are powers of the same base, so their ratio is one power \\(
+B^e \\) of two or of ten, which multiplies the numerator when \\( e \ge 0 \\)
+and the denominator otherwise. The result is the exact product or quotient
+rounded once, whatever the three formats: within one step in a directed mode,
+half a step in a nearest mode. There are four cases.
+
+- _A product scaled up_ (\\( e \ge 0 \\)) is exact. If \\( r_a r_b \\) already
+  leaves the `i64` range, so does its multiple; otherwise the multiple is at
+  most \\( 2^{63} \cdot 2^{62} \\) or \\( 2^{63} \cdot 10^{18} \\), an exact
+  `i128`, and is checked against the range.
+- _A product scaled down_ divides \\( r_a r_b \\), at most \\( 2^{126} \\), by
+  \\( 2^k \\) with \\( k \le 124 \\) (the shift of W1) or by \\( 10^k \\) with
+  \\( k \le 36 \\). Up to \\( 10^{18} \\) that is the division of W2. Beyond,
+  the divisor does not fit 64 bits, and the quotient is taken in two divisions
+  (W6).
+- _A quotient scaled up_ has the numerator \\( r_a B^e \\), with \\( B^e \\) up
+  to \\( 2^{124} \\) or \\( 10^{36} \\). It can leave 127 bits. When \\( \lvert
+  r_a \rvert B^e \ge 2^{127} \\), the quotient by \\( \lvert r_b \rvert \le
+  2^{63} \\) is at least \\( 2^{64} \\) in magnitude: out of range in every
+  mode, so the result is `None`, or the end of the range on the side of the
+  sign, without a division. Otherwise the numerator is an exact `i128` and the
+  division is that of W2.
+- _A quotient scaled down_ divides \\( r_a \\) by \\( \lvert r_b \rvert B^k \\),
+  up to \\( 2^{63} \cdot 2^{62} \\) or \\( 2^{63} \cdot 10^{18} \\): again a
+  divisor beyond 64 bits, and two divisions (W6). The result is at most \\(
+  \lvert r_a \rvert / 2 \\) in magnitude, so it always fits.
+
+**W6 (a quotient in two divisions).** Let \\( n \ge 0 \\) and \\( d_1, d_2 \gt 0
+\\) be integers. Divide twice:
+
+\\[ n = q_1 d_1 + t_1, \quad 0 \le t_1 \lt d_1, \qquad q_1 = q d_2 + t_2, \quad
+0 \le t_2 \lt d_2. \\]
+
+Then \\( q \\) is the floor of \\( n / (d_1 d_2) \\), and the remainder of that
+division is \\( t = t_2 d_1 + t_1 \\).
+
+_Proof._ Substituting, \\( n = q d_1 d_2 + t_2 d_1 + t_1 \\), and \\( 0 \le t_2
+d_1 + t_1 \le (d_2 - 1) d_1 + d_1 - 1 = d_1 d_2 - 1 \\). The quotient and the
+remainder of a Euclidean division are unique. ∎
+
+So a division by a 128-bit divisor that is a product of two 64-bit ones costs
+two 64-bit divisors and no 128-bit one. The pair \\( (q, t) \\) is then rounded
+against \\( d = d_1 d_2 \\) by the rule of W1, read on the magnitude \\( n \\)
+of a value whose sign is known: the candidates are \\( q \\) and \\( q + 1 \\)
+in magnitude; when \\( t \ne 0 \\), `Floor` takes \\( q + 1 \\) for a negative
+value, `Ceil` for a positive one, `Trunc` never; a nearest mode compares \\( t
+\\) with \\( d - t \\), and on a tie `NearestTiesAway` takes \\( q + 1 \\),
+`NearestTiesEven` takes it when \\( q \\) is odd, `NearestTiesUp` for a positive
+value. This is W1 for a positive value. For a negative one, \\( -(q + t / d) \\)
+has the floor \\( -(q + 1) \\) and the ceiling \\( -q \\) when \\( t \ne 0 \\),
+its distance to \\( -q \\) is \\( t / d \\), and of the two only one is even.
+
+The three uses, with the bounds that keep every intermediate value in 128 bits:
+
+| Operation              | \\( d_1 \\)                               | \\( d_2 \\)                                    | \\( t \lt d_1 d_2 \le \\)   |
+| ---------------------- | ----------------------------------------- | ---------------------------------------------- | --------------------------- |
+| `Dec64` product, down  | \\( 10^{18} \\), by a prepared multiplier | \\( 10^{k-18} \le 10^{18} \\), in the same way | \\( 10^{36} \lt 2^{120} \\) |
+| `Fx64` quotient, down  | \\( \lvert r_b \rvert \le 2^{63} \\)      | \\( 2^k \le 2^{62} \\), a shift and a mask     | \\( 2^{125} \\)             |
+| `Dec64` quotient, down | \\( \lvert r_b \rvert \le 2^{63} \\)      | \\( 10^k \le 10^{18} \\), by a multiplier      | \\( 2^{123} \\)             |
+
+In the two quotients the dividend \\( \lvert r_a \rvert \\) has 64 bits, so the
+first division is a 64-bit one.
+
+```rust
+use safenum::{Dec64, Fx64, Rounding};
+
+// Metres with three digits by seconds with six, into a speed with nine.
+let distance: Dec64<3> = "300000012.345".parse().unwrap();
+let time: Dec64<6> = "86400.000000".parse().unwrap();
+let speed: Dec64<9> = distance
+    .checked_div_to(time, Rounding::NearestTiesEven)
+    .unwrap();
+assert_eq!(speed.to_string(), "3472.222365104");
+
+// Two factors with eighteen digits into an integer: the step is 10^36.
+let a: Dec64<18> = "1.5".parse().unwrap();
+let p: Dec64<0> = a.checked_mul_to(a, Rounding::Floor).unwrap(); // 2.25
+assert_eq!(p.to_string(), "2");
+
+// 40 fractional bits by 20, into 32.
+let x = Fx64::<40>::from_raw(3 << 39); // 1.5
+let y = Fx64::<20>::from_raw(5 << 18); // 1.25
+let z: Fx64<32> = x.checked_mul_to(y, Rounding::Floor).unwrap();
+assert_eq!(z, Fx64::from_raw(15 << 29)); // 1.875
+```
+
+## Square root, reciprocal and hypotenuse
+
+The three algebraic functions of the [precision contract](functions.md) are
+correctly rounded on 64 bits as on 32: the result is the true value rounded
+once. Their pages, [the square root](sqrt.md) and
+[the reciprocal and the hypotenuse](recip-hypot.md), hold with the widths below.
+
+**W7 (square root).** For \\( x \ge 0 \\) with raw integer \\( a \\), the raw
+integer of the root is \\( \operatorname{round}_m(\sqrt{N}) \\) with \\( N = a S
+\\). Here \\( N \lt 2^{63} \cdot 2^{62} = 2^{125} \\) in binary and \\( N \lt
+2^{63} \cdot 10^{18} \lt 2^{123} \\) in decimal, an exact `u128`, and
+
+\\[ \sqrt{N} \lt 2^{62.5}, \qquad \lceil 2^{62.5} \rceil = 6521908912666391107
+\le 2^{63} - 1, \\]
+
+so the root, even rounded up, is a valid raw integer: the only failure is a
+negative input. The rounding is read on \\( q = \lfloor \sqrt{N} \rfloor \\) and
+\\( \rho = N - q^2 \\) exactly as on 32 bits (exact when \\( \rho = 0 \\), above
+the midpoint when \\( \rho \gt q \\), never a tie), and the three consequences
+hold: squares come back exactly, the function is monotonic, directed results
+bracket the root.
+
+The kernel is the digit-by-digit loop of [the square root](sqrt.md) on twice the
+width: one binary digit of \\( q \\) at a time from bit 63 down to bit 0, with
+\\( \mathit{rem} = N - Q^2 \\) and \\( \mathit{res} = Q \cdot 2^{k+1} \\) before
+bit \\( k \\) is decided. Its invariant and its proof do not mention the width.
+Since \\( Q \lt 2^{64} \\) is a multiple of \\( 2^{k+1} \\), \\( \mathit{res}
+\le 2^{126} \\) and the sum \\( \mathit{res} + 2^{2k} \\) fits 128 bits for
+every 128-bit \\( N \\). It runs 64 iterations whatever the input, each of
+additions, a comparison and shifts on 128-bit integers, without a multiplication
+or a division.
+
+**W8 (reciprocal).** The raw integer of \\( 1 / x \\) is \\( \rho(S^2 / a) \\).
+The numerator is a constant of the format, \\( S^2 \le 2^{124} \\) in binary and
+\\( S^2 \le 10^{36} \lt 2^{120} \\) in decimal, and the divisor \\( \lvert a
+\rvert \le 2^{63} \\): the division of W2, with the sign carried by the
+numerator. `None` for zero and for a result out of range; whether a reciprocal
+fits does not depend on the mode, as on 32 bits.
+
+**W9 (hypotenuse).** The raw integer is \\( \operatorname{round}_m(\sqrt{a^2 +
+b^2}) \\): the scale cancels. Each square is at most \\( 2^{126} \\), so the sum
+is at most \\( 2^{127} \\) and fits an unsigned 128-bit integer, and its root is
+at most \\( 2^{63.5} \\). `None` is returned when the rounded root exceeds \\(
+2^{63} - 1 \\); the check is on the rounded result, so a length just above the
+largest value succeeds with `Floor` and fails with `Ceil`.
+
+```rust
+use safenum::{Dec64, Fx64, Rounding};
+
+let two: Dec64<12> = "2".parse().unwrap();
+let lo = two.checked_sqrt(Rounding::Floor).unwrap();
+let hi = two.checked_sqrt(Rounding::Ceil).unwrap();
+assert_eq!(lo.to_string(), "1.414213562373");
+assert_eq!(hi.to_string(), "1.414213562374");
+
+let three: Dec64<12> = "3".parse().unwrap();
+let third = three.checked_recip(Rounding::Ceil).unwrap();
+assert_eq!(third.to_string(), "0.333333333334");
+
+let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+assert_eq!(q(3).checked_hypot(q(4), Rounding::NearestTiesEven), Some(q(5)));
+```
+
 ## Between 32 and 64 bits
 
 `to_dec64` and `to_fx64` widen a 32-bit value to the 64-bit type with the same
@@ -134,18 +295,22 @@ width.
 
 ## Limits
 
-- The sine, the cosine and the arctangent exist on 64 bits, with their own
-  kernels and bounds: [The 64-bit sine and cosine](wide-trig.md) and
-  [The 64-bit arctangent](wide-atan.md). The other mathematical functions
-  (square root, exponentials, logarithms, powers, interpolation) exist for the
-  32-bit types only. Narrow a value, compute, and widen the result, when its
+- The exponentials, the logarithms, the sine, the cosine and the arctangent
+  exist on 64 bits, with their own kernels and bounds:
+  [The 64-bit exponentials](wide-exp.md), [The 64-bit logarithms](wide-log.md),
+  [The 64-bit sine and cosine](wide-trig.md) and
+  [The 64-bit arctangent](wide-atan.md). The powers and interpolation exist for
+  the 32-bit types only. Narrow a value, compute, and widen the result, when its
   range allows.
-- There is no mixed-format product or quotient (`checked_mul_to`) on 64 bits:
-  rescale an operand first. There is no reciprocal, and no decimal text of a
-  binary value (`display`): convert to a `Dec64` and print that.
-- A 128-bit division is a library routine on most processors, markedly slower
-  than a 64-bit one. It is used by `Dec64` products (division by the constant
-  \\( 10^D \\)), by both quotients and by the conversion to binary. `Fx64`
+- There is no decimal text of a binary value (`display`): convert to a `Dec64`
+  and print that.
+- The square root and the hypotenuse run 64 iterations on 128-bit integers. On a
+  32-bit processor that is about five times the cost of the 32-bit function
+  ([What an operation costs](../guide/cost.md)).
+- A division of 128 bits is done with a reciprocal of the divisor, by
+  multiplications ([Rounded division](division.md)): prepared at compile time
+  for the constant \\( 10^D \\) of the `Dec64` products and of the conversion to
+  binary, computed at run time for the quotients and the reciprocal. `Fx64`
   products and the conversion to decimal shift instead.
 - The 32-bit types keep their promise of 64-bit intermediates; the wider
   integers are used by the 64-bit types only.

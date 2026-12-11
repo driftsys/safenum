@@ -194,7 +194,24 @@ macro_rules! dec64 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_mul_to::<$d, 0>(b, m));
+        bb(a.checked_mul_to::<$d, 18>(b, m));
+        bb(a.saturating_mul_to::<$d, 0>(b, m));
+        bb(a.saturating_mul_to::<$d, 18>(b, m));
+        bb(a.checked_div_to::<$d, 0>(b, m));
+        bb(a.checked_div_to::<$d, 18>(b, m));
+        bb(a.saturating_div_to::<$d, 0>(b, m));
+        bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
     })*};
 }
 
@@ -225,6 +242,23 @@ macro_rules! fx64 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_exp(m));
+        bb(a.checked_exp2(m));
+        bb(a.checked_exp10(m));
+        bb(a.checked_ln(m));
+        bb(a.checked_log2(m));
+        bb(a.checked_log10(m));
+        bb(a.checked_sqrt(m));
+        bb(a.checked_recip(m));
+        bb(a.checked_hypot(b, m));
+        bb(a.checked_mul_to::<$f, 0>(b, m));
+        bb(a.checked_mul_to::<$f, 62>(b, m));
+        bb(a.saturating_mul_to::<$f, 0>(b, m));
+        bb(a.saturating_mul_to::<$f, 62>(b, m));
+        bb(a.checked_div_to::<$f, 0>(b, m));
+        bb(a.checked_div_to::<$f, 62>(b, m));
+        bb(a.saturating_div_to::<$f, 0>(b, m));
+        bb(a.saturating_div_to::<$f, 62>(b, m));
     })*};
 }
 
@@ -238,6 +272,28 @@ pub extern "C" fn _start() -> ! {
     fx32!(0, 24, 30);
     dec64!(0, 4, 18);
     fx64!(0, 32, 62);
+    // The ends of the three formats of a product and of a quotient: the
+    // widest scaling down (a product in two divisions for the decimal, a
+    // quotient by a divisor beyond 64 bits) and the widest scaling up.
+    {
+        let m = mode();
+        let (a, b) = (Dec64::<18>::from_raw(bb(1)), Dec64::<18>::from_raw(bb(2)));
+        let int = Dec64::<0>::from_raw(bb(3));
+        bb(a.checked_mul_to::<18, 17>(b, m));
+        bb(a.saturating_mul_to::<18, 0>(b, m));
+        bb(a.checked_div_to::<0, 0>(int, m));
+        bb(a.saturating_div_to::<0, 0>(int, m));
+        bb(int.checked_div_to::<18, 18>(a, m));
+        bb(int.saturating_div_to::<18, 18>(a, m));
+        let (a, b) = (Fx64::<62>::from_raw(bb(1)), Fx64::<62>::from_raw(bb(2)));
+        let int = Fx64::<0>::from_raw(bb(3));
+        bb(a.checked_mul_to::<62, 0>(b, m));
+        bb(a.saturating_mul_to::<62, 0>(b, m));
+        bb(a.checked_div_to::<0, 0>(int, m));
+        bb(a.saturating_div_to::<0, 0>(int, m));
+        bb(int.checked_div_to::<62, 62>(a, m));
+        bb(int.saturating_div_to::<62, 62>(a, m));
+    }
     // Narrowing keeps the format, so it exists only where the 32-bit type does.
     bb(Dec64::<0>::from_raw(bb(1)).checked_to_dec32());
     bb(Dec64::<9>::from_raw(bb(1)).checked_to_dec32());
@@ -275,6 +331,31 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // Text into a byte buffer, of a length the compiler cannot know.
+    let mut text = [0u8; 24];
+    if let Some(buf) = text.get_mut(..bb(8usize)) {
+        bb(Dec32::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec32::<9>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<0>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(Dec64::<18>::from_raw(bb(1))
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        let shown = Fx32::<24>::from_raw(bb(1));
+        bb(shown
+            .display::<0>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+        bb(shown
+            .display::<9>(mode())
+            .checked_text(buf)
+            .map(<[u8]>::len));
+    }
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 

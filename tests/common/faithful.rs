@@ -490,9 +490,94 @@ pub fn check_atan2(
     check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
 }
 
+/// The bound of the 64-bit sine and cosine in a format of scale `den`:
+/// `2^-108` of the scale, and `2^-61` of a step.
+pub fn trig_eta_wide(den: u64) -> Big {
+    Big::real(den).shr(108).add(&pow2(61))
+}
+
+/// [`check_trig`] for the 64-bit types: the same contract, with the bound
+/// [`trig_eta_wide`].
+pub fn check_trig_wide(
+    got: i64,
+    raw: i64,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    if raw == 0 {
+        let want = if cosine { den as i64 } else { 0 };
+        return if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got}, expected exactly {want}"))
+        };
+    }
+    if got.unsigned_abs() > den {
+        return Err(format!("{got} is above one"));
+    }
+    if !cosine && got.unsigned_abs() > raw.unsigned_abs() {
+        return Err(format!("{got} is above the argument"));
+    }
+    let (negative, y) = sin_cos_ref(raw, den, den, cosine);
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+}
+
+/// The bound of the 64-bit arctangent in a format of scale `den`: `2^-122`
+/// of the scale, and `2^-61` of a step.
+pub fn atan_eta_wide(den: u64) -> Big {
+    Big::real(den).shr(122).add(&pow2(61))
+}
+
+/// [`check_atan2`] for the 64-bit types: the same contract, with the bound
+/// [`atan_eta_wide`].
+pub fn check_atan2_wide(
+    got: Option<i64>,
+    y: i64,
+    x: i64,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    if y == 0 && x == 0 {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for the origin"))
+        };
+    }
+    if y == 0 && x > 0 {
+        return if got == Some(0) {
+            Ok(())
+        } else {
+            Err(format!("{got:?}, expected exactly 0"))
+        };
+    }
+    let (negative, v) = atan2_ref_wide(y, x, den);
+    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
+        return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
+    check_faithful_wide(got, negative, &v, mode, &atan_eta_wide(den))
+}
+
 /// Allowance for the error of the reference on a result of the 64-bit
 /// types, which is below 2^64: far below their `eta`.
 const SLACK_WIDE_LOG2: u32 = 120;
+
+/// The error bound of a 64-bit exponential whose true result is `y` steps:
+/// the smaller of `2^-34` and `2^-97 y`.
+pub fn exp_eta_wide(y: &Big) -> Big {
+    let (a, b) = (pow2(34), y.shr(97));
+    if le(&a, &b) { a } else { b }
+}
+
+/// The error bound of a 64-bit logarithm whose result has `scale` steps
+/// per unit: `2^-99 * scale` of a step, which is at most `2^-37`.
+pub fn log_eta_wide(scale: u64) -> Big {
+    Big::real(scale).shr(99)
+}
 
 /// [`check_faithful_signed`] for a result of the 64-bit types: the same
 /// contract, with `None` only when a result allowed by the bounds is
@@ -569,74 +654,46 @@ pub fn check_faithful_wide(
     }
 }
 
-/// The bound of the 64-bit sine and cosine in a format of scale `den`:
-/// `2^-108` of the scale, and `2^-61` of a step.
-pub fn trig_eta_wide(den: u64) -> Big {
-    Big::real(den).shr(108).add(&pow2(61))
-}
-
-/// [`check_trig`] for the 64-bit types: the same contract, with the bound
-/// [`trig_eta_wide`].
-pub fn check_trig_wide(
-    got: i64,
-    raw: i64,
-    den: u64,
-    cosine: bool,
-    mode: Rounding,
-) -> Result<(), String> {
-    if raw == 0 {
-        let want = if cosine { den as i64 } else { 0 };
-        return if got == want {
+/// Does `got` honour the contract of a 64-bit exponential whose true
+/// result is `y` steps, as the reference gives it? A result the reference
+/// clamped to zero, or one below 2^-70 of a step, is positive and far
+/// below half a step: zero, or one step under `Ceil`.
+pub fn check_exp_wide(got: Option<i64>, y: &Big, mode: Rounding) -> Result<(), String> {
+    if le(y, &pow2(70)) {
+        let want = (mode == Rounding::Ceil) as i64;
+        return if got == Some(want) {
             Ok(())
         } else {
-            Err(format!("{got}, expected exactly {want}"))
+            Err(format!("{got:?} for a tiny result, expected {want}"))
         };
     }
-    if got.unsigned_abs() > den {
-        return Err(format!("{got} is above one"));
-    }
-    if !cosine && got.unsigned_abs() > raw.unsigned_abs() {
-        return Err(format!("{got} is above the argument"));
-    }
-    let (negative, y) = sin_cos_ref(raw, den, den, cosine);
-    if got != 0 && (got < 0) != negative {
-        return Err(format!("{got} has the sign opposite to the true result"));
-    }
-    check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+    check_faithful_wide(got, false, y, mode, &exp_eta_wide(y))
 }
 
-/// The bound of the 64-bit arctangent in a format of scale `den`: `2^-122`
-/// of the scale, and `2^-61` of a step.
-pub fn atan_eta_wide(den: u64) -> Big {
-    Big::real(den).shr(122).add(&pow2(61))
+/// [`exp_window`] for the 64-bit types: the raw arguments `raw / den` for
+/// which `base^x * den` is neither rounded to zero nor out of range, with
+/// a margin on both sides.
+pub fn exp_window_wide(base: super::big::Base, den: u64) -> (i64, i64) {
+    let log2_base = match base {
+        super::big::Base::Two => 1.0,
+        super::big::Base::E => std::f64::consts::LOG2_E,
+        super::big::Base::Ten => std::f64::consts::LOG2_10,
+    };
+    let bits = (den as f64).log2();
+    let lo = -(bits + 4.0) / log2_base * den as f64;
+    let hi = (64.0 - bits) / log2_base * den as f64;
+    // A float to integer cast saturates.
+    (lo as i64, hi as i64)
 }
 
-/// [`check_atan2`] for the 64-bit types: the same contract, with the bound
-/// [`atan_eta_wide`].
-pub fn check_atan2_wide(
-    got: Option<i64>,
-    y: i64,
-    x: i64,
-    den: u64,
-    mode: Rounding,
-) -> Result<(), String> {
-    if y == 0 && x == 0 {
-        return if got.is_none() {
-            Ok(())
-        } else {
-            Err(format!("{got:?} for the origin"))
-        };
-    }
-    if y == 0 && x > 0 {
-        return if got == Some(0) {
-            Ok(())
-        } else {
-            Err(format!("{got:?}, expected exactly 0"))
-        };
-    }
-    let (negative, v) = atan2_ref_wide(y, x, den);
-    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
-        return Err(format!("{got:?} has the sign opposite to the ordinate"));
-    }
-    check_faithful_wide(got, negative, &v, mode, &atan_eta_wide(den))
+/// The reference of a 64-bit exponential, `base^(raw / den) * den`, for any
+/// raw argument. An argument far outside [`exp_window_wide`] is brought
+/// back to eight units above it or eighty below: the result is still far
+/// above 2^66, or far below 2^-70 of a step, which is all the checker reads
+/// there, and the reference is spared an exponent it was not written for.
+pub fn exp_ref_wide(base: super::big::Base, raw: i64, den: u64) -> Big {
+    let (lo, hi) = exp_window_wide(base, den);
+    let (lo, hi) = (lo as i128 - 80 * den as i128, hi as i128 + 8 * den as i128);
+    let raw = (raw as i128).clamp(lo, hi) as i64;
+    super::big::exp_ref(base, raw, den, den)
 }
