@@ -128,6 +128,7 @@ its formats and its error bound stated: decode and filter a signal
 (`signal_filter`), a ratio with an error budget (`ratio_budget`), a format
 chosen for a lossless round trip (`round_trip`), and text in and out
 (`log_text`). Run one with `cargo run --example signal_filter`.
+
 [When to choose SafeNum](docs/guide/comparison.md) compares the crate, property
 by property, with floats, `fixed`, `cordic` and `rust_decimal`, and says when
 another choice is better.
