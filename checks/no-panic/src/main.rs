@@ -17,6 +17,10 @@ use safenum::{
     SignalDef, div_round,
 };
 
+#[allow(dead_code, reason = "the check uses a part of the format")]
+#[path = "../../../tests/common/wire.rs"]
+mod wire;
+
 unsafe extern "C" {
     fn safenum_has_a_panic_path() -> !;
 }
@@ -349,6 +353,8 @@ pub extern "C" fn _start() -> ! {
         sink,
         "{fx:>19}|{fx:<19}|{fx:*^19}|{fx:+019}|{fx:.14}|{fx:^+22.1}"
     );
+
+    serde_entries();
     // Text into a byte buffer, of a length the compiler cannot know.
     let mut text = [0u8; 24];
     if let Some(buf) = text.get_mut(..bb(8usize)) {
@@ -390,6 +396,27 @@ pub extern "C" fn _start() -> ! {
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 
     loop {}
+}
+
+/// The `serde` feature: each type into the minimal format of
+/// `tests/common/wire.rs` and back, in its human-readable form and in the
+/// other, and from a form that it refuses.
+fn serde_entries() {
+    use wire::{Wire, from_wire_quiet, to_wire_quiet};
+    for human in [bb(true), bb(false)] {
+        let text = Wire::text(bb("1.5"));
+        let wires = [Some(Wire::I32(bb(1))), Some(Wire::I64(bb(1))), text];
+        for wire in wires.iter().flatten() {
+            bb(from_wire_quiet::<Dec32<2>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Dec64<4>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Fx32<24>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Fx64<32>>(wire, human).is_ok());
+        }
+        bb(to_wire_quiet(&Dec32::<2>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Dec64::<4>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Fx32::<24>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Fx64::<32>::from_raw(bb(1)), human).is_ok());
+    }
 }
 
 /// A writer that discards its input.
