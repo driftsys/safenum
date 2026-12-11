@@ -7,8 +7,11 @@ Instructions for AI coding agents working in this repository.
 `safenum` — exact fixed-point arithmetic for safety-critical systems. Sibling of
 [`safeio`](https://github.com/driftsys/safeio).
 
-Rust 2024, `no_std`, no dependency, no `unsafe`, no floating-point operation, no
-panic in the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and
+Rust 2024, `no_std`, no dependency by default, no `unsafe`, no floating-point
+operation, no panic in the public API. The only dependencies are optional, each
+behind a feature that is off by default: `defmt` (`src/defmt.rs`) and `serde`
+(`src/serde.rs`); a new one follows that model and keeps the recipes that use
+`--all-features` passing. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and
 explicit, bounded conversions between them, with 64-bit companions (`Dec64<D>`,
 `Fx64<F>`) that round through the 128-bit kernels of `src/int128.rs` and the
 reciprocal divisions of `src/convert.rs`. Every rounding operation takes a
