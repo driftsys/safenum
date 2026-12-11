@@ -150,17 +150,18 @@ for the 32-bit types only.
   to four bytes: no panic, and the value or the error of `Dec32`).
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
-  at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic: every
-  `u128`), `wide_round_magnitude_definition` (the rounding of a quotient given
-  by its magnitudes: 8-bit quotient, 4-bit divisor, against the definition of
-  each mode), `wide_round_magnitude_total` (its whole domain: no panic, the
-  quotient or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and
-  `Dec64<2>`: every 12-bit raw value, by squaring), `wide_sqrt_total` (every
-  `i64` in `Fx64<62>`, every 16-bit multiple of 2^48 in `Dec64<18>`: no panic,
-  `None` exactly for a negative value), `wide_recip_small` (8-bit raw values,
-  against the definition), `wide_hypot_correctly_rounded_8` (every pair of 8-bit
-  legs, by squaring), `wide_hypot_total` (no panic at the top of the range: one
-  leg a multiple of 2^56, the other among six values), `wide_mul_to_small` and
+  at the top of a radicand below 2^125), `wide_isqrt_rem_two_words` (eight free
+  bits in each 64-bit word), `wide_isqrt_rem_total` (no panic: every `u128`),
+  `wide_round_magnitude_definition` (the rounding of a quotient given by its
+  magnitudes: 8-bit quotient, 4-bit divisor, against the definition of each
+  mode), `wide_round_magnitude_total` (its whole domain: no panic, the quotient
+  or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and `Dec64<2>`:
+  every 12-bit raw value, by squaring), `wide_sqrt_total` (every `i64` in
+  `Fx64<62>`, every 16-bit multiple of 2^48 in `Dec64<18>`: no panic, `None`
+  exactly for a negative value), `wide_recip_small` (8-bit raw values, against
+  the definition), `wide_hypot_correctly_rounded_8` (every pair of 8-bit legs,
+  by squaring), `wide_hypot_total` (no panic at the top of the range: one leg a
+  multiple of 2^56, the other among six values), `wide_mul_to_small` and
   `wide_div_to_small` (8-bit raw values, the divisors of a quotient from -8 to
   7, scaled up and down, against the definition), `fx64_mul_to_total` (every
   pair of `i64`: no panic, checked and saturating forms agree),
@@ -187,12 +188,12 @@ for the 32-bit types only.
   `grid_fx64_parse` (every `F`), exhaustive test `fx_parse_short_texts`,
   `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
-  (one column per mode, both signs),
-  `sqrt_start_wide_is_the_highest_power_of_four`, `isqrt_rem_wide_table`,
-  `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table` (one column per mode);
-  in `src/fx64.rs` and `src/dec64.rs`, `sqrt_known_values`,
-  `recip_known_values`, `hypot_known_values`, `mul_to_formats`, `mul_to_range`,
-  `div_to_formats`, `div_to_range`, and `mul_to_two_divisions` for the decimal.
+  (one column per mode, both signs), `isqrt_rem_wide_at_every_bit_length`,
+  `isqrt_rem_wide_table`, `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table`
+  (one column per mode); in `src/fx64.rs` and `src/dec64.rs`,
+  `sqrt_known_values`, `recip_known_values`, `hypot_known_values`,
+  `mul_to_formats`, `mul_to_range`, `div_to_formats`, `div_to_range`, and
+  `mul_to_two_divisions` for the decimal.
 - `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
   `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
   `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests

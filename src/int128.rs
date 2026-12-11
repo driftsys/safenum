@@ -9,6 +9,7 @@
 //! root is rounded by [`sqrt_round_wide`].
 
 use crate::Rounding;
+use crate::convert::{isqrt_rem, sqrt_start};
 
 /// Rounds a quotient given by its floor `q` and its remainder `0 <= r < d`,
 /// for a dividend whose sign is `negative`.
@@ -116,39 +117,43 @@ pub(crate) const fn round_magnitude_wide(
     if negative { -mag } else { mag }
 }
 
-/// The highest power of four that is at most `n`, the bit the 128-bit
-/// square root starts from; zero for `n = 0`. The 128-bit form of
-/// [`sqrt_start`](crate::convert::sqrt_start).
-pub(crate) const fn sqrt_start_wide(n: u128) -> u128 {
-    // A shift by 128, for n = 0, has no result: no bit to start from.
-    match (1u128 << 126).checked_shr(n.leading_zeros() & !1) {
-        Some(bit) => bit,
-        None => 0,
-    }
-}
-
 /// Integer square root with remainder of a 128-bit value: the largest `q`
 /// with `q * q <= n`, and `n - q * q` (which is at most `2 * q`).
 ///
-/// The digit-by-digit method of [`isqrt_rem`](crate::convert::isqrt_rem) on
-/// twice the width, no division and no multiplication. The loop starts at
-/// the highest power of four in `n` ([`sqrt_start_wide`]) and runs once per
-/// bit of the root: half the bit length of `n`, rounded up, so 64 times at
-/// most and not at all for zero.
+/// The digit-by-digit method of [`isqrt_rem`] on twice the width, no
+/// division and no multiplication. The steps whose bit is in the high word
+/// are the root of that word, taken with [`isqrt_rem`]; the others run on
+/// the whole value, from the highest power of four in `n`
+/// ([`sqrt_start`]). One step per bit of the root: half the bit length of
+/// `n`, rounded up, so 64 at most and none for zero.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "q is below 2^127 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction"
+    reason = "q is below 2^127 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction; the two words of the remainder are joined by a sum of disjoint bits"
 )]
 pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
-    let mut rem = n;
-    let mut q = 0u128;
-    let mut bit = sqrt_start_wide(n);
+    // Zero has no step. Leaving here, the loop below is entered with a bit
+    // to decide.
+    if n == 0 {
+        return (0, 0);
+    }
+    // The steps whose bit is in the high word. The root so far has no bit
+    // below that one, so its low word is zero, t is a multiple of 2^64 and
+    // the low word of the remainder takes no part: these steps are the
+    // root of the high word, with its remainder.
+    #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
+    let (hi, lo) = ((n >> 64) as u64, n as u64);
+    let (q_hi, rem_hi) = isqrt_rem(hi);
+    // The steps whose bit is in the low word: from 2^62 after the high
+    // word, or from the highest power of four in the low word.
+    let mut rem = ((rem_hi as u128) << 64) + lo as u128;
+    let mut q = (q_hi as u128) << 64;
+    let mut bit = if hi != 0 { 1u64 << 62 } else { sqrt_start(lo) };
     while bit != 0 {
-        let t = q + bit;
+        let t = q + bit as u128;
         q >>= 1;
         if rem >= t {
             rem -= t;
-            q += bit;
+            q += bit as u128;
         }
         bit >>= 2;
     }
@@ -408,40 +413,19 @@ mod tests {
         );
     }
 
-    /// The 128-bit loop starts at the highest power of four in the radicand,
-    /// so it runs once per bit of the root.
+    /// One step per bit of the root, on either side of the two words: at
+    /// every bit length of the radicand the root has half as many bits,
+    /// rounded up, and is the root.
     #[test]
-    fn sqrt_start_wide_is_the_highest_power_of_four() {
-        for (n, start) in [
-            (0u128, 0u128),
-            (1, 1),
-            (2, 1),
-            (3, 1),
-            (4, 4),
-            (15, 4),
-            (16, 16),
-            (u64::MAX as u128, 1 << 62),
-            (1 << 64, 1 << 64),
-            (1 << 125, 1 << 124),
-            ((1 << 126) - 1, 1 << 124),
-            (1 << 126, 1 << 126),
-            (1 << 127, 1 << 126),
-            (u128::MAX, 1 << 126),
-        ] {
-            assert_eq!(sqrt_start_wide(n), start, "{n}");
-        }
-        // Every bit length: the start is a power of four, at most n, and
-        // four times it is above n.
+    fn isqrt_rem_wide_at_every_bit_length() {
+        assert_eq!(isqrt_rem_wide(0), (0, 0));
         for k in 0..128u32 {
             let ones = u128::MAX >> (127 - k);
             for n in [1u128 << k, (1 << k) | 1, ones] {
-                let start = sqrt_start_wide(n);
-                assert!(start.is_power_of_two() && start.trailing_zeros() & 1 == 0);
-                assert!(start <= n && n / 4 < start, "{n}");
-                // The steps of the loop: one per bit of the root.
-                let steps = start.trailing_zeros() / 2 + 1;
-                assert_eq!(steps, (k + 2) / 2, "{n}");
-                assert_eq!(128 - isqrt_rem_wide(n).0.leading_zeros(), steps, "{n}");
+                let (q, rem) = isqrt_rem_wide(n);
+                assert_eq!(128 - q.leading_zeros(), (k + 2) / 2, "{n}");
+                assert_eq!(q * q + rem, n, "{n}");
+                assert!(rem <= 2 * q, "{n}");
             }
         }
     }

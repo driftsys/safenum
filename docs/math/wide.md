@@ -249,11 +249,16 @@ Since \\( Q \lt 2^{64} \\) is a multiple of \\( 2^{k+1} \\), \\( \mathit{res}
 \le 2^{126} \\) and the sum \\( \mathit{res} + 2^{2k} \\) fits 128 bits for
 every 128-bit \\( N \\). Each iteration is additions, a comparison and shifts on
 128-bit integers, without a multiplication or a division. As on 64 bits, the
-loop starts at the highest power of four that is at most \\( N \\)
-(`sqrt_start_wide`): the steps above it subtract nothing, so \\( q \\) and \\(
-\mathit{rem} \\) are unchanged. It runs once per bit of the root, \\( \lceil b /
-2 \rceil \\) times for a radicand of \\( b \\) bits: 64 at most, none for zero.
-The time therefore depends on the magnitude of the input.
+steps above the highest power of four that is at most \\( N \\) subtract nothing
+and are not run, and the steps of the high word are taken on that word alone:
+for \\( k \ge 32 \\) the sum \\( \mathit{res} + 2^{2k} \\) is a multiple of \\(
+2^{64} \\), so these steps are the root of \\( \lfloor N / 2^{64} \rfloor \\),
+by the 64-bit loop. The steps from bit 31 down run on 128 bits, from bit 31 when
+the high word is not zero and from the highest power of four of \\( N \\)
+otherwise (`sqrt_start`). \\( q \\) and \\( \mathit{rem} \\) are those of one
+loop from bit 63. There is one step per bit of the root, \\( \lceil b / 2 \rceil
+\\) for a radicand of \\( b \\) bits: 64 at most, 32 of them on 128 bits, none
+for zero. The time therefore depends on the magnitude of the input.
 
 **W8 (reciprocal).** The raw integer of \\( 1 / x \\) is \\( \rho(S^2 / a) \\).
 The numerator is a constant of the format, \\( S^2 \le 2^{124} \\) in binary and
@@ -306,9 +311,9 @@ width.
   only. Narrow a value, compute, and widen the result, when its range allows.
 - There is no decimal text of a binary value (`display`): convert to a `Dec64`
   and print that.
-- The square root and the hypotenuse run up to 64 iterations on 128-bit
-  integers, one per bit of the root. On a 32-bit processor that is about four
-  times the cost of the 32-bit function
+- The square root and the hypotenuse run up to 64 iterations, one per bit of the
+  root, the 32 lower ones on 128-bit integers. On a 32-bit processor that is
+  about four times the cost of the 32-bit function
   ([What an operation costs](../guide/cost.md)).
 - A division of 128 bits is done with a reciprocal of the divisor, by
   multiplications ([Rounded division](division.md)): prepared at compile time

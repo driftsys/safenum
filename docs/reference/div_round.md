@@ -84,8 +84,8 @@ kernels.
   `mode`, from `isqrt_rem(n)`, the integer root with remainder (one iteration
   per bit of the root, from the highest power of four in `n`: 32 at most).
   Derivation and tests in [The square root](../math/sqrt.md); harnesses
-  `isqrt_rem_definition` and `isqrt_rem_high_radicands`, unit tests
-  `sqrt_start_is_the_highest_power_of_four`, `isqrt_rem_table`,
+  `isqrt_rem_definition`, `isqrt_rem_high_radicands` and `isqrt_rem_two_words`,
+  unit tests `sqrt_start_is_the_highest_power_of_four`, `isqrt_rem_table`,
   `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
 - `interp_round(y0, y1, num, den, mode)`: `y0 + (y1 - y0) * num / den` rounded
   once, for `0 < den` and `num <= den`, with the product held as an unsigned
