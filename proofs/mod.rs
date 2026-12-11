@@ -12,10 +12,12 @@ use crate::convert::{
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
 use crate::exp::exp2_magnitude;
+use crate::exp64;
 use crate::int128::{
     div_round_wide, fit_i64, isqrt_rem_wide, round_magnitude_wide, sat_i64, shr_round_wide,
 };
 use crate::log::{log_round, log2_int};
+use crate::log64;
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::signal::padding;
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
@@ -2253,6 +2255,227 @@ fn dec64_parse_total() {
             }
         }
     }
+}
+
+/// The 128-bit high product from three 64-bit ones, on operands whose
+/// limbs are 8-bit values placed at the bottom or at the top of each limb:
+/// the true high half of the product less 0, 1 or 2. (The solver gets no
+/// answer on four free 64-bit limbs; the unit test covers those.)
+#[kani::proof]
+fn wide_mul_high_small_limbs() {
+    let limb = |top: bool| (kani::any::<u8>() as u64) << if top { 56 } else { 0 };
+    let (ta, tb): (bool, bool) = (kani::any(), kani::any());
+    let a = U128 {
+        hi: limb(ta),
+        lo: limb(!ta),
+    };
+    let b = U128 {
+        hi: limb(tb),
+        lo: limb(!tb),
+    };
+    let got = a.mul_high(b);
+    // The true high half: a.hi * b.hi, plus the carries of the rest.
+    let (ah, al, bh, bl) = (a.hi as u128, a.lo as u128, b.hi as u128, b.lo as u128);
+    let cross = ah * bl + al * bh + ((al * bl) >> 64);
+    let want = ah * bh + (cross >> 64);
+    let got = ((got.hi as u128) << 64) | got.lo as u128;
+    assert!(got <= want && want - got <= 2);
+}
+
+/// The 64-bit exponentials at their exact points, for every integer
+/// argument of an 8-bit range and every mode: `2^n` is the exact power
+/// when it is representable, `None` above the range and zero or one step
+/// far below it; `10^n` in decimal is the exact power when representable;
+/// `e^0` is one. (The value for a fractional argument is established by
+/// the tests.)
+#[kani::proof]
+#[kani::unwind(20)]
+fn exp64_exact_points() {
+    let n = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    // Fx64<32>: 2^n is representable for -32 <= n <= 30.
+    let fx = Fx64::<32>::from_raw(n << 32).checked_exp2(mode);
+    if n >= 31 {
+        assert!(fx.is_none());
+    } else if n >= -32 {
+        assert!(fx.unwrap().raw() == 1 << (n + 32));
+    } else if n <= -34 {
+        assert!(fx.unwrap().raw() == matches!(mode, Rounding::Ceil) as i64);
+    }
+    // Dec64<2>: 2^n * 100 is an integer for n >= -2 and fits for n <= 56.
+    let dec = Dec64::<2>::from_raw(n * 100);
+    let p2 = dec.checked_exp2(mode);
+    if n >= 57 {
+        assert!(p2.is_none());
+    } else if n >= 0 {
+        assert!(p2.unwrap().raw() == 100 << n);
+    } else if n >= -2 {
+        assert!(p2.unwrap().raw() == 100 >> -n);
+    }
+    // 10^n * 100 = 10^(n + 2): representable for -2 <= n <= 16.
+    let p10 = dec.checked_exp10(mode);
+    if n >= 17 {
+        assert!(p10.is_none());
+    } else if n >= -2 {
+        let mut want = 1i64;
+        let mut i = 0;
+        while i < n + 2 {
+            want *= 10;
+            i += 1;
+        }
+        assert!(p10.unwrap().raw() == want);
+    }
+    if n == 0 {
+        assert!(Fx64::<32>::from_raw(0).checked_exp(mode).unwrap().raw() == 1 << 32);
+        assert!(dec.checked_exp(mode).unwrap().raw() == 100);
+        assert!(Fx64::<32>::from_raw(0).checked_exp10(mode).unwrap().raw() == 1 << 32);
+    }
+}
+
+/// The final rounding of the 64-bit exponentials never panics, for every
+/// exponent, every scale of a format and every mode, on an exact power
+/// (the fraction zero): no shift count leaves its range. The result is
+/// `None` from the exponent 64 on, and zero or one step from -130 down.
+#[kani::proof]
+fn exp64_round_total() {
+    let k: i64 = kani::any();
+    let scale: u64 = kani::any();
+    kani::assume(scale >= 1 && scale < 1 << 63);
+    let exact: bool = kani::any();
+    let mode = any_mode();
+    let zero = U128 { hi: 0, lo: 0 };
+    let got = exp64::exp2_round(k, zero, scale, exact, mode);
+    if k >= 64 {
+        assert!(got.is_none());
+    }
+    if k <= -130 {
+        assert!(got == Some(matches!(mode, Rounding::Ceil) as i64));
+    }
+    if let Some(r) = got {
+        assert!(r >= 0);
+    }
+}
+
+/// The reduction of the 64-bit exponentials never panics, for every
+/// magnitude of a raw argument, every normalised constant and every shift
+/// the formats use (126 to 190): the integer part is within 1001 of zero
+/// and has the sign of the argument.
+#[kani::proof]
+fn exp64_reduce_total() {
+    let mag: u64 = kani::any();
+    let mant = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let shift: u32 = kani::any();
+    kani::assume(mant.hi >= 1 << 63);
+    kani::assume(shift >= 126 && shift <= 190);
+    let neg: bool = kani::any();
+    let (k, _) = exp64::exp2_reduce(neg, mag, mant, shift);
+    assert!(-1001 <= k && k <= 1000);
+    assert!(if neg { k < 0 } else { k >= 0 });
+}
+
+/// The kernel of the 64-bit exponentials never panics, for every 128-bit
+/// fraction: no index out of the tables, no overflow in the polynomial.
+/// The mantissa is at least 2^126 and below 2^128. (Its value is
+/// established by the tests.)
+#[kani::proof]
+#[kani::unwind(9)]
+fn exp64_kernel_total() {
+    let frac = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let m = exp64::exp2_frac(frac);
+    assert!(m.hi >= 1 << 62);
+}
+
+/// The 64-bit logarithms at their exact points: `log2` of every power of
+/// two of `Fx64<32>` and of `Dec64<2>`, `log10` of every power of ten,
+/// `ln 1`, for every mode. (The value elsewhere is established by the
+/// tests.)
+#[kani::proof]
+#[kani::unwind(21)]
+fn log64_exact_points() {
+    let mode = any_mode();
+    let e: u32 = kani::any();
+    kani::assume(e <= 62);
+    // Fx64<32>: 2^e / 2^32 = 2^(e - 32), and e - 32 is always a value.
+    let got = Fx64::<32>::from_raw(1 << e).checked_log2(mode);
+    assert!(got.unwrap().raw() == (e as i64 - 32) << 32);
+    // Dec64<2>: 100 * 2^e fits for e <= 56; 2^-1 = 0.50 and 2^-2 = 0.25.
+    if e <= 56 {
+        let got = Dec64::<2>::from_raw(100 << e).checked_log2(mode);
+        assert!(got.unwrap().raw() == e as i64 * 100);
+    }
+    assert!(Dec64::<2>::from_raw(50).checked_log2(mode).unwrap().raw() == -100);
+    assert!(Dec64::<2>::from_raw(25).checked_log2(mode).unwrap().raw() == -200);
+    // 10^k / 100 = 10^(k - 2).
+    let k: u32 = kani::any();
+    kani::assume(k <= 18);
+    let mut p = 1i64;
+    let mut i = 0;
+    while i < k {
+        p *= 10;
+        i += 1;
+    }
+    let got = Dec64::<2>::from_raw(p).checked_log10(mode);
+    assert!(got.unwrap().raw() == (k as i64 - 2) * 100);
+    if k <= 9 {
+        let got = Fx64::<32>::from_raw(p << 32).checked_log10(mode);
+        assert!(got.unwrap().raw() == (k as i64) << 32);
+    }
+    assert!(Fx64::<32>::ONE.checked_ln(mode).unwrap().raw() == 0);
+    assert!(Dec64::<2>::from_raw(100).checked_ln(mode).unwrap().raw() == 0);
+}
+
+/// Zero and the negative values have no 64-bit logarithm, in the finest
+/// formats and every mode.
+#[kani::proof]
+#[kani::unwind(21)]
+fn log64_of_non_positive_is_none() {
+    let raw: i64 = kani::any();
+    kani::assume(raw <= 0);
+    let mode = any_mode();
+    let fx = Fx64::<62>::from_raw(raw);
+    let dec = Dec64::<18>::from_raw(raw);
+    assert!(fx.checked_ln(mode).is_none());
+    assert!(fx.checked_log2(mode).is_none());
+    assert!(fx.checked_log10(mode).is_none());
+    assert!(dec.checked_ln(mode).is_none());
+    assert!(dec.checked_log2(mode).is_none());
+    assert!(dec.checked_log10(mode).is_none());
+}
+
+/// The kernel of the 64-bit logarithms never panics, for every positive
+/// raw value: no overflow in the two reductions or in the polynomial, no
+/// index out of the tables. Its result is below 63, in units of 2^-120.
+/// (Its value is established by the tests.)
+#[kani::proof]
+#[kani::unwind(6)]
+fn log64_kernel_total() {
+    let a: u64 = kani::any();
+    kani::assume(a >= 1 && a <= i64::MAX as u64);
+    assert!(log64::log2_int(a).hi < 63 << 56);
+}
+
+/// The scaling and the rounding of the 64-bit logarithms never panic, for
+/// every kernel result and every offset below 2^127, every normalised
+/// constant, every shift the formats use (65 to 129) and every mode. With
+/// `log64_kernel_total` this covers the six functions in every format.
+#[kani::proof]
+fn log64_round_total() {
+    let any = || U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let (log, off, mant) = (any(), any(), any());
+    let shift: u32 = kani::any();
+    kani::assume(log.hi < 1 << 63 && off.hi < 1 << 63);
+    kani::assume(mant.hi >= 1 << 63);
+    kani::assume(shift >= 65 && shift <= 129);
+    let _ = log64::log_round(log, off, mant, shift, any_mode());
 }
 
 /// The 128-bit integer root on 16-bit radicands: `q` is the floor of the

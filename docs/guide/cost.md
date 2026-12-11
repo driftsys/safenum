@@ -63,6 +63,7 @@ instruction pays more for every division.
 | Four 64-bit multiplications    | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280     |
 | A reciprocal, then the same    | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400     |
 | A loop of 64 steps on 128 bits | the 64-bit square root and hypotenuse                                                                                          | 2,800 to 3,300 |
+| Two-limb products              | the exponentials and logarithms of the 64-bit types                                                                            | 650 to 1,000   |
 
 Three points follow for the choice of a format and of an operation.
 
