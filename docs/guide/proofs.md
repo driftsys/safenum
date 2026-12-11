@@ -196,14 +196,15 @@ that takes a mode.
 
 ### Signals
 
-| Harness               | Format         | Inputs                                                                    | Property                                                                        |
-| --------------------- | -------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `signal_decode_exact` | `Linear<2>`    | all `i64` raw integers with any coding; `i32` raw integer by `i16` factor | no panic; `Some` exactly when `raw * factor + offset` fits, then exact          |
-| `signal_encode_total` | `Linear<2>`    | all `i32` values, any coding                                              | no panic; magnitude below `2^32`. **Value not proved**                          |
-| `signal_encode_8`     | `Linear<1>`    | all 8-bit values, factors and offsets                                     | equal to the rounded division of `value - offset` by the factor, every mode     |
-| `signal_round_trip_8` | `Linear<1>`    | all 8-bit raw integers, factors and offsets                               | encoding a decoded value gives the raw integer back, every mode                 |
-| `signal_def_total`    | `SignalDef<2>` | any range, codes and raw integer                                          | the answer of `decode` case by case (codes, range, exact value or `OutOfRange`) |
-| `signal_def_encode_8` | `SignalDef<1>` | any range and codes; every 8-bit value, factor and offset                 | a value is sent exactly when its raw integer reads back as a value              |
+| Harness                | Format         | Inputs                                                                    | Property                                                                                                                            |
+| ---------------------- | -------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `signal_decode_exact`  | `Linear<2>`    | all `i64` raw integers with any coding; `i32` raw integer by `i16` factor | no panic; `Some` exactly when `raw * factor + offset` fits, then exact                                                              |
+| `signal_encode_total`  | `Linear<2>`    | all `i32` values, any coding                                              | no panic; magnitude below `2^32`. **Value not proved**                                                                              |
+| `signal_encode_8`      | `Linear<1>`    | all 8-bit values, factors and offsets                                     | equal to the rounded division of `value - offset` by the factor, every mode                                                         |
+| `signal_round_trip_8`  | `Linear<1>`    | all 8-bit raw integers, factors and offsets                               | encoding a decoded value gives the raw integer back, every mode                                                                     |
+| `signal_def_total`     | `SignalDef<2>` | any range, codes and raw integer                                          | the answer of `decode` case by case (codes, range, exact value or `OutOfRange`)                                                     |
+| `signal_def_encode_8`  | `SignalDef<1>` | any range and codes; every 8-bit value, factor and offset                 | a value is sent exactly when its raw integer reads back as a value                                                                  |
+| `signal_padding_total` | `Signal<T>`    | every length, width (or none) and alignment (or none), all `usize`        | the fill and the text make the width exactly, or nothing is added; the fill is on the side asked. **Characters written not proved** |
 
 ### Filters
 
