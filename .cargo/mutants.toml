@@ -1,7 +1,8 @@
 # cargo-mutants configuration (`just mutants`).
 
-# proofs/ is compiled only under `cargo kani`; the test suite cannot see it.
-exclude_globs = ["**/proofs/**"]
+# proofs/ and src/model.rs are compiled only under `cargo kani`; the test
+# suite cannot see them. The conformance harnesses check the models.
+exclude_globs = ["**/proofs/**", "**/src/model.rs"]
 
 # The optional features are part of the crate: mutate and test them too.
 all_features = true
