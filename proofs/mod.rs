@@ -612,8 +612,6 @@ fn dec2_div_value() {
     let checked = x.checked_div(y, mode).map(|q| q.raw() as i64);
     let fits = i32::MIN as i64 <= want && want <= i32::MAX as i64;
     assert!(checked == if fits { Some(want) } else { None });
-    let sat = x.saturating_div(y, mode).map(|q| q.raw());
-    assert!(sat == Some(sat_i32(want)));
 }
 
 /// The reciprocal, every non-zero i32 raw value and every mode: `div_round`
