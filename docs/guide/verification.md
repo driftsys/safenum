@@ -172,14 +172,21 @@ Not proved, tested only:
 
 The tests run on the machine that builds them: 64 bits, little-endian. The
 library is meant for 32-bit processors of either byte order, so CI also runs the
-whole test suite, unchanged, on two other targets.
+whole test suite, unchanged, on three other targets.
 
-| Target                                 | How it runs                 | What it would catch                                                                     |
-| -------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------- |
-| `i686-unknown-linux-gnu` (32 bits)     | natively (`just test-32`)   | a `usize` assumed to be 64 bits; a 64-bit operation done by a different library routine |
-| `s390x-unknown-linux-gnu` (big-endian) | under qemu (`just test-be`) | an assumption on the order of bytes                                                     |
+| Target                                                         | How it runs                  | What it would catch                                                                              |
+| -------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `i686-unknown-linux-gnu` (32 bits)                             | natively (`just test-32`)    | a `usize` assumed to be 64 bits; a 64-bit operation done by a different library routine          |
+| `s390x-unknown-linux-gnu` (big-endian)                         | under qemu (`just test-be`)  | an assumption on the order of bytes                                                              |
+| `armv7-unknown-linux-gnueabi` (ARMv7, software floating point) | under qemu (`just test-arm`) | code generated wrongly, or a run-time routine that differs, on the instruction set of the target |
 
-The library forbids `unsafe` and never reads the bytes of a value, so neither is
+The ARM run uses the Linux flavour of the target, because the test harness needs
+an operating system: the instruction set and the software arithmetic routines
+are those of the bare-metal build, the start-up code and the memory layout are
+not. It is built with optimisation, as the released library is, with overflow
+checks and debug assertions kept.
+
+The library forbids `unsafe` and never reads the bytes of a value, so none is
 expected to fail; the runs turn that expectation into a check. An interpreter
 such as Miri was not retained for this: it executes the tests about a hundred
 times slower, which leaves a fraction of the suite, and its own purpose,

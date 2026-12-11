@@ -69,6 +69,7 @@ just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
 just test-32    # the test suite on 32-bit x86, natively (needs gcc-multilib)
 just test-be    # the test suite on big-endian s390x, under qemu (needs the s390x cross toolchain)
+just test-arm   # the test suite on ARMv7 soft-float, under qemu (needs the ARM cross toolchain)
 just msrv       # build and test with the oldest supported compiler (Cargo.toml rust-version)
 just semver     # public interface against the last published version (needs cargo-semver-checks)
 just coverage-check  # uncovered lines of library code against checks/coverage/uncovered.txt (needs cargo-llvm-cov)
