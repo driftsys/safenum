@@ -18,6 +18,7 @@ mathematics behind each statement is in the first part of this book.
 | [wide](wide.md)           | `Dec64<D>`, `Fx64<F>`: arithmetic, conversions, text, and the passage to and from the 32-bit types       |
 | [float](float.md)         | `checked_from_f64`, `checked_from_f32`, `to_f64`, `to_f32` on `Dec32<D>` and `Fx32<F>` (feature `float`) |
 | [defmt](defmt.md)         | `defmt::Format` for the numeric types, `Signal<T>`, `Rounding` and `ParseDecError` (feature `defmt`)     |
+| [serde](serde.md)         | `Serialize` and `Deserialize` for `Dec32<D>`, `Dec64<D>`, `Fx32<F>` and `Fx64<F>` (feature `serde`)      |
 
 Notation: `round(x, mode)` is the exact rational `x` rounded to an integer by
 `mode`; `sat(x)` clamps to `[i32::MIN, i32::MAX]`; `fit(x)` is `Some(x)` when

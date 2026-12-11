@@ -35,7 +35,9 @@
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
 //! in the public API, no dependency (the optional `defmt` feature adds
-//! `defmt::Format`, and defmt with it). Overflow is never silent wrapping:
+//! `defmt::Format`, and defmt with it; the optional `serde` feature adds
+//! `Serialize` and `Deserialize`, and serde with them). Overflow is never
+//! silent wrapping:
 //! arithmetic and conversions are `checked_*` (return `None`) or
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
@@ -89,6 +91,8 @@ mod log64;
 mod parse;
 mod pow;
 mod rounding;
+#[cfg(feature = "serde")]
+mod serde;
 mod signal;
 mod text;
 mod trig;
