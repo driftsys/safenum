@@ -21,6 +21,13 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `saturating_mul(b, mode)`                               | `sat(round(a * b / S, mode))`                  | never                                  |
 | `checked_div(b, mode)`                                  | `fit(round(a * S / b, mode))`                  | `None` for `b == 0` or out of range    |
 | `saturating_div(b, mode)`                               | `sat(round(a * S / b, mode))`                  | `None` for `b == 0` only               |
+| `checked_mul_to::<G, OUT>(b, mode)`                     | `fit(round(a * b * So / (Sa * Sb), mode))`     | `None` out of range                    |
+| `saturating_mul_to::<G, OUT>(b, mode)`                  | the same, clamped                              | never                                  |
+| `checked_div_to::<G, OUT>(b, mode)`                     | `fit(round(a * So * Sb / (b * Sa), mode))`     | `None` for `b == 0` or out of range    |
+| `saturating_div_to::<G, OUT>(b, mode)`                  | the same, clamped                              | `None` for `b == 0` only               |
+| `checked_sqrt(mode)`                                    | `round(sqrt(a * S), mode)`, correctly rounded  | `None` for a negative value only       |
+| `checked_recip(mode)`                                   | `fit(round(S^2 / a, mode))`                    | `None` for `a == 0` or out of range    |
+| `checked_hypot(b, mode)`                                | `fit(round(sqrt(a^2 + b^2), mode))`            | `None` out of range                    |
 | `checked_mul_int(k)`                                    | `fit(a * k)`, exact                            | `None` on overflow                     |
 | `checked_div_int(k, mode)`                              | `round(a / k, mode)`                           | `None` for `k == 0` and for `MIN / -1` |
 | `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                 | never                                  |
@@ -30,19 +37,32 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 - **Products and quotients** form the exact numerator in an `i128` (at most
   `2^126`) and round it once. Error when `Some`: less than one step in a
   directed mode, at most half a step in a nearest mode.
-- **Cost**: `Fx64` products shift a 128-bit product. `Dec64` products and both
-  quotients use one 128-bit division, a library routine on most processors.
-  `checked_div_int` and `round_to_int` stay in 64 bits.
+- **Two formats into a third** (`_mul_to`, `_div_to`): `b` has the format `G` (a
+  `Dec64<G>` or an `Fx64<G>`) and the result the format `OUT`; `Sa`, `Sb` and
+  `So` are the three scales. The exact result is rounded once, whatever the
+  formats. A quotient that is out of range by more than the 128-bit working
+  holds is refused, or clamped, without a division.
+- **Square root, reciprocal, hypotenuse**: correctly rounded, as for the 32-bit
+  types. A rounded square root always fits. `checked_hypot` of `MIN` is always
+  `None`.
+- **Cost**: `Fx64` products shift a 128-bit product. `Dec64` products multiply
+  by a reciprocal of the constant `10^k` prepared at compile time, twice when
+  `k > 18`. Quotients and the reciprocal divide 128 bits by a reciprocal
+  computed at run time, or 64 bits by a library routine when the result has
+  fewer bits or digits than the operands. The square root and the hypotenuse run
+  64 iterations on 128-bit integers. `checked_div_int` and `round_to_int` stay
+  in 64 bits. See [What an operation costs](../guide/cost.md).
 
 ## Dec64 only
 
-| Function                                | Result                                                                                          |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored |
-| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                         |
-| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                            |
-| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                            |
-| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`          |
+| Function                                | Result                                                                                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
+| `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
+| `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
+| `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
+| `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`                                                                               |
 
 `parse(display(a)) == a` for every value.
 
@@ -59,11 +79,48 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 `Dec32<D>::to_dec64()` and `Fx32<F>::to_fx64()`: the same value on 64 bits,
 exact, never fails.
 
+## Exponentials and logarithms
+
+On both types, with `S` the scale of the format:
+
+| Function              | Result                                                                | Fails                                                              |
+| --------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `checked_exp(mode)`   | `e^x * S`, faithful (error bound `2^-34` of a step)                   | `None` if the result does not fit                                  |
+| `checked_exp2(mode)`  | `2^x * S`, faithful; exact power rounded once for an integer `x`      | `None` if the result does not fit                                  |
+| `checked_exp10(mode)` | `10^x * S`, faithful; exact for an integer `x` whose power is a value | `None` if the result does not fit                                  |
+| `checked_ln(mode)`    | `ln(x) * S`, faithful (error bound `2^-37` of a step)                 | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log2(mode)`  | `log2(x) * S`, faithful; exact for a power of two                     | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log10(mode)` | `log10(x) * S`, faithful; exact for a power of ten                    | `None` for zero or a negative value, or if the result does not fit |
+
+- **The exponentials** are faithful, not correctly rounded, as on 32 bits: a
+  nearest mode is within `1/2 + 2^-34` of a step of the true value; `Floor` and
+  `Trunc` never exceed it and `Ceil` is never below it, within `1 + 2^-33` of a
+  step. The precise bound is the smaller of `2^-34` and `2^-97` of the result in
+  steps. A directed mode may therefore return the next value outward when the
+  true value is within `2^-33` of a step of a representable one: in the finest
+  formats this happens for the arguments nearest to zero, which
+  [The 64-bit exponentials](../math/wide-exp.md) lists. A very negative argument
+  gives zero, or one step under `Ceil`. The exact points (`e^0`, the
+  representable integer powers of two and of ten) are exact in every mode.
+
+- **The logarithms** are faithful: a nearest mode is within `1/2 + 2^-37` of a
+  step of the true value; `Floor` is never above it and `Ceil` never below it,
+  within `1 + 2^-36` of a step; `Trunc` is `Floor` for a positive result and
+  `Ceil` for a negative one, and never of the opposite sign. The precise bound
+  is `2^-99 * S` of a step in place of `2^-37`. `ln 1`, `log2` of a power of two
+  and `log10` of a power of ten are exact in every mode. Beside one, in the
+  finest formats, a directed mode steps outward for the arguments that
+  [The 64-bit logarithms](../math/wide-log.md) lists.
+
+- **Cost**: no division. The kernels work on two 64-bit limbs: about fifty
+  64-bit multiplications for an exponential and forty for a logarithm, at the
+  instruction counts of [Cost](../guide/cost.md).
+
 ## Not provided
 
-Mixed-format products and quotients, the reciprocal, the decimal text of a
-binary value (`display`), the mathematical functions and interpolation exist for
-the 32-bit types only.
+The decimal text of a binary value (`display`), the other faithful functions
+(powers, sine, cosine, arctangent), the integer power and interpolation exist
+for the 32-bit types only.
 
 ## Checked by
 
@@ -81,6 +138,25 @@ the 32-bit types only.
   types on 8-bit raw values, against the definition), `wide_conversions_small`
   (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
   to four bytes: no panic, and the value or the error of `Dec32`).
+- Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
+  root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
+  at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic: every
+  `u128`), `wide_round_magnitude_definition` (the rounding of a quotient given
+  by its magnitudes: 8-bit quotient, 4-bit divisor, against the definition of
+  each mode), `wide_round_magnitude_total` (its whole domain: no panic, the
+  quotient or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and
+  `Dec64<2>`: every 12-bit raw value, by squaring), `wide_sqrt_total` (every
+  `i64` in `Fx64<62>`, every 16-bit multiple of 2^48 in `Dec64<18>`: no panic,
+  `None` exactly for a negative value), `wide_recip_small` (8-bit raw values,
+  against the definition), `wide_hypot_correctly_rounded_8` (every pair of 8-bit
+  legs, by squaring), `wide_hypot_total` (no panic at the top of the range: one
+  leg a multiple of 2^56, the other among six values), `wide_mul_to_small` and
+  `wide_div_to_small` (8-bit raw values, the divisors of a quotient from -8 to
+  7, scaled up and down, against the definition), `fx64_mul_to_total` (every
+  pair of `i64`: no panic, checked and saturating forms agree),
+  `dec64_mul_to_two_divisions_small` (a step of 10^19: the two divisions against
+  the definition), `fx64_div_to_range` (the widest factor, every `i64` dividend:
+  where the numerator leaves 128 bits).
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit
@@ -93,18 +169,58 @@ the 32-bit types only.
   per mode; `mul_range`, `div_range` (with the clamped quotient),
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
-  and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
-  `parse_grammar`, `parse_reads_back_display`).
+  and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+- Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
+  (one column per mode, both signs), `isqrt_rem_wide_table`,
+  `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table` (one column per mode);
+  in `src/fx64.rs` and `src/dec64.rs`, `sqrt_known_values`,
+  `recip_known_values`, `hypot_known_values`, `mul_to_formats`, `mul_to_range`,
+  `div_to_formats`, `div_to_range`, and `mul_to_two_divisions` for the decimal.
+- `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
+  `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
+  `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests
+  `text_bytes_*::dec64` and `text_bytes_wide_*`, grid test `grid_text_bytes`
+  (every `D`), exhaustive test `text_bytes_small_values`, the link check
+  `checks/no-fmt/check.sh`. See [`Dec32::checked_text`](dec.md).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
   `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
   `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
   modes read on the remainder (`is_rounded_quotient_wide`), itself compared with
   the 64-bit definition by `wide_reference_agrees`.
+- Oracle tests of the functions, `roots64_*` (`sqrt`, `sqrt_of_a_square`,
+  `sqrt_is_monotonic`, `recip`, `hypot`), `to64_*` (`mul_to`, `div_to`),
+  `same_as_fx32_*` and `same_as_dec32_*` (the 32-bit function on the same value
+  gives the same result), against a 256-bit reference (`tests/common/wide.rs`)
+  whose own arithmetic is checked by `reference_256_is_sound`.
 - Grid tests `grid_fx64` (every `F`), `grid_dec64` (every `D`), `grid_conv64`
   (all 1197 pairs of a `D` and an `F`, with the round trip of W4 and the
   exactness of the conversion to decimal for `D >= F`), with a reference that
   computes the rounding where the oracle checks a candidate against the
   definition.
-- Exhaustive tests `wide_types_small_values`, `dec64_parses_as_dec32`.
-- `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built;
-  `Fx64::<40>` and `Dec64::<12>` cannot be narrowed.
+- Grid tests of the functions: `grid_roots64` (every `F` and every `D`),
+  `grid_hypot64`, `grid_fx64_to` and `grid_dec64_to` (triples of formats that
+  reach every path: scaled up, scaled down, one division and two).
+- Exhaustive tests `wide_functions_small_values`, `wide_types_small_values`,
+  `dec64_parses_as_dec32`.
+- `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
+  operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
+  cannot be narrowed.
+- `checked_exp`, `checked_exp2`, `checked_exp10`: harnesses
+  `exp64_exact_points`, `exp64_reduce_total`, `exp64_kernel_total`,
+  `exp64_round_total`, `wide_mul_high_small_limbs`; unit tests
+  `exp_known_values`, `exp_exact_points_and_ends` and those of `src/exp64.rs`
+  (the constants recomputed by the reference, the measured error of the kernel
+  asserted against its bound, the rounding table with one column per mode);
+  oracle tests `exp64_*`; grid test `grid_exp64`; exhaustive test
+  `exp64_small_formats`.
+- `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log64_exact_points`,
+  `log64_of_non_positive_is_none`, `log64_kernel_total`, `log64_round_total`;
+  unit tests `log_known_values`, `log_exact_points_and_ends` and those of
+  `src/log64.rs`; oracle tests `log64_*`; grid test `grid_log64`; exhaustive
+  test `log64_small_arguments`.
+- Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
+  fits 32 bits, in four formats of each type: the two results are at most one
+  step apart, since both are faithful to the same value and neither is correctly
+  rounded; where the 32-bit result leaves its range the 64-bit one is at that
+  end or beyond).

@@ -1,0 +1,21 @@
+# The check that the text written into a byte buffer does not need
+# `core::fmt` (`checks/no-fmt/check.sh`): a bare-metal program that calls
+# only `checked_text`, whose symbols are then searched for the formatting
+# machinery. It is its own workspace, so the build of the crate never sees it.
+[package]
+name = "no-fmt"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+# One call of `Display`: `check.sh` checks that the search then finds
+# `core::fmt`, so a check that can no longer fail does not pass unnoticed.
+canary = []
+
+[dependencies]
+safenum = { path = "../.." }
+
+# The default release profile, as a user of the crate gets it.

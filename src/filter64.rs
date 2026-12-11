@@ -50,6 +50,7 @@ impl<const F: u32> LowPass64<F> {
     ///
     /// The mode belongs to the filter, not to each reading, because the
     /// rounded output is fed back into the state.
+    #[inline]
     pub const fn new(shift: u32, initial: Fx64<F>, mode: Rounding) -> Option<Self> {
         if shift > 62 {
             return None;
@@ -63,12 +64,14 @@ impl<const F: u32> LowPass64<F> {
     }
 
     /// The current output: the state rounded per the mode of the filter.
+    #[inline]
     pub const fn value(&self) -> Fx64<F> {
         // The state stays within the inputs times 2^shift, so this fits.
         Fx64::from_raw(sat_i64(shr_round_wide(self.state, self.shift, self.mode)))
     }
 
     /// Take one sample and return the new output.
+    #[inline]
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "|state| <= 2^63 * 2^shift <= 2^125, shift being at most 62, and the two other terms are i64 values"
@@ -82,6 +85,7 @@ impl<const F: u32> LowPass64<F> {
     }
 
     /// Restart from `value`, as after [`Self::new`].
+    #[inline]
     pub const fn reset(&mut self, value: Fx64<F>) {
         self.state = (value.raw() as i128) << self.shift;
     }
@@ -151,6 +155,7 @@ impl<const F: u32, const N: usize> MovingAverage64<F, N> {
     /// // The same limit as the 32-bit filter: 2^30 samples.
     /// let _ = safenum::MovingAverage64::<8, { (1 << 30) + 1 }>::new();
     /// ```
+    #[inline]
     pub const fn new() -> Self {
         let () = Self::WINDOW_OK;
         Self {
@@ -162,6 +167,7 @@ impl<const F: u32, const N: usize> MovingAverage64<F, N> {
     }
 
     /// How many samples the window holds: from 0 to `N`.
+    #[inline]
     pub const fn len(&self) -> usize {
         self.len
     }
@@ -172,6 +178,7 @@ impl<const F: u32, const N: usize> MovingAverage64<F, N> {
     }
 
     /// Take one sample; the oldest leaves the window once it is full.
+    #[inline]
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "N is in 1..=2^30, checked when the window is built: |sum| <= N * 2^63 <= 2^93 with two i64 terms; len <= N and next < N; N is not zero"
@@ -190,6 +197,7 @@ impl<const F: u32, const N: usize> MovingAverage64<F, N> {
 
     /// The mean of the window rounded per `mode`. `None` while it is
     /// empty.
+    #[inline]
     pub const fn value(&self, mode: Rounding) -> Option<Fx64<F>> {
         if self.len == 0 {
             return None;
@@ -201,6 +209,7 @@ impl<const F: u32, const N: usize> MovingAverage64<F, N> {
     }
 
     /// Empty the window, in constant time.
+    #[inline]
     pub const fn reset(&mut self) {
         self.sum = 0;
         self.len = 0;
@@ -253,6 +262,7 @@ impl<const F: u32> Integrator64<F> {
     /// leave room for at least one sample of one step on one side
     /// (`max >= dt` or `min <= -dt` in raw terms): an integrator that could
     /// never leave zero is a mistake in the limits.
+    #[inline]
     pub const fn new<const G: u32>(dt: Fx64<G>, min: Fx64<F>, max: Fx64<F>) -> Option<Self> {
         if dt.raw() <= 0 || min.raw() > 0 || max.raw() < 0 {
             return None;
@@ -283,6 +293,7 @@ impl<const F: u32> Integrator64<F> {
     }
 
     /// Take one sample: add it to the sum, which stops at the limits.
+    #[inline]
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "|sum| <= 2^125, since it stays within the limits, and |x| <= 2^63"
@@ -293,6 +304,7 @@ impl<const F: u32> Integrator64<F> {
 
     /// The integral, `sum * dt`, rounded per `mode`. Always within the
     /// limits.
+    #[inline]
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "sum is within lo..=hi, so |sum * step| <= |limit << G| <= 2^125"
@@ -312,6 +324,7 @@ impl<const F: u32> Integrator64<F> {
     }
 
     /// Back to zero.
+    #[inline]
     pub const fn reset(&mut self) {
         self.sum = 0;
     }

@@ -134,6 +134,19 @@ impl U128 {
         high.shl(128 - n).add(low.shr(n))
     }
 
+    /// The high half of `self * rhs`, from three 64-bit by 64-bit products:
+    /// `floor(self * rhs / 2^128)` less 0, 1 or 2. The product of the two
+    /// low limbs is left out; it and the two truncations of the cross
+    /// products are below 3 * 2^128 together.
+    pub(crate) const fn mul_high(self, rhs: Self) -> Self {
+        let lh = Self::mul(self.lo, rhs.hi);
+        let hl = Self::mul(self.hi, rhs.lo);
+        // At most the high half of the full product: no wrap.
+        Self::mul(self.hi, rhs.hi)
+            .add(Self { hi: 0, lo: lh.hi })
+            .add(Self { hi: 0, lo: hl.hi })
+    }
+
     /// `self < rhs`.
     pub(crate) const fn lt(self, rhs: Self) -> bool {
         self.hi < rhs.hi || (self.hi == rhs.hi && self.lo < rhs.lo)
@@ -251,6 +264,58 @@ mod tests {
             };
             check(a, b, 1 + (next() % 127) as u32);
         }
+    }
+
+    /// The three-product high half against big-integer arithmetic, on the
+    /// carry patterns and on random operands: the true high half less 0, 1
+    /// or 2, and each of the three occurs.
+    #[test]
+    fn mul_high_is_the_high_half_less_at_most_two() {
+        use crate::big::Big;
+        let big = |x: U128| Big(std::vec![x.lo, x.hi]);
+        let (mut exact, mut one, mut two) = (false, false, false);
+        let mut check = |a: U128, b: U128| {
+            let want = big(a).mul(&big(b)).shr(128).low_u128();
+            let got = narrow(a.mul_high(b));
+            assert!(got <= want && want - got <= 2, "{a:?} * {b:?}");
+            match want - got {
+                0 => exact = true,
+                1 => one = true,
+                _ => two = true,
+            }
+        };
+        for ah in EDGES {
+            for al in EDGES {
+                for bh in EDGES {
+                    for bl in EDGES {
+                        check(U128 { hi: ah, lo: al }, U128 { hi: bh, lo: bl });
+                    }
+                }
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..20_000 {
+            let a = U128 {
+                hi: next(),
+                lo: next(),
+            };
+            let b = U128 {
+                hi: next(),
+                lo: next(),
+            };
+            check(a, b);
+        }
+        assert!(exact && one && two);
+        // Exact when the low limbs are zero.
+        let a = U128 { hi: 3 << 60, lo: 0 };
+        let b = U128 { hi: 5 << 59, lo: 0 };
+        assert_eq!(narrow(a.mul_high(b)), 15 << 119);
     }
 
     #[test]
