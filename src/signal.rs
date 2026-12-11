@@ -1,6 +1,8 @@
 //! Signals carried as raw integers: the linear coding `value = raw * factor
 //! + offset`, and the validity of what was received.
 
+use core::fmt::{self, Write as _};
+
 use crate::{Dec32, Rounding, convert::div_round_pos};
 
 /// A linear coding between a raw integer and a decimal value:
@@ -125,6 +127,70 @@ impl<T: Copy> Signal<T> {
     }
 }
 
+/// The fill written before and after a text of `len` characters in a field
+/// of `width`, in that order: together with the text they make `width`
+/// characters, or none is written when the text is already that long. A
+/// field without an alignment is aligned to the right, as a number is.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "half of pad is at most pad: the difference does not wrap"
+)]
+pub(crate) const fn padding(
+    len: usize,
+    width: Option<usize>,
+    align: Option<fmt::Alignment>,
+) -> (usize, usize) {
+    let pad = match width {
+        Some(width) => width.saturating_sub(len),
+        None => 0,
+    };
+    match align {
+        Some(fmt::Alignment::Left) => (0, pad),
+        Some(fmt::Alignment::Center) => (pad / 2, pad - pad / 2),
+        Some(fmt::Alignment::Right) | None => (pad, 0),
+    }
+}
+
+/// The value itself when there is one, written by its own `Display` with
+/// the flags of the formatter; otherwise a fixed text: `not available`,
+/// `error` or `out of range`.
+///
+/// The fixed texts honour the width, the fill and the alignment, and are
+/// aligned to the right when none is asked, so that they line up with the
+/// values in a column. The other flags do not apply to a word and are
+/// ignored: a precision never cuts it, and `0` and `+` add nothing.
+///
+/// ```
+/// use safenum::{Dec32, Signal};
+/// let speed: Signal<Dec32<1>> = Signal::Valid(Dec32::from_raw(505));
+/// assert_eq!(speed.to_string(), "50.5");
+/// let absent: Signal<Dec32<1>> = Signal::NotAvailable;
+/// assert_eq!(absent.to_string(), "not available");
+/// assert_eq!(format!("[{absent:>15}]"), "[  not available]");
+/// assert_eq!(format!("[{:<7}]", Signal::<Dec32<1>>::Error), "[error  ]");
+/// assert_eq!(Signal::<Dec32<1>>::OutOfRange.to_string(), "out of range");
+/// ```
+impl<T: fmt::Display> fmt::Display for Signal<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let word = match self {
+            Signal::Valid(value) => return value.fmt(f),
+            Signal::NotAvailable => "not available",
+            Signal::Error => "error",
+            Signal::OutOfRange => "out of range",
+        };
+        let (before, after) = padding(word.len(), f.width(), f.align());
+        let fill = f.fill();
+        for _ in 0..before {
+            f.write_char(fill)?;
+        }
+        f.write_str(word)?;
+        for _ in 0..after {
+            f.write_char(fill)?;
+        }
+        Ok(())
+    }
+}
+
 /// The description of a signal: its coding, the valid range of the raw
 /// integer, and the reserved codes.
 ///
@@ -213,6 +279,7 @@ impl<const D: u32> SignalDef<D> {
 #[cfg(test)]
 mod tests {
     extern crate std;
+    use std::format;
     use std::string::ToString;
 
     use super::*;
@@ -560,5 +627,82 @@ mod tests {
             Some(102)
         );
         assert_eq!(inside.checked_encode(Dec32::from_raw(495), Floor), Some(99));
+    }
+
+    #[test]
+    fn padding_splits_the_field() {
+        use fmt::Alignment::{Center, Left, Right};
+        // No width, or a text that fills the field: nothing is added.
+        for align in [None, Some(Left), Some(Center), Some(Right)] {
+            assert_eq!(padding(5, None, align), (0, 0));
+            assert_eq!(padding(5, Some(0), align), (0, 0));
+            assert_eq!(padding(5, Some(5), align), (0, 0));
+            assert_eq!(padding(5, Some(4), align), (0, 0));
+            assert_eq!(padding(usize::MAX, Some(3), align), (0, 0));
+        }
+        // To the right when nothing is asked.
+        assert_eq!(padding(5, Some(8), None), (3, 0));
+        assert_eq!(padding(5, Some(8), Some(Right)), (3, 0));
+        assert_eq!(padding(5, Some(8), Some(Left)), (0, 3));
+        // An odd remainder puts the extra fill after the text.
+        assert_eq!(padding(5, Some(8), Some(Center)), (1, 2));
+        assert_eq!(padding(5, Some(9), Some(Center)), (2, 2));
+        assert_eq!(padding(5, Some(6), Some(Center)), (0, 1));
+        assert_eq!(padding(0, Some(7), Some(Center)), (3, 4));
+        assert_eq!(
+            padding(0, Some(usize::MAX), Some(Center)),
+            (usize::MAX / 2, usize::MAX / 2 + 1)
+        );
+        assert_eq!(padding(1, Some(usize::MAX), None), (usize::MAX - 1, 0));
+    }
+
+    #[test]
+    fn display_of_each_state() {
+        type S = Signal<Dec32<2>>;
+        let value = S::Valid(Dec32::from_raw(-1234));
+        assert_eq!(value.to_string(), "-12.34");
+        assert_eq!(S::NotAvailable.to_string(), "not available");
+        assert_eq!(S::Error.to_string(), "error");
+        assert_eq!(S::OutOfRange.to_string(), "out of range");
+        // The words in a field: to the right unless asked otherwise.
+        assert_eq!(format!("{:8}", S::Error), "   error");
+        assert_eq!(format!("{:>8}", S::Error), "   error");
+        assert_eq!(format!("{:<8}", S::Error), "error   ");
+        assert_eq!(format!("{:^8}", S::Error), " error  ");
+        assert_eq!(format!("{:*^9}", S::Error), "**error**");
+        assert_eq!(format!("{:_<14}", S::OutOfRange), "out of range__");
+        assert_eq!(format!("{:-^15}", S::NotAvailable), "-not available-");
+        assert_eq!(format!("{:15}", S::NotAvailable), "  not available");
+        // A field that is too narrow cuts nothing.
+        assert_eq!(format!("{:3}", S::OutOfRange), "out of range");
+        assert_eq!(format!("{:13}", S::NotAvailable), "not available");
+        // Flags that do not apply to a word: the precision does not cut
+        // it, the zero flag does not fill with zeros, `+` adds no sign.
+        assert_eq!(format!("{:.2}", S::Error), "error");
+        assert_eq!(format!("{:8.2}", S::Error), "   error");
+        assert_eq!(format!("{:08}", S::Error), "   error");
+        assert_eq!(format!("{:+}", S::Error), "error");
+        assert_eq!(format!("{:#}", S::Error), "error");
+        // A width given as an argument.
+        let width = 7;
+        assert_eq!(format!("{:>width$}", S::Error), "  error");
+    }
+
+    #[test]
+    fn display_passes_the_flags_to_the_value() {
+        // The value is written by its own Display, flags included.
+        for x in [0i32, 7, -7, 1234, i32::MIN, i32::MAX] {
+            let s = Signal::Valid(x);
+            assert_eq!(format!("{s}"), format!("{x}"));
+            assert_eq!(format!("{s:>12}"), format!("{x:>12}"));
+            assert_eq!(format!("{s:<12}"), format!("{x:<12}"));
+            assert_eq!(format!("{s:*^13}"), format!("{x:*^13}"));
+            assert_eq!(format!("{s:+}"), format!("{x:+}"));
+            assert_eq!(format!("{s:+012}"), format!("{x:+012}"));
+        }
+        assert_eq!(format!("{:>6.1}", Signal::Valid("abc")), "     a");
+        assert_eq!(format!("{:6}", Signal::Valid("abc")), "abc   ");
+        let x = Dec32::<1>::from_raw(505);
+        assert_eq!(format!("{}", Signal::Valid(x)), "50.5");
     }
 }
