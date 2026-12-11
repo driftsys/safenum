@@ -24,7 +24,8 @@ use faithful::{
     powi_spec,
 };
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, div_round,
+    Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
+    div_round,
 };
 use wide::{FAR, U256, round_256, sqrt_ref_256};
 const MODES: [Rounding; 6] = [
@@ -3127,4 +3128,105 @@ mod float_grid {
             ]
         );
     }
+}
+
+/// The decimal text of `raw * 10^-digits`, from the integer formatting of
+/// the standard library: sign, integer part, a point and `digits` digits.
+fn text_of(raw: i128, digits: u32) -> String {
+    let (mag, sign) = (raw.unsigned_abs(), if raw < 0 { "-" } else { "" });
+    if digits == 0 {
+        return format!("{sign}{mag}");
+    }
+    let one = 10u128.pow(digits);
+    let frac = format!("{:018}", mag % one);
+    let frac = &frac[18 - digits as usize..];
+    format!("{sign}{}.{frac}", mag / one)
+}
+/// The contract of a `checked_text` on its buffer: `want` at its start when
+/// it is long enough, with nothing written after; `None`, and nothing
+/// written, for every shorter one.
+fn check_text(
+    want: &str,
+    max_len: usize,
+    write: impl for<'a> Fn(&'a mut [u8]) -> Option<&'a [u8]>,
+) {
+    let len = want.len();
+    assert!(len <= max_len, "{want}: longer than TEXT_LEN = {max_len}");
+    for size in 0..=max_len + 1 {
+        let mut buf = vec![b'#'; size];
+        if size < len {
+            assert_eq!(write(&mut buf), None, "{want} into {size}");
+            assert!(buf.iter().all(|&b| b == b'#'), "{want} into {size}");
+        } else {
+            assert_eq!(write(&mut buf), Some(want.as_bytes()), "{want} into {size}");
+            assert_eq!(&buf[..len], want.as_bytes(), "{want} into {size}");
+            assert!(buf[len..].iter().all(|&b| b == b'#'), "{want} into {size}");
+        }
+    }
+}
+
+/// `checked_text` of a `Dec32<D>`: the reference text, the text of
+/// `Display`, and the contract on the buffer; the longest text fills
+/// `TEXT_LEN` exactly.
+fn dec_text_chk<const D: u32>() {
+    for &r in &singles(D as u64 + 0x7E87) {
+        let x = Dec32::<D>::from_raw(r);
+        let want = text_of(r as i128, D);
+        assert_eq!(x.to_string(), want);
+        check_text(&want, Dec32::<D>::TEXT_LEN, |buf| x.checked_text(buf));
+    }
+    let longest = text_of(i32::MIN as i128, D);
+    assert_eq!(longest.len(), Dec32::<D>::TEXT_LEN, "D={D}");
+}
+/// The same for a `Dec64<D>`.
+fn dec64_text_chk<const D: u32>() {
+    for &r in &grid64(D as u64 + 0x7E88) {
+        let x = Dec64::<D>::from_raw(r);
+        let want = text_of(r as i128, D);
+        assert_eq!(x.to_string(), want);
+        check_text(&want, Dec64::<D>::TEXT_LEN, |buf| x.checked_text(buf));
+    }
+    let longest = text_of(i64::MIN as i128, D);
+    assert_eq!(longest.len(), Dec64::<D>::TEXT_LEN, "D={D}");
+}
+/// The same for the text of an `Fx32<F>` rounded to `DIGITS` digits; the
+/// longest text of all is that of the least `Fx32<0>`.
+fn fx_text_chk<const DIGITS: u32, const F: u32>() {
+    for m in [Rounding::Floor, Rounding::NearestTiesEven] {
+        for &r in &singles(DIGITS as u64 * 73 + F as u64 + 0x7E89) {
+            let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
+            let want = text_of(shown.scaled() as i128, DIGITS);
+            assert_eq!(shown.to_string(), want);
+            check_text(&want, FxDisplay::<DIGITS>::TEXT_LEN, |buf| {
+                shown.checked_text(buf)
+            });
+        }
+    }
+    if F == 0 {
+        let longest = Fx32::<0>::MIN.display::<DIGITS>(Rounding::Floor);
+        let mut buf = [0u8; 32];
+        assert_eq!(
+            longest.checked_text(&mut buf).map(<[u8]>::len),
+            Some(FxDisplay::<DIGITS>::TEXT_LEN),
+            "DIGITS={DIGITS}"
+        );
+    }
+}
+#[test]
+fn grid_text_bytes() {
+    each!(dec_text_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    each!(
+        dec64_text_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+    cross2!(
+        fx_text_chk,
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
 }

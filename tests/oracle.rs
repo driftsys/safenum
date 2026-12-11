@@ -9,13 +9,14 @@ use common::faithful::{
 };
 use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
-    MODES, exact_round, exact_round_wide, fit, fit64, is_rounded_quotient,
-    is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat, sat64,
+    MODES, check_text, decimal_text_ref, exact_round, exact_round_wide, fit, fit64,
+    is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat,
+    sat64,
 };
 use proptest::prelude::*;
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
-    SignalDef, div_round,
+    Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
+    Signal, SignalDef, div_round,
 };
 
 fn mode() -> impl Strategy<Value = Rounding> {
@@ -2342,3 +2343,61 @@ mod float {
     floats!(d9_f30, 9, 30);
     floats!(d4_f16, 4, 16);
 }
+
+/// `checked_text` against a text built digit by digit, and against
+/// `Display`: the same bytes, `None` for every shorter buffer, nothing
+/// written beyond the text.
+macro_rules! text_bytes {
+    ($name:ident, $d:literal, $digits:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+
+            proptest! {
+                #[test]
+                fn dec32(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    let want = decimal_text_ref(r as i128, $d);
+                    prop_assert_eq!(&x.to_string(), &want);
+                    check_text(&want, Dec32::<$d>::TEXT_LEN, |buf| x.checked_text(buf));
+                }
+
+                #[test]
+                fn dec64(r in raw64()) {
+                    let x = Dec64::<$d>::from_raw(r);
+                    let want = decimal_text_ref(r as i128, $d);
+                    prop_assert_eq!(&x.to_string(), &want);
+                    check_text(&want, Dec64::<$d>::TEXT_LEN, |buf| x.checked_text(buf));
+                }
+
+                #[test]
+                fn fx_display(r in raw(), m in mode()) {
+                    let shown = Fx32::<$f>::from_raw(r).display::<$digits>(m);
+                    let want = decimal_text_ref(shown.scaled() as i128, $digits);
+                    prop_assert_eq!(&shown.to_string(), &want);
+                    check_text(&want, FxDisplay::<$digits>::TEXT_LEN, |buf| shown.checked_text(buf));
+                }
+            }
+        }
+    };
+}
+text_bytes!(text_bytes_0, 0u32, 0u32, 0u32);
+text_bytes!(text_bytes_1, 1u32, 9u32, 0u32);
+text_bytes!(text_bytes_2, 2u32, 4u32, 16u32);
+text_bytes!(text_bytes_9, 9u32, 9u32, 30u32);
+
+/// The digits that only a 64-bit decimal has.
+macro_rules! text_bytes_wide {
+    ($name:ident, $d:literal) => {
+        proptest! {
+            #[test]
+            fn $name(r in raw64()) {
+                let x = Dec64::<$d>::from_raw(r);
+                let want = decimal_text_ref(r as i128, $d);
+                prop_assert_eq!(&x.to_string(), &want);
+                check_text(&want, Dec64::<$d>::TEXT_LEN, |buf| x.checked_text(buf));
+            }
+        }
+    };
+}
+text_bytes_wide!(text_bytes_wide_10, 10u32);
+text_bytes_wide!(text_bytes_wide_18, 18u32);

@@ -58,4 +58,7 @@ dec64_mul_to_two           10      274      279
 dec64_div_to               10      381      389
 dec64_div_to_down          10      196      352
 dec64_sqrt                 10     2950     3139
-dec64_recip               272      285      287
+dec64_recip                17      281      287
+dec32_text                 13      162      229
+dec64_text                 15      477      683
+fx32_display_text         231      291      421
