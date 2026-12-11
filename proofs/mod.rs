@@ -1628,6 +1628,8 @@ fn exp_total() {
     let mut i = 0;
     while i < 6 {
         let one = if i < 3 { 1 << 24 } else { 100 };
+        // What the model of the exponentials allows.
+        assert!(allows::exp(raw, one, mode, results[i]));
         match results[i] {
             Some(r) => {
                 assert!(r >= 0);
@@ -3595,53 +3597,6 @@ fn model_div_int_recip_conform() {
     assert!(allows::recip(a, model::dec::recip_is_none(a), r));
 }
 
-/// The exponentials satisfy what their model allows: every i32 argument,
-/// every mode, the three functions, in Fx32<24> and Dec32<2>.
-#[kani::proof]
-#[kani::unwind(10)]
-fn model_exp_conforms() {
-    let raw: i32 = kani::any();
-    let mode = any_mode();
-    let fx = Fx32::<24>::from_raw(raw);
-    let dec = Dec32::<2>::from_raw(raw);
-    assert!(allows::exp(
-        raw,
-        1 << 24,
-        mode,
-        fx.checked_exp(mode).map(|r| r.raw())
-    ));
-    assert!(allows::exp(
-        raw,
-        1 << 24,
-        mode,
-        fx.checked_exp2(mode).map(|r| r.raw())
-    ));
-    assert!(allows::exp(
-        raw,
-        1 << 24,
-        mode,
-        fx.checked_exp10(mode).map(|r| r.raw())
-    ));
-    assert!(allows::exp(
-        raw,
-        100,
-        mode,
-        dec.checked_exp(mode).map(|r| r.raw())
-    ));
-    assert!(allows::exp(
-        raw,
-        100,
-        mode,
-        dec.checked_exp2(mode).map(|r| r.raw())
-    ));
-    assert!(allows::exp(
-        raw,
-        100,
-        mode,
-        dec.checked_exp10(mode).map(|r| r.raw())
-    ));
-}
-
 /// The logarithms, the powers and the trigonometric functions satisfy what
 /// their models allow, in Fx32<24> and Dec32<2>. The predicates only bind
 /// fixed cases, so only these are run: an argument that is not positive for
@@ -3706,6 +3661,28 @@ fn model_fixed_cases_conform() {
         raw,
         dz.checked_atan2(dec, mode).map(|r| r.raw())
     ));
+}
+
+/// The quotient satisfies what the model of its value allows, for every
+/// 8-bit raw dividend and non-zero divisor, in Fx32<24> and Dec32<2>: the
+/// definition of each mode and the two consequences the model states. (So
+/// the model is not empty. On full operands it rests on what its
+/// documentation says.)
+#[kani::proof]
+fn model_div_exact_conforms_8() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    // -128 / -1 is 128, out of the range of Fx32<24>.
+    kani::assume(b != 0 && a != -128);
+    let mode = any_mode();
+    // 127 * 2^24 / 1 < 2^31: every quotient fits.
+    let q = Fx32::<24>::from_raw(a)
+        .checked_div(Fx32::from_raw(b), mode)
+        .unwrap();
+    assert!(allows::div_exact(a, b, 1 << 24, mode, q.raw() as i64));
+    let q = Dec32::<2>::from_raw(a)
+        .checked_div(Dec32::from_raw(b), mode)
+        .unwrap();
+    assert!(allows::div_exact(a, b, 100, mode, q.raw() as i64));
 }
 
 /// A caller with the models. A duty cycle, the ratio of a measurement to
