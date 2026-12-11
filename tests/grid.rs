@@ -650,12 +650,10 @@ fn dec_ops<const D: u32>() {
         );
         let s = format!("{xa}");
         assert_eq!(s, disp(a, D), "display D={D} {a}");
+        flags_chk(&xa, &s, a < 0, D, a.unsigned_abs());
         // Debug: the type with its digits, around the same exact text.
         assert_eq!(format!("{xa:?}"), format!("Dec32<{D}>({s})"));
         assert_eq!(format!("{xa:#?}"), format!("Dec32<{D}>(\n    {s},\n)"));
-        assert_eq!(format!("{xa:>30}"), s);
-        assert_eq!(format!("{xa:.1}"), s);
-        assert_eq!(format!("{xa:+}"), s, "plus flag");
         assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
         assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
@@ -810,6 +808,47 @@ fn signal_chk<const D: u32>() {
         }
     }
 }
+/// The flags of a formatter on a decimal text whose plain form is `plain`.
+/// Second reference: the plain text placed in the field as the standard
+/// library places a string, with the sign, the zeros and the digits a
+/// precision adds counted here. The width and the precision come from
+/// `seed`.
+fn flags_chk<T: std::fmt::Display>(x: &T, plain: &str, negative: bool, digits: u32, seed: u32) {
+    let (w, p) = ((seed % 29) as usize, (seed % 13) as usize);
+    let at = format!("{plain:?} w={w} p={p}");
+    assert_eq!(format!("{x:w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:>w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:<w$}"), format!("{plain:<w$}"), "{at}");
+    assert_eq!(format!("{x:^w$}"), format!("{plain:^w$}"), "{at}");
+    assert_eq!(format!("{x:#^w$}"), format!("{plain:#^w$}"), "{at}");
+    // The plus sign, for a value that is not negative.
+    let signed = if negative {
+        plain.to_string()
+    } else {
+        format!("+{plain}")
+    };
+    assert_eq!(format!("{x:+}"), signed, "{at}");
+    assert_eq!(format!("{x:<+w$}"), format!("{signed:<w$}"), "{at}");
+    // Zeros between the sign and the digits, whatever the alignment.
+    let (sign, body) = signed.split_at(1);
+    let zeros = "0".repeat(w.saturating_sub(signed.len()));
+    assert_eq!(format!("{x:+0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    let (sign, body) = plain.split_at(usize::from(negative));
+    let zeros = "0".repeat(w.saturating_sub(plain.len()));
+    assert_eq!(format!("{x:0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    assert_eq!(format!("{x:*<0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    // A precision adds zeros beyond the digits and removes nothing.
+    let d = digits as usize;
+    let longer = if p > d {
+        let point = if d == 0 { "." } else { "" };
+        format!("{plain}{point}{}", "0".repeat(p - d))
+    } else {
+        plain.to_string()
+    };
+    assert_eq!(format!("{x:.p$}"), longer, "{at}");
+    assert_eq!(format!("{x:>w$.p$}"), format!("{longer:>w$}"), "{at}");
+}
+
 /// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
 /// has `f` decimal digits, found one at a time. Written here a second
 /// time, apart from the oracle's.
@@ -928,7 +967,7 @@ fn grid_signal() {
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {
     let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
     for m in MODES {
-        for &r in &s {
+        for (i, &r) in s.iter().enumerate() {
             let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
             let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
             assert_eq!(
@@ -946,6 +985,12 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
                 format!("{sign}{}.{frac}", mag / p10(DIGITS))
             };
             assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            // The flags do not depend on how the value was rounded, and one
+            // value in eight keeps this test within the time of the emulated
+            // targets.
+            if m == NearestTiesEven && i % 8 == 0 {
+                flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
+            }
             assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
             if DIGITS >= F {
                 // Exact: the text holds the value itself.
@@ -2637,6 +2682,7 @@ fn dec64_chk<const D: u32>() {
         );
         let shown = x.to_string();
         assert_eq!(shown.parse(), Ok(x), "{shown}");
+        flags_chk(&x, &shown, a < 0, D, (a.unsigned_abs() % 1009) as u32);
         // The text is the integer with a point D digits from the end.
         let digits: String = shown.chars().filter(|c| *c != '.').collect();
         assert_eq!(digits.parse::<i128>(), Ok(a as i128), "{shown}");
