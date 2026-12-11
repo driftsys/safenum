@@ -87,7 +87,12 @@ Proved for all inputs:
   operands; the value of the exact operations (sums, negation, integers,
   rescaling to more bits or digits, narrowing) for every 64-bit operand; the
   absence of panic of the binary product, of the integer factors and of
-  `round_to_int` for every pair of 64-bit values.
+  `round_to_int` for every pair of 64-bit values. Their functions: the 128-bit
+  integer root on 16-bit radicands and at the top of its range, and its absence
+  of panic for every 128-bit radicand; the square root, the reciprocal, the
+  hypotenuse and the mixed-format products and quotients against the definition
+  of each mode on small operands; the absence of panic of the binary root and of
+  the mixed-format binary product for every 64-bit value.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -143,6 +148,11 @@ Not proved, tested only:
 - The **value** of a product, a quotient or a conversion of the 64-bit types on
   full 64-bit operands: a symbolic 128-bit multiplication or division is beyond
   the solver. The tests reach every format and both ends of the range.
+- The **value** of a square root, a reciprocal, a hypotenuse or a mixed-format
+  product or quotient of the 64-bit types beyond the small operands above, and
+  the absence of panic of the decimal ones on a full 64-bit operand: the root
+  runs 64 steps on a 128-bit radicand. The tests check the definition in 256
+  bits, in every format.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm

@@ -7,6 +7,7 @@ use common::faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
     exp_window, log_eta,
 };
+use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
     MODES, check_text, decimal_text_ref, exact_round, exact_round_wide, fit, fit64,
     is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, parse_ref64, sat,
@@ -1921,6 +1922,324 @@ roundtrip64!(roundtrip64_9_30, 9u32, 30u32, false);
 roundtrip64!(roundtrip64_18_62, 18u32, 62u32, true);
 roundtrip64!(roundtrip64_18_60, 18u32, 60u32, false);
 roundtrip64!(roundtrip64_0_0, 0u32, 0u32, true);
+
+/// Does the rounded root of `n` leave the `i64` range? The root is at least
+/// `2^63` after rounding: from `2^126` on when rounded down, above
+/// `(2^63 - 1)^2` when rounded up, above `(2^63 - 1/2)^2` to the nearest.
+fn root_leaves_i64(n: u128, m: Rounding) -> bool {
+    let max = i64::MAX as u128;
+    match m {
+        Rounding::Floor | Rounding::Trunc => n >= 1 << 126,
+        Rounding::Ceil => n > max * max,
+        // 4 n > (2^64 - 1)^2 = 4 max^2 + 4 max + 1.
+        _ => n > max * max + max,
+    }
+}
+
+/// The reference of a result of the 64-bit types: `Some` in the `i64`
+/// range, where [`FAR`] never is.
+fn fit_far(x: i128) -> Option<i128> {
+    assert!(x.abs() <= FAR);
+    fit64(x)
+}
+
+/// `a * b * up / down` of the magnitudes, with the sign of the product.
+fn scaled_product(a: i64, b: i64, up: u128, down: u128, m: Rounding) -> i128 {
+    let prod = a.unsigned_abs() as u128 * b.unsigned_abs() as u128;
+    // The product is at most 2^126; `up` is one unless the product is
+    // scaled up, where the reference takes it as it comes.
+    let n = if up == 1 {
+        U256::new(prod)
+    } else {
+        U256::mul(prod, up)
+    };
+    exact_round_256((a < 0) != (b < 0), n, down, m)
+}
+
+/// `a * up / (b * down)` of the magnitudes, with the sign of the quotient.
+fn scaled_quotient(a: i64, b: i64, up: u128, down: u128, m: Rounding) -> i128 {
+    let n = U256::mul(a.unsigned_abs() as u128, up);
+    exact_round_256((a < 0) != (b < 0), n, b.unsigned_abs() as u128 * down, m)
+}
+
+/// The square root, the reciprocal and the hypotenuse of one 64-bit format,
+/// with scale `$one`, against the definitions.
+macro_rules! roots64 {
+    ($name:ident, $t:ty, $one:expr) => {
+        mod $name {
+            use super::*;
+            type T = $t;
+            const ONE: u128 = $one;
+            proptest! {
+                #[test]
+                fn sqrt(a in raw64(), m in mode()) {
+                    let got = T::from_raw(a).checked_sqrt(m);
+                    if a < 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let r = got.expect("the root of a value that is not negative").raw();
+                        prop_assert!(r >= 0);
+                        prop_assert!(is_rounded_sqrt_256(a as u128 * ONE, m, r as u128), "{}", r);
+                    }
+                }
+
+                #[test]
+                fn sqrt_of_a_square(k in any::<u64>(), m in mode()) {
+                    // The smallest raw root whose square is a raw value:
+                    // a power of the base with half the bits or digits.
+                    let base: u128 = if ONE.is_multiple_of(10) { 10 } else { 2 };
+                    let mut unit: u128 = 1;
+                    while !(unit * unit).is_multiple_of(ONE) {
+                        unit *= base;
+                    }
+                    // A multiple of it whose square is in range: up to the
+                    // root of the largest value.
+                    let top = sqrt_ref_256(i64::MAX as u128 * ONE, Rounding::Floor);
+                    let r = (k as u128 % (top / unit + 1)) * unit;
+                    let x = T::from_raw((r * r / ONE) as i64);
+                    prop_assert_eq!(x.checked_sqrt(m), Some(T::from_raw(r as i64)));
+                }
+
+                #[test]
+                fn sqrt_is_monotonic(a in raw64(), b in raw64(), m in mode()) {
+                    let (lo, hi) = (a.min(b).max(0), a.max(b).max(0));
+                    prop_assert!(T::from_raw(lo).checked_sqrt(m) <= T::from_raw(hi).checked_sqrt(m));
+                }
+
+                #[test]
+                fn recip(a in raw64(), m in mode()) {
+                    let got = T::from_raw(a).checked_recip(m).map(|v| v.raw() as i128);
+                    if a == 0 {
+                        prop_assert_eq!(got, None);
+                    } else {
+                        let want = exact_round_256(a < 0, U256::new(ONE * ONE), a.unsigned_abs() as u128, m);
+                        prop_assert_eq!(got, fit_far(want));
+                    }
+                }
+
+                #[test]
+                fn hypot(a in raw64(), b in raw64(), m in mode()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (ua, ub) = (a.unsigned_abs() as u128, b.unsigned_abs() as u128);
+                    let n = ua * ua + ub * ub;
+                    let got = x.checked_hypot(y, m);
+                    prop_assert_eq!(got, y.checked_hypot(x, m));
+                    match got {
+                        Some(r) => {
+                            let r = r.raw() as u128;
+                            prop_assert!(is_rounded_sqrt_256(n, m, r), "{}", r);
+                            prop_assert!(r >= ua && r >= ub);
+                        }
+                        // A None is a true overflow.
+                        None => prop_assert!(root_leaves_i64(n, m)),
+                    }
+                    prop_assert_eq!(got.is_none(), root_leaves_i64(n, m));
+                }
+            }
+        }
+    };
+}
+
+roots64!(roots64_fx_0, Fx64<0>, 1);
+roots64!(roots64_fx_1, Fx64<1>, 1 << 1);
+roots64!(roots64_fx_17, Fx64<17>, 1 << 17);
+roots64!(roots64_fx_32, Fx64<32>, 1 << 32);
+roots64!(roots64_fx_62, Fx64<62>, 1 << 62);
+roots64!(roots64_dec_0, Dec64<0>, 1);
+roots64!(roots64_dec_2, Dec64<2>, 100);
+roots64!(roots64_dec_9, Dec64<9>, 10u128.pow(9));
+roots64!(roots64_dec_12, Dec64<12>, 10u128.pow(12));
+roots64!(roots64_dec_18, Dec64<18>, 10u128.pow(18));
+
+/// The product and the quotient of two 64-bit formats into a third, with
+/// `$scale(n)` the scale of `n` bits or digits, against the definition.
+macro_rules! to64 {
+    ($name:ident, $ty:ident, $scale:expr, $f:literal, $g:literal, $out:literal) => {
+        mod $name {
+            use super::*;
+            const SCALE: fn(u32) -> u128 = $scale;
+            proptest! {
+                #[test]
+                fn mul_to(a in raw64(), b in raw64(), m in mode()) {
+                    let (x, y) = ($ty::<$f>::from_raw(a), $ty::<$g>::from_raw(b));
+                    let (bits, out): (u32, u32) = ($f + $g, $out);
+                    let want = scaled_product(
+                        a,
+                        b,
+                        SCALE(out.saturating_sub(bits)),
+                        SCALE(bits.saturating_sub(out)),
+                        m,
+                    );
+                    let got: Option<$ty<$out>> = x.checked_mul_to(y, m);
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), fit_far(want));
+                    let got: $ty<$out> = x.saturating_mul_to(y, m);
+                    prop_assert_eq!(got.raw() as i128, sat64(want));
+                }
+
+                #[test]
+                fn div_to(a in raw64(), b in raw64(), m in mode()) {
+                    let (x, y) = ($ty::<$f>::from_raw(a), $ty::<$g>::from_raw(b));
+                    let got: Option<$ty<$out>> = x.checked_div_to(y, m);
+                    let clamped: Option<$ty<$out>> = x.saturating_div_to(y, m);
+                    if b == 0 {
+                        prop_assert_eq!(got, None);
+                        prop_assert_eq!(clamped, None);
+                    } else {
+                        let (up, down): (u32, u32) = ($out + $g, $f);
+                        let want = scaled_quotient(
+                            a,
+                            b,
+                            SCALE(up.saturating_sub(down)),
+                            SCALE(down.saturating_sub(up)),
+                            m,
+                        );
+                        prop_assert_eq!(got.map(|v| v.raw() as i128), fit_far(want));
+                        prop_assert_eq!(clamped.map(|v| v.raw() as i128), Some(sat64(want)));
+                    }
+                }
+            }
+        }
+    };
+}
+
+fn scale2(bits: u32) -> u128 {
+    1 << bits
+}
+fn scale10(digits: u32) -> u128 {
+    10u128.pow(digits)
+}
+
+to64!(to64_fx_32_32_32, Fx64, scale2, 32u32, 32u32, 32u32);
+to64!(to64_fx_40_20_32, Fx64, scale2, 40u32, 20u32, 32u32);
+to64!(to64_fx_0_0_62, Fx64, scale2, 0u32, 0u32, 62u32);
+to64!(to64_fx_62_62_0, Fx64, scale2, 62u32, 62u32, 0u32);
+to64!(to64_fx_62_0_0, Fx64, scale2, 62u32, 0u32, 0u32);
+to64!(to64_fx_0_62_62, Fx64, scale2, 0u32, 62u32, 62u32);
+to64!(to64_fx_62_62_62, Fx64, scale2, 62u32, 62u32, 62u32);
+to64!(to64_fx_17_3_50, Fx64, scale2, 17u32, 3u32, 50u32);
+to64!(to64_dec_4_4_4, Dec64, scale10, 4u32, 4u32, 4u32);
+to64!(to64_dec_2_6_2, Dec64, scale10, 2u32, 6u32, 2u32);
+to64!(to64_dec_0_0_18, Dec64, scale10, 0u32, 0u32, 18u32);
+to64!(to64_dec_18_18_0, Dec64, scale10, 18u32, 18u32, 0u32);
+to64!(to64_dec_18_18_17, Dec64, scale10, 18u32, 18u32, 17u32);
+to64!(to64_dec_18_0_0, Dec64, scale10, 18u32, 0u32, 0u32);
+to64!(to64_dec_0_18_18, Dec64, scale10, 0u32, 18u32, 18u32);
+to64!(to64_dec_18_18_18, Dec64, scale10, 18u32, 18u32, 18u32);
+to64!(to64_dec_12_9_2, Dec64, scale10, 12u32, 9u32, 2u32);
+
+/// A value that fits 32 bits gives the same result through the 64-bit type
+/// as through the 32-bit one, when that result fits 32 bits too; where it
+/// does not, the 32-bit type has no result.
+macro_rules! same_as_32 {
+    ($name:ident, $narrow:ident, $wide:ident, $to_wide:ident, $to_narrow:ident, $f:literal, $g:literal, $out:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn functions(a in raw(), b in raw(), m in mode()) {
+                    let (x, y) = ($narrow::<$f>::from_raw(a), $narrow::<$f>::from_raw(b));
+                    let (wx, wy) = (x.$to_wide(), y.$to_wide());
+                    prop_assert_eq!(x.checked_sqrt(m), wx.checked_sqrt(m).and_then(|v| v.$to_narrow()));
+                    prop_assert_eq!(x.checked_recip(m), wx.checked_recip(m).and_then(|v| v.$to_narrow()));
+                    prop_assert_eq!(x.checked_hypot(y, m), wx.checked_hypot(wy, m).and_then(|v| v.$to_narrow()));
+                }
+
+                #[test]
+                fn formats(a in raw(), b in raw(), m in mode()) {
+                    let (x, y) = ($narrow::<$f>::from_raw(a), $narrow::<$g>::from_raw(b));
+                    let (wx, wy) = (x.$to_wide(), y.$to_wide());
+                    let narrow: Option<$narrow<$out>> = x.checked_mul_to(y, m);
+                    let wide: Option<$wide<$out>> = wx.checked_mul_to(wy, m);
+                    prop_assert_eq!(narrow, wide.and_then(|v| v.$to_narrow()));
+                    let narrow: Option<$narrow<$out>> = x.checked_div_to(y, m);
+                    let wide: Option<$wide<$out>> = wx.checked_div_to(wy, m);
+                    prop_assert_eq!(narrow, wide.and_then(|v| v.$to_narrow()));
+                }
+            }
+        }
+    };
+}
+
+same_as_32!(
+    same_as_fx32_16,
+    Fx32,
+    Fx64,
+    to_fx64,
+    checked_to_fx32,
+    16u32,
+    16u32,
+    16u32
+);
+same_as_32!(
+    same_as_fx32_0_30,
+    Fx32,
+    Fx64,
+    to_fx64,
+    checked_to_fx32,
+    0u32,
+    30u32,
+    30u32
+);
+same_as_32!(
+    same_as_fx32_30_0,
+    Fx32,
+    Fx64,
+    to_fx64,
+    checked_to_fx32,
+    30u32,
+    30u32,
+    0u32
+);
+same_as_32!(
+    same_as_fx32_24_8,
+    Fx32,
+    Fx64,
+    to_fx64,
+    checked_to_fx32,
+    24u32,
+    8u32,
+    12u32
+);
+same_as_32!(
+    same_as_dec32_4,
+    Dec32,
+    Dec64,
+    to_dec64,
+    checked_to_dec32,
+    4u32,
+    4u32,
+    4u32
+);
+same_as_32!(
+    same_as_dec32_0_9,
+    Dec32,
+    Dec64,
+    to_dec64,
+    checked_to_dec32,
+    0u32,
+    9u32,
+    9u32
+);
+same_as_32!(
+    same_as_dec32_9_0,
+    Dec32,
+    Dec64,
+    to_dec64,
+    checked_to_dec32,
+    9u32,
+    9u32,
+    0u32
+);
+same_as_32!(
+    same_as_dec32_2_3,
+    Dec32,
+    Dec64,
+    to_dec64,
+    checked_to_dec32,
+    2u32,
+    3u32,
+    1u32
+);
 
 /// The float conversions (feature `float`), against exact integer checks
 /// and, where one operation of the hardware is correctly rounded, against it.
