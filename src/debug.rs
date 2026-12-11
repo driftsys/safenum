@@ -91,6 +91,8 @@ impl TypeName {
     pub(crate) const fn as_bytes(&self) -> &[u8] {
         match self.bytes.split_at_checked(self.len) {
             Some((name, _)) => name,
+            // Not reached: `push` never moves `len` past the buffer. No
+            // test runs this line (checks/coverage/uncovered.txt).
             None => &[],
         }
     }
