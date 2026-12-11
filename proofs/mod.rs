@@ -3553,3 +3553,36 @@ mod defmt_proofs {
         assert!(logged.as_bytes().first() != Some(&b'?'));
     }
 }
+
+/// Probe for the models: a small caller. A 16-bit raw temperature, factor
+/// 0.25 and offset -40.00, scaled by a gain between 0.50 and 2.00 and
+/// compared with a limit: the scaled value stays within the bound that the
+/// largest decoded value and the largest gain give.
+#[kani::proof]
+fn caller_probe() {
+    let coding = Linear::<2>::new(Dec32::from_raw(25), Dec32::from_raw(-4000)).unwrap();
+    let raw: u16 = kani::any();
+    let gain: i32 = kani::any();
+    kani::assume(50 <= gain && gain <= 200);
+    let value = coding.checked_decode(raw as i64).unwrap();
+    let scaled = value
+        .checked_mul_to::<2, 2>(Dec32::from_raw(gain), any_mode())
+        .unwrap();
+    // 65535 * 0.25 - 40 = 16343.75, times 2.00.
+    assert!(scaled.raw() <= 3_268_750 && scaled.raw() >= -8_000);
+}
+
+/// The same caller with a quotient: the decoded value divided by the gain.
+#[kani::proof]
+fn caller_probe_div() {
+    let coding = Linear::<2>::new(Dec32::from_raw(25), Dec32::from_raw(-4000)).unwrap();
+    let raw: u16 = kani::any();
+    let gain: i32 = kani::any();
+    kani::assume(50 <= gain && gain <= 200);
+    let value = coding.checked_decode(raw as i64).unwrap();
+    let scaled = value
+        .checked_div(Dec32::from_raw(gain), any_mode())
+        .unwrap();
+    // 16343.75 / 0.50, and -40.00 / 0.50.
+    assert!(scaled.raw() <= 3_268_750 && scaled.raw() >= -8_000);
+}
