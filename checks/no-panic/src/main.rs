@@ -147,6 +147,7 @@ macro_rules! fx32 {
         bb(a.checked_to_dec::<9>(m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<9>(m).scaled());
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.to_fx64());
 
         if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
@@ -218,6 +219,7 @@ macro_rules! fx64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -363,6 +365,19 @@ pub extern "C" fn _start() -> ! {
     log(&bb(ParseDecError::Invalid));
     log(&bb(Signal::Valid(Dec32::<2>::from_raw(bb(1)))));
     log(&bb(Signal::<Fx32<16>>::NotAvailable));
+
+    // A signal in a field: its value, or the word of its state. The width
+    // is written in the format string: one passed as an argument (`w$`) is
+    // converted by `core::fmt` with a panic above `u16::MAX`, in the
+    // caller's code and not in this library.
+    let signal: Signal<Dec32<2>> = match bb(0u8) {
+        0 => Signal::Valid(Dec32::from_raw(bb(1))),
+        1 => Signal::NotAvailable,
+        2 => Signal::Error,
+        _ => Signal::OutOfRange,
+    };
+    let _ = write!(sink, "{:*^9}", signal);
+    let _ = write!(sink, "{signal}");
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 

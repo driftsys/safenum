@@ -86,6 +86,7 @@ mod fx64;
 mod int128;
 mod log;
 mod log64;
+mod parse;
 mod pow;
 mod rounding;
 mod signal;
