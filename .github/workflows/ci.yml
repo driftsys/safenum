@@ -147,6 +147,9 @@ jobs:
           - name: big-endian s390x
             recipe: test-be
             packages: gcc-s390x-linux-gnu libc6-dev-s390x-cross qemu-user
+          - name: ARMv7 soft-float
+            recipe: test-arm
+            packages: gcc-arm-linux-gnueabi libc6-dev-armel-cross qemu-user
     steps:
       - uses: actions/checkout@v4
       - name: install the pinned toolchain

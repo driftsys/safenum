@@ -67,6 +67,18 @@ test-be:
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
         cargo test --all --locked --target s390x-unknown-linux-gnu
 
+# The test suite on the instruction set of the target: ARMv7 with software
+# floating point, as `armv7r-none-eabi`, but with the Linux run-time that the
+# test harness needs, under qemu-arm (needs gcc-arm-linux-gnueabi,
+# libc6-dev-armel-cross and qemu-user). Built with optimisation, which halves
+# the run under emulation; overflow checks and debug assertions stay on.
+test-arm:
+    rustup target add armv7-unknown-linux-gnueabi
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER=arm-linux-gnueabi-gcc \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUNNER="qemu-arm -L /usr/arm-linux-gnueabi" \
+        cargo test --all --locked --target armv7-unknown-linux-gnueabi
+
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
 no-std:
