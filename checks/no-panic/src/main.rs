@@ -13,9 +13,13 @@
 use core::fmt::Write;
 use core::hint::black_box as bb;
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, SignalDef,
-    div_round,
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
+    SignalDef, div_round,
 };
+
+#[allow(dead_code, reason = "the check uses a part of the format")]
+#[path = "../../../tests/common/wire.rs"]
+mod wire;
 
 unsafe extern "C" {
     fn safenum_has_a_panic_path() -> !;
@@ -146,6 +150,7 @@ macro_rules! fx32 {
         bb(a.checked_to_dec::<9>(m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<9>(m).scaled());
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.to_fx64());
 
         if let Some(mut low_pass) = LowPass::<$f>::new(bb(3), a, m) {
@@ -217,6 +222,7 @@ macro_rules! fx64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        let _ = bb(T::parse(bb("1.5"), m));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -325,6 +331,7 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    serde_entries();
     // Text into a byte buffer, of a length the compiler cannot know.
     let mut text = [0u8; 24];
     if let Some(buf) = text.get_mut(..bb(8usize)) {
@@ -350,10 +357,43 @@ pub extern "C" fn _start() -> ! {
             .checked_text(buf)
             .map(<[u8]>::len));
     }
+    // A signal in a field: its value, or the word of its state. The width
+    // is written in the format string: one passed as an argument (`w$`) is
+    // converted by `core::fmt` with a panic above `u16::MAX`, in the
+    // caller's code and not in this library.
+    let signal: Signal<Dec32<2>> = match bb(0u8) {
+        0 => Signal::Valid(Dec32::from_raw(bb(1))),
+        1 => Signal::NotAvailable,
+        2 => Signal::Error,
+        _ => Signal::OutOfRange,
+    };
+    let _ = write!(sink, "{:*^9}", signal);
+    let _ = write!(sink, "{signal}");
     let _ = bb(bb("1.5").parse::<Dec32<2>>());
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 
     loop {}
+}
+
+/// The `serde` feature: each type into the minimal format of
+/// `tests/common/wire.rs` and back, in its human-readable form and in the
+/// other, and from a form that it refuses.
+fn serde_entries() {
+    use wire::{Wire, from_wire_quiet, to_wire_quiet};
+    for human in [bb(true), bb(false)] {
+        let text = Wire::text(bb("1.5"));
+        let wires = [Some(Wire::I32(bb(1))), Some(Wire::I64(bb(1))), text];
+        for wire in wires.iter().flatten() {
+            bb(from_wire_quiet::<Dec32<2>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Dec64<4>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Fx32<24>>(wire, human).is_ok());
+            bb(from_wire_quiet::<Fx64<32>>(wire, human).is_ok());
+        }
+        bb(to_wire_quiet(&Dec32::<2>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Dec64::<4>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Fx32::<24>::from_raw(bb(1)), human).is_ok());
+        bb(to_wire_quiet(&Fx64::<32>::from_raw(bb(1)), human).is_ok());
+    }
 }
 
 /// A writer that discards its input.
