@@ -1,0 +1,59 @@
+# Differential fuzzing (`just fuzz`): each target compares an operation family
+# with the exact reference model of tests/common on fuzzer-chosen inputs,
+# scales and rounding modes. Needs a nightly toolchain and cargo-fuzz.
+[package]
+name = "safenum-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+safenum = { path = "../.." }
+
+# Named so that the shared reference model compiles its float part only on request.
+[features]
+float = ["safenum/float"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "convert"
+path = "fuzz_targets/convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arith"
+path = "fuzz_targets/arith.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "functions"
+path = "fuzz_targets/functions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wide"
+path = "fuzz_targets/wide.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
