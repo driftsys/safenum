@@ -24,6 +24,7 @@ fmt:
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
     cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
+    cargo fmt --all --manifest-path checks/fuzz/Cargo.toml
 
 # Connective-tissue gate, no writes: prim formatting + floor lint.
 check:
@@ -36,6 +37,7 @@ fmt-check:
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
     cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/fuzz/Cargo.toml
 
 # Clippy with warnings denied, without and with the optional features.
 lint:
@@ -208,6 +210,62 @@ insn-count-check:
     fi
     echo "insn-count-check: the counts match the recorded table."
 
+# The fuzz targets of checks/fuzz, one per operation family.
+fuzz_targets := "convert arith functions wide text"
+
+# The nightly toolchain that builds the fuzz targets (cargo-fuzz needs one).
+fuzz_toolchain := "nightly-2026-08-21"
+
+# Differential fuzzing: run one target of checks/fuzz for a number of seconds
+# against the exact reference model, starting from the recorded corpus
+# (checks/fuzz/corpus/<target>.txt, one input per line in hexadecimal). Fails
+# on a difference or a panic, and leaves the input in checks/fuzz/artifacts.
+# Needs cargo-fuzz and the nightly toolchain named above.
+fuzz target seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just fuzz-unpack "{{ target }}"
+    cargo "+{{ fuzz_toolchain }}" fuzz run --fuzz-dir checks/fuzz "{{ target }}" -- \
+        -max_total_time="{{ seconds }}" -max_len=64 -print_final_stats=1
+
+# Compile the fuzz targets with the pinned toolchain, without running them: a
+# change of the reference model or of an operation must not break them unseen.
+fuzz-check:
+    cargo check --locked --manifest-path checks/fuzz/Cargo.toml
+
+# Every fuzz target in turn, each for the same number of seconds.
+fuzz-all seconds="60":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for target in {{ fuzz_targets }}; do
+        just fuzz "$target" "{{ seconds }}"
+    done
+
+# Write the recorded corpus of a fuzz target as files, beside what a run left.
+fuzz-unpack target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="checks/fuzz/corpus/{{ target }}"
+    mkdir -p "$dir"
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        # shellcheck disable=SC2059  # the line is the format: \xHH escapes only
+        printf "$(printf '%s' "$line" | sed 's/../\\x&/g')" >"$dir/recorded-$n"
+    done <"checks/fuzz/corpus/{{ target }}.txt"
+
+# Record the corpus of a fuzz target after a run: reduce it to the inputs that
+# reach distinct code, and write them to checks/fuzz/corpus/<target>.txt.
+fuzz-record target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo "+{{ fuzz_toolchain }}" fuzz cmin --fuzz-dir checks/fuzz "{{ target }}" -- -max_len=64
+    for file in "checks/fuzz/corpus/{{ target }}"/*; do
+        od -An -v -tx1 "$file" | tr -d ' \n'
+        echo
+    done | grep . | sort -u >"checks/fuzz/corpus/{{ target }}.txt"
+    wc -l "checks/fuzz/corpus/{{ target }}.txt"
+
 # Run the Kani proof harnesses in proofs/ (needs cargo-kani).
 kani:
     cargo kani --all-features
@@ -344,7 +402,7 @@ ci-scope:
             README.md | docs/*.md) tests=true mutants=true ;;
             AGENTS.md | CLAUDE.md | CHANGELOG.md | LICENSE | book.toml | bootstrap) ;;
             .editorconfig | .primignore | .git-std.toml | .githooks/*) ;;
-            .github/workflows/docs.yml | .github/workflows/release.yml) ;;
+            .github/workflows/docs.yml | .github/workflows/release.yml | .github/workflows/fuzz.yml) ;;
             *) tests=true mutants=true full=true ;;
         esac
     done
@@ -368,7 +426,7 @@ ci-scope-test:
     #      tests mutants full
     for path in src/lib.rs src/fx.rs tests/grid.rs tests/common/big.rs proofs/mod.rs \
         Cargo.toml Cargo.lock rust-toolchain.toml .cargo/mutants.toml justfile \
-        .github/workflows/ci.yml .gitignore docs/example.rs unknown/file; do
+        .github/workflows/ci.yml .gitignore docs/example.rs checks/fuzz/src/lib.rs unknown/file; do
         expect true true true "$path"
     done
     for path in README.md docs/README.md docs/math/exp.md; do
@@ -376,7 +434,7 @@ ci-scope-test:
     done
     for path in AGENTS.md CLAUDE.md CHANGELOG.md LICENSE book.toml bootstrap .editorconfig \
         .primignore .git-std.toml .githooks/pre-commit .github/workflows/docs.yml \
-        .github/workflows/release.yml; do
+        .github/workflows/release.yml .github/workflows/fuzz.yml; do
         expect false false false "$path"
     done
     expect true true true AGENTS.md src/lib.rs CHANGELOG.md

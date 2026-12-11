@@ -72,6 +72,7 @@ just test-be    # the test suite on big-endian s390x, under qemu (needs the s390
 just msrv       # build and test with the oldest supported compiler (Cargo.toml rust-version)
 just semver     # public interface against the last published version (needs cargo-semver-checks)
 just coverage-check  # uncovered lines of library code against checks/coverage/uncovered.txt (needs cargo-llvm-cov)
+just fuzz arith 600  # one fuzz target of checks/fuzz against the reference model, for 600 s (needs nightly and cargo-fuzz)
 just no-panic   # link check: no panic path in the public operations (part of `just build`)
 just no-fmt     # link check: `checked_text` does not link core::fmt (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
