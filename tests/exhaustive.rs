@@ -5,7 +5,8 @@ mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, powi_spec,
+    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide,
+    powi_spec, powi_spec_wide,
 };
 use common::{
     MODES, exact_round, fit, is_rounded_quotient, is_rounded_quotient_wide, is_rounded_sqrt,
@@ -1341,4 +1342,76 @@ fn text_bytes_small_values() {
             assert_eq!(shown.checked_text(&mut buf[..want.len() - 1]), None);
         }
     }
+}
+
+/// Every small base with every small integer exponent on the 64-bit types,
+/// in four small formats.
+#[test]
+fn powi64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec_wide(raw, n as i64, 1 << F);
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx64<{F}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec_wide(raw, n as i64, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec64<{D}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<5>();
+    dec::<0>();
+    dec::<1>();
+}
+
+/// Every small base with every small exponent on the 64-bit types,
+/// fractional ones included, in four small formats.
+#[test]
+fn pow64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec_wide(raw, exp, 1 << F);
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(raw).checked_pow(Fx64::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx64<{F}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec_wide(raw, exp, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(raw).checked_pow(Dec64::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec64<{D}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<3>();
+    fx::<5>();
+    dec::<1>();
+    dec::<2>();
 }

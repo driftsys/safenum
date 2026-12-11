@@ -22,7 +22,7 @@ use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
     check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
     check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec,
-    powi_spec,
+    pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
@@ -3598,6 +3598,243 @@ fn grid_text_bytes() {
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
             24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// Bases for the 64-bit powers of a format with scale `den`: small
+/// integers, the neighbours of one at several distances, a few powers of
+/// two and of ten of the format, the ends of the range and pseudo-random
+/// values, on both sides of zero.
+fn powi_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 2, 3, 5, 10, 46_341, 3_037_000_500, i64::MAX as i128];
+    v.extend([
+        d - 3,
+        d - 1,
+        d,
+        d + 1,
+        d + 2,
+        d + 1001,
+        d * 3 / 2,
+        d * 3,
+        d / 3,
+    ]);
+    v.extend([
+        d + (d >> 14),
+        d + (d >> 14) - 1,
+        d - (d >> 14),
+        d - (d >> 14) + 1,
+    ]);
+    v.extend([d + (d >> 20), d - (d >> 30), d + (d >> 40)]);
+    v.extend([
+        d * 2,
+        d * 4,
+        d / 2,
+        d / 8,
+        d * 10,
+        d / 10,
+        d / 5 + 1,
+        d * 7 / 10,
+    ]);
+    let mut r = Rng(seed | 1);
+    for _ in 0..6 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Integer exponents: the small ones, the ends of the range, and for a
+/// base beside one the exponents that bring the result to e and to the
+/// edge of the range.
+fn powi_exponents64(raw: i64, den: u64) -> Vec<i32> {
+    let mut v = vec![0, 1, 2, 3, 9, 31, 63, 64, 127, i32::MAX];
+    let k = (raw.unsigned_abs() as i128 - den as i128).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * den as i128 / k).clamp(1, i32::MAX as i128) as i32);
+    }
+    let neg: Vec<i32> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i32::MIN);
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The six results of one 64-bit power, checked against each other.
+fn powi_modes_chk64(what: &str, call: impl Fn(Rounding) -> Option<i64>) {
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(lo <= hi && hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST.into_iter().chain([Trunc]) {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+        if lo == hi {
+            // An exact result: the same in every mode.
+            for m in MODES {
+                assert_eq!(call(m), Some(lo), "{what} {m:?}");
+            }
+        }
+    }
+}
+
+fn fx_powi_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in powi_bases64(den, F as u64 * 3571 + 7) {
+        for n in powi_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{n}"), call);
+        }
+    }
+}
+
+fn dec_powi_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in powi_bases64(den, D as u64 * 5413 + 9) {
+        for n in powi_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{n}"), call);
+        }
+    }
+}
+
+/// The integer power of the 64-bit types, in every format and every mode,
+/// against its contract; and the six results of one power against each
+/// other.
+#[test]
+fn grid_powi64() {
+    each!(
+        fx_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Exponents for the 64-bit fractional power of `raw / den`: simple
+/// fractions, integers, the smallest steps, and those that bring a base
+/// beside one to the middle and to the end of the range.
+fn pow_exponents64(raw: i64, den: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 3, d / 2, d / 4, d / 5, d / 3, d / 10, d + 1];
+    v.extend([d * 3 / 2, d * 2, d * 5 / 2, d * 7, d * 63, i64::MAX as i128]);
+    let k = (raw as i128 - d).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * d).saturating_mul(d) / k);
+        v.push(((mult * d).saturating_mul(d) / k).saturating_add(1));
+    }
+    let neg: Vec<i128> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Bases for the 64-bit fractional power: those of the integer power that
+/// are not below -3, and perfect squares, fourth and fifth powers.
+fn pow_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let mut v: Vec<i128> = powi_bases64(den, seed)
+        .into_iter()
+        .map(i128::from)
+        .filter(|&x| x >= -3)
+        .collect();
+    let d = den as i128;
+    v.extend([4, 9, 16, 32, 81, 243, 1024, d * 4, d * 9, d / 4, d * 9 / 4]);
+    v.extend([
+        d * 16,
+        d * 32,
+        d / 16,
+        d * 121 / 100,
+        1 << 62,
+        3_486_784_401,
+    ]);
+    v.retain(|&x| x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+fn fx_pow_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in pow_bases64(den, F as u64 * 2909 + 3) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_pow(Fx64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+fn dec_pow_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in pow_bases64(den, D as u64 * 4517 + 5) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_pow(Dec64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+/// The power with an exponent of the same format on the 64-bit types, in
+/// every format and every mode, against its contract; and the six results
+/// of one power against each other.
+#[test]
+fn grid_pow64() {
+    each!(
+        fx_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]
     );
 }

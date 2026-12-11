@@ -208,6 +208,8 @@ macro_rules! dec64 {
         bb(a.checked_ln(m));
         bb(a.checked_log2(m));
         bb(a.checked_log10(m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
     })*};
 }
 
@@ -251,6 +253,8 @@ macro_rules! fx64 {
         bb(a.checked_div_to::<$f, 62>(b, m));
         bb(a.saturating_div_to::<$f, 0>(b, m));
         bb(a.saturating_div_to::<$f, 62>(b, m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
     })*};
 }
 
