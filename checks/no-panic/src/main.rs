@@ -12,9 +12,10 @@
 
 use core::fmt::Write;
 use core::hint::black_box as bb;
+use defmt::Format;
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
-    SignalDef, div_round,
+    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, ParseDecError, Rounding,
+    Signal, SignalDef, div_round,
 };
 
 #[allow(dead_code, reason = "the check uses a part of the format")]
@@ -381,6 +382,21 @@ pub extern "C" fn _start() -> ! {
             .checked_text(buf)
             .map(<[u8]>::len));
     }
+    // The `defmt` feature: every type that logs, into a logger that keeps
+    // nothing.
+    log(&Dec32::<0>::from_raw(bb(1)));
+    log(&Dec32::<9>::from_raw(bb(1)));
+    log(&Dec64::<0>::from_raw(bb(1)));
+    log(&Dec64::<18>::from_raw(bb(1)));
+    log(&Fx32::<24>::from_raw(bb(1)));
+    log(&Fx64::<40>::from_raw(bb(1)));
+    log(&Fx32::<24>::from_raw(bb(1)).display::<0>(mode()));
+    log(&Fx32::<24>::from_raw(bb(1)).display::<9>(mode()));
+    log(&mode());
+    log(&bb(ParseDecError::Invalid));
+    log(&bb(Signal::Valid(Dec32::<2>::from_raw(bb(1)))));
+    log(&bb(Signal::<Fx32<16>>::NotAvailable));
+
     // A signal in a field: its value, or the word of its state. The width
     // is written in the format string: one passed as an argument (`w$`) is
     // converted by `core::fmt` with a panic above `u16::MAX`, in the
@@ -397,6 +413,25 @@ pub extern "C" fn _start() -> ! {
     let _ = bb(bb("1.5").parse::<Dec64<4>>());
 
     loop {}
+}
+
+/// What a `defmt` log macro does with an argument.
+fn log<T: Format>(value: &T) {
+    value.format(defmt::export::make_formatter());
+}
+
+/// A `defmt` logger that discards its input.
+#[defmt::global_logger]
+struct Quiet;
+
+// SAFETY: the logger keeps no state, so no call can break an invariant.
+unsafe impl defmt::Logger for Quiet {
+    fn acquire() {}
+    unsafe fn flush() {}
+    unsafe fn release() {}
+    unsafe fn write(bytes: &[u8]) {
+        bb(bytes);
+    }
 }
 
 /// The `serde` feature: each type into the minimal format of
