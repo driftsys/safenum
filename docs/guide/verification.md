@@ -187,11 +187,11 @@ runs is either covered or recorded with its reason.
 Every line recorded today is of one kind: the fallback of a guard that replaced
 a possible panic.
 
-| Text of the line                                         | What it is                                                                                                           |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `return 0;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
-| `None => 0,`, `None => None,`, `None => Self(0),`        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
-| `}` in `src/filter.rs`                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
+| Text of the line                                         | What it is                                                                                                                                            |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction                                  |
+| `None => 0,`, `None => None,`, `None => Self(0),`        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail, a 64-bit square root whose result always fits |
+| `}` in `src/filter.rs`                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                                                           |
 
 These branches exist so that the compiled code holds no panic
 ([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
