@@ -83,11 +83,48 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 `Dec32<D>::to_dec64()` and `Fx32<F>::to_fx64()`: the same value on 64 bits,
 exact, never fails.
 
+## Exponentials and logarithms
+
+On both types, with `S` the scale of the format:
+
+| Function              | Result                                                                | Fails                                                              |
+| --------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `checked_exp(mode)`   | `e^x * S`, faithful (error bound `2^-34` of a step)                   | `None` if the result does not fit                                  |
+| `checked_exp2(mode)`  | `2^x * S`, faithful; exact power rounded once for an integer `x`      | `None` if the result does not fit                                  |
+| `checked_exp10(mode)` | `10^x * S`, faithful; exact for an integer `x` whose power is a value | `None` if the result does not fit                                  |
+| `checked_ln(mode)`    | `ln(x) * S`, faithful (error bound `2^-37` of a step)                 | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log2(mode)`  | `log2(x) * S`, faithful; exact for a power of two                     | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log10(mode)` | `log10(x) * S`, faithful; exact for a power of ten                    | `None` for zero or a negative value, or if the result does not fit |
+
+- **The exponentials** are faithful, not correctly rounded, as on 32 bits: a
+  nearest mode is within `1/2 + 2^-34` of a step of the true value; `Floor` and
+  `Trunc` never exceed it and `Ceil` is never below it, within `1 + 2^-33` of a
+  step. The precise bound is the smaller of `2^-34` and `2^-97` of the result in
+  steps. A directed mode may therefore return the next value outward when the
+  true value is within `2^-33` of a step of a representable one: in the finest
+  formats this happens for the arguments nearest to zero, which
+  [The 64-bit exponentials](../math/wide-exp.md) lists. A very negative argument
+  gives zero, or one step under `Ceil`. The exact points (`e^0`, the
+  representable integer powers of two and of ten) are exact in every mode.
+
+- **The logarithms** are faithful: a nearest mode is within `1/2 + 2^-37` of a
+  step of the true value; `Floor` is never above it and `Ceil` never below it,
+  within `1 + 2^-36` of a step; `Trunc` is `Floor` for a positive result and
+  `Ceil` for a negative one, and never of the opposite sign. The precise bound
+  is `2^-99 * S` of a step in place of `2^-37`. `ln 1`, `log2` of a power of two
+  and `log10` of a power of ten are exact in every mode. Beside one, in the
+  finest formats, a directed mode steps outward for the arguments that
+  [The 64-bit logarithms](../math/wide-log.md) lists.
+
+- **Cost**: no division. The kernels work on two 64-bit limbs: about fifty
+  64-bit multiplications for an exponential and forty for a logarithm, at the
+  instruction counts of [Cost](../guide/cost.md).
+
 ## Not provided
 
-The decimal text of a binary value (`display`), the faithful functions
-(exponentials, logarithms, powers, sine, cosine, arctangent), the integer power
-and interpolation exist for the 32-bit types only.
+The decimal text of a binary value (`display`), the other faithful functions
+(powers, sine, cosine, arctangent), the integer power and interpolation exist
+for the 32-bit types only.
 
 ## Checked by
 
@@ -178,3 +215,21 @@ and interpolation exist for the 32-bit types only.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
   operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
   cannot be narrowed.
+- `checked_exp`, `checked_exp2`, `checked_exp10`: harnesses
+  `exp64_exact_points`, `exp64_reduce_total`, `exp64_kernel_total`,
+  `exp64_round_total`, `wide_mul_high_small_limbs`; unit tests
+  `exp_known_values`, `exp_exact_points_and_ends` and those of `src/exp64.rs`
+  (the constants recomputed by the reference, the measured error of the kernel
+  asserted against its bound, the rounding table with one column per mode);
+  oracle tests `exp64_*`; grid test `grid_exp64`; exhaustive test
+  `exp64_small_formats`.
+- `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log64_exact_points`,
+  `log64_of_non_positive_is_none`, `log64_kernel_total`, `log64_round_total`;
+  unit tests `log_known_values`, `log_exact_points_and_ends` and those of
+  `src/log64.rs`; oracle tests `log64_*`; grid test `grid_log64`; exhaustive
+  test `log64_small_arguments`.
+- Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
+  fits 32 bits, in four formats of each type: the two results are at most one
+  step apart, since both are faithful to the same value and neither is correctly
+  rounded; where the 32-bit result leaves its range the 64-bit one is at that
+  end or beyond).

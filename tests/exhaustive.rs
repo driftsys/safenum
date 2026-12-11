@@ -4,8 +4,8 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
-    powi_spec,
+    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
+    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, powi_spec,
 };
 use common::{
     MODES, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
@@ -1290,6 +1290,97 @@ fn dec64_parses_as_dec32() {
             }
         }
     }
+}
+
+/// The three 64-bit exponentials on every argument for which the result is
+/// neither zero nor out of range, with a margin on both sides, in four
+/// small formats and every mode.
+#[test]
+fn exp64_small_formats() {
+    fn run(den: u64, name: &str, f: impl Fn(Base, i64, safenum::Rounding) -> Option<i64>) {
+        for base in [Base::Two, Base::E, Base::Ten] {
+            let (lo, hi) = exp_window_wide(base, den);
+            for raw in lo - 40..=hi + 40 {
+                let y = exp_ref(base, raw, den, den);
+                for mode in MODES {
+                    if let Err(e) = check_exp_wide(f(base, raw, mode), &y, mode) {
+                        panic!("{name} {base:?} {raw} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn fx<const F: u32>() {
+        run(1 << F, "Fx64", |base, raw, mode| {
+            let x = Fx64::<F>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_exp2(mode),
+                Base::E => x.checked_exp(mode),
+                Base::Ten => x.checked_exp10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fn dec<const D: u32>() {
+        run(10u64.pow(D), "Dec64", |base, raw, mode| {
+            let x = Dec64::<D>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_exp2(mode),
+                Base::E => x.checked_exp(mode),
+                Base::Ten => x.checked_exp10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fx::<0>();
+    fx::<7>();
+    dec::<0>();
+    dec::<2>();
+}
+
+/// The three 64-bit logarithms of every raw value from 1 to 6,000, in four
+/// small formats and every mode.
+#[test]
+fn log64_small_arguments() {
+    fn run(den: u64, name: &str, f: impl Fn(Base, i64, safenum::Rounding) -> Option<i64>) {
+        for base in [Base::Two, Base::E, Base::Ten] {
+            for raw in 1..=6_000i64 {
+                let (neg, y) = log_ref(base, raw as u64, den, den);
+                for mode in MODES {
+                    let got = f(base, raw, mode);
+                    if let Err(e) = check_faithful_wide(got, neg, &y, mode, &log_eta_wide(den)) {
+                        panic!("{name} {base:?} {raw} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn fx<const F: u32>() {
+        run(1 << F, "Fx64", |base, raw, mode| {
+            let x = Fx64::<F>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_log2(mode),
+                Base::E => x.checked_ln(mode),
+                Base::Ten => x.checked_log10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fn dec<const D: u32>() {
+        run(10u64.pow(D), "Dec64", |base, raw, mode| {
+            let x = Dec64::<D>::from_raw(raw);
+            match base {
+                Base::Two => x.checked_log2(mode),
+                Base::E => x.checked_ln(mode),
+                Base::Ten => x.checked_log10(mode),
+            }
+            .map(|r| r.raw())
+        });
+    }
+    fx::<0>();
+    fx::<7>();
+    dec::<0>();
+    dec::<2>();
 }
 
 /// `checked_text` on every 16-bit raw value of a `Dec32<2>`, a `Dec64<2>`
