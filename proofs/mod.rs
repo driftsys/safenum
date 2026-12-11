@@ -6,6 +6,7 @@
 //! Each harness is referenced from the matching page in `docs/`.
 
 use crate::atan::angle;
+use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
@@ -2901,4 +2902,106 @@ mod float {
         let near = x.to_f64(any_mode());
         assert!(lo <= near && near <= hi);
     }
+}
+
+/// What a decimal text written into a buffer must be, for the harnesses
+/// below: `Some` exactly when the buffer holds the text; then the sign first
+/// for a negative value and nowhere else, the point `digits` bytes from the
+/// end and nowhere else, at least one digit before it, and digits
+/// everywhere else. `int_digits` is the number of digits of the magnitude.
+fn check_decimal_shape(
+    text: Option<&[u8]>,
+    size: usize,
+    negative: bool,
+    int_digits: usize,
+    digits: usize,
+) {
+    let len = int_digits.max(digits + 1) + usize::from(digits > 0) + usize::from(negative);
+    let Some(text) = text else {
+        assert!(size < len);
+        return;
+    };
+    assert!(text.len() == len && len <= size);
+    let mut i = 0;
+    while i < len {
+        let byte = text[i];
+        if negative && i == 0 {
+            assert!(byte == b'-');
+        } else if digits > 0 && i == len - 1 - digits {
+            assert!(byte == b'.');
+            assert!(i > usize::from(negative));
+        } else {
+            assert!(byte.is_ascii_digit());
+        }
+        i += 1;
+    }
+}
+
+/// Decimal text into a byte buffer, the 32-bit kernel: every magnitude and
+/// sign, every number of fractional digits of a `Dec32`, every buffer of up
+/// to 13 bytes. No panic; `None` exactly when the buffer is too short; the
+/// sign, the point and the digits are where they belong; 12 bytes always
+/// suffice.
+#[kani::proof]
+#[kani::unwind(15)]
+fn text_bytes_total() {
+    let (negative, mag, digits): (bool, u32, u32) = kani::any();
+    kani::assume(digits <= 9);
+    let size: usize = kani::any();
+    kani::assume(size <= 13);
+    let mut buf = [0u8; 13];
+    if let Some(buf) = buf.get_mut(..size) {
+        let text = write_decimal_32(buf, negative, mag, digits);
+        assert!(size < 12 || text.is_some());
+        let negative = negative && mag != 0;
+        check_decimal_shape(text, size, negative, decimal_len_32(mag), digits as usize);
+    }
+}
+
+/// The same for the 64-bit kernel, with the fractional digits of a `Dec64`
+/// and buffers of up to 22 bytes, for every magnitude of an `i64`: 21 bytes
+/// always suffice. (A `u64` above `2^63` has one digit more.)
+#[kani::proof]
+#[kani::unwind(24)]
+fn text_bytes_wide_total() {
+    let (negative, mag, digits): (bool, u64, u32) = kani::any();
+    kani::assume(mag <= 1 << 63);
+    kani::assume(digits <= 18);
+    let size: usize = kani::any();
+    kani::assume(size <= 22);
+    let mut buf = [0u8; 22];
+    if let Some(buf) = buf.get_mut(..size) {
+        let text = write_decimal_64(buf, negative, mag, digits);
+        assert!(size < 21 || text.is_some());
+        let negative = negative && mag != 0;
+        check_decimal_shape(text, size, negative, decimal_len_64(mag), digits as usize);
+    }
+}
+
+/// The digits written are those of the value, on 16-bit magnitudes, for
+/// both kernels and every number of fractional digits up to 6: read without
+/// its point, the text is the magnitude. A solver does not finish this
+/// identity on a full word, where each digit is a division.
+#[kani::proof]
+#[kani::unwind(10)]
+fn text_bytes_value() {
+    let mag: u16 = kani::any();
+    let digits: u32 = kani::any();
+    kani::assume(digits <= 6);
+    let read = |text: Option<&[u8]>| {
+        let Some(text) = text else { unreachable!() };
+        let mut value: u32 = 0;
+        let mut i = 0;
+        while i < text.len() {
+            if text[i] != b'.' {
+                value = value * 10 + (text[i] - b'0') as u32;
+            }
+            i += 1;
+        }
+        value
+    };
+    let mut buf = [0u8; 8];
+    assert!(read(write_decimal_32(&mut buf, false, mag as u32, digits)) == mag as u32);
+    let mut buf = [0u8; 8];
+    assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
 }

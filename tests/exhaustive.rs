@@ -1311,3 +1311,34 @@ fn log64_small_arguments() {
     dec::<0>();
     dec::<2>();
 }
+
+/// `checked_text` on every 16-bit raw value of a `Dec32<2>`, a `Dec64<2>`
+/// and a `Dec32<0>`, and on every `Fx32<8>` of 16 bits shown with three
+/// digits: the bytes of `Display`, and `None` in a buffer one byte short.
+#[test]
+fn text_bytes_small_values() {
+    use std::string::ToString;
+    for raw in i16::MIN as i32..=i16::MAX as i32 {
+        let mut buf = [0u8; 24];
+        let x = Dec32::<2>::from_raw(raw);
+        let want = x.to_string();
+        assert_eq!(x.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(x.checked_text(&mut buf[..want.len() - 1]), None);
+
+        let wide = Dec64::<2>::from_raw(raw as i64);
+        assert_eq!(wide.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(wide.checked_text(&mut buf[..want.len() - 1]), None);
+
+        let int = Dec32::<0>::from_raw(raw);
+        let want = int.to_string();
+        assert_eq!(int.checked_text(&mut buf), Some(want.as_bytes()));
+        assert_eq!(int.checked_text(&mut buf[..want.len() - 1]), None);
+
+        for mode in MODES {
+            let shown = Fx32::<8>::from_raw(raw).display::<3>(mode);
+            let want = shown.to_string();
+            assert_eq!(shown.checked_text(&mut buf), Some(want.as_bytes()));
+            assert_eq!(shown.checked_text(&mut buf[..want.len() - 1]), None);
+        }
+    }
+}
