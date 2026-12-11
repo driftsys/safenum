@@ -109,6 +109,11 @@ one comparison, two shifts and at most one subtraction. No division. The binary
 type forms \\( N \\) with a shift, the decimal type with one multiplication by a
 constant.
 
+## On 64 bits
+
+`Dec64` and `Fx64` have the same square root, correctly rounded, from the same
+loop on a 128-bit radicand with 64 steps: [The 64-bit types](wide.md), W7.
+
 ## Checked by
 
 - Unit tests `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`,
