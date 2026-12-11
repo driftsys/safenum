@@ -97,8 +97,8 @@ the 32-bit types only.
   per mode; `mul_range`, `div_range` (with the clamped quotient),
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
-  and `rescale` for the decimal, `between_32_and_64_bits`, `display`,
-  `parse_grammar`, `parse_reads_back_display`).
+  and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
 - `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
   tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
   an exact integer quotient computed without a width limit), grid test

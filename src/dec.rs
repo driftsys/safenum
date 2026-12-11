@@ -1,5 +1,3 @@
-use core::fmt;
-
 use crate::{
     Fx32, Rounding,
     atan::dec_atan2,
@@ -876,136 +874,6 @@ impl<const D: u32> Dec32<D> {
         let wide = self.to_fx_wide::<F>(mode);
         Fx32::<F>::from_wide(wide)
     }
-
-    /// Parse exact decimal text: an optional `-`, at least one digit, then
-    /// optionally a `.` followed by one to `D` digits.
-    ///
-    /// Nothing is rounded: text with more than `D` fractional digits is an
-    /// error, fewer are padded with zeros. No `+`, exponent, separator or
-    /// surrounding space is accepted. Every string produced by `Display` is
-    /// read back to the same value. Leading zeros and a negative zero are
-    /// accepted (`"007.5"`, `"-0"`), so a text that parses is not always
-    /// the one `Display` would write.
-    ///
-    /// ```
-    /// use safenum::{Dec32, ParseDecError};
-    /// const LIMIT: Dec32<2> = match Dec32::parse("130.5") {
-    ///     Ok(v) => v,
-    ///     Err(_) => panic!(),
-    /// };
-    /// assert_eq!(LIMIT.raw(), 13050);
-    /// assert_eq!("-0.07".parse(), Ok(Dec32::<2>::from_raw(-7)));
-    /// assert_eq!(Dec32::<2>::parse("1.234"), Err(ParseDecError::TooManyDigits));
-    /// ```
-    ///
-    /// ```compile_fail
-    /// // D = 10 is out of range here too.
-    /// let _ = safenum::Dec32::<10>::parse("1");
-    /// ```
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "mag <= 2^31 + 1 before each digit, a value in 0..=9, is added: below 2^35; frac_digits <= D after the test above; at most 9 paddings by 10 keep mag below 2^62, and pad > 0 in the loop"
-    )]
-    pub const fn parse(text: &str) -> Result<Self, ParseDecError> {
-        let () = Self::SCALE_OK;
-        // Magnitudes above 2^31 never fit; the accumulator stops there so
-        // that it cannot overflow, and the syntax check carries on.
-        const CAP: i64 = 1 << 31;
-        let mut bytes = text.as_bytes();
-        let negative = match bytes {
-            [b'-', rest @ ..] => {
-                bytes = rest;
-                true
-            }
-            _ => false,
-        };
-        let mut mag: i64 = 0;
-        let mut int_digits = false;
-        while let [b @ b'0'..=b'9', rest @ ..] = bytes {
-            // mag <= 2^31 + 1 here: the next value stays below 2^35.
-            mag = mag * 10 + (*b - b'0') as i64;
-            if mag > CAP {
-                mag = CAP + 1;
-            }
-            int_digits = true;
-            bytes = rest;
-        }
-        if !int_digits {
-            return Err(ParseDecError::Invalid);
-        }
-        let mut frac_digits: u32 = 0;
-        if let [b'.', rest @ ..] = bytes {
-            bytes = rest;
-            while let [b @ b'0'..=b'9', rest @ ..] = bytes {
-                frac_digits = frac_digits.saturating_add(1);
-                if frac_digits <= D {
-                    mag = mag * 10 + (*b - b'0') as i64;
-                    if mag > CAP {
-                        mag = CAP + 1;
-                    }
-                }
-                bytes = rest;
-            }
-            if frac_digits == 0 {
-                return Err(ParseDecError::Invalid);
-            }
-        }
-        if !bytes.is_empty() {
-            return Err(ParseDecError::Invalid);
-        }
-        if frac_digits > D {
-            return Err(ParseDecError::TooManyDigits);
-        }
-        // Pad the missing digits: mag <= 2^31 + 1 and the factor is at
-        // most 10^9, so the product stays below 2^62 without a cap.
-        let mut pad = D - frac_digits;
-        while pad > 0 {
-            mag *= 10;
-            pad -= 1;
-        }
-        let raw = if negative { -mag } else { mag };
-        match Self::from_wide(raw) {
-            Some(value) => Ok(value),
-            None => Err(ParseDecError::OutOfRange),
-        }
-    }
-}
-
-/// Why a text was rejected by [`Dec32::parse`],
-/// [`Dec64::parse`](crate::Dec64::parse), [`Fx32::parse`](crate::Fx32::parse)
-/// or [`Fx64::parse`](crate::Fx64::parse).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ParseDecError {
-    /// Not of the form `-?digits(.digits)?`.
-    Invalid,
-    /// More fractional digits than the format holds; parsing a decimal
-    /// type never rounds. The binary types round with a mode and do not
-    /// return this.
-    TooManyDigits,
-    /// Well formed, but outside the range of the format.
-    OutOfRange,
-}
-
-impl fmt::Display for ParseDecError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Invalid => "invalid decimal syntax",
-            Self::TooManyDigits => "more fractional digits than the format holds",
-            Self::OutOfRange => "decimal out of range",
-        })
-    }
-}
-
-impl core::error::Error for ParseDecError {}
-
-impl<const D: u32> core::str::FromStr for Dec32<D> {
-    type Err = ParseDecError;
-
-    /// Same grammar as [`Dec32::parse`].
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
-    }
 }
 
 impl<const D: u32> Default for Dec32<D> {
@@ -1014,32 +882,8 @@ impl<const D: u32> Default for Dec32<D> {
     }
 }
 
-/// Exact decimal text: sign, integer part, and exactly `D` fractional digits
-/// (`-12.34`, `0.05`, `7` for `D = 0`). Every formatter flag is ignored:
-/// width, fill, precision and `+`.
-impl<const D: u32> fmt::Display for Dec32<D> {
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "the scale is 10^D, at least 1: not zero, and the operands are unsigned"
-    )]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mag = self.0.unsigned_abs() as u64;
-        let scale = Self::SCALE.cast_unsigned();
-        let (int, frac) = (mag / scale, mag % scale);
-        let sign = if self.0 < 0 { "-" } else { "" };
-        if D == 0 {
-            write!(f, "{sign}{int}")
-        } else {
-            write!(f, "{sign}{int}.{frac:0width$}", width = D as usize)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    extern crate std;
-    use std::format;
-
     use super::*;
     use crate::Rounding::{Ceil, Floor, NearestTiesAway, NearestTiesEven, NearestTiesUp, Trunc};
 
@@ -1720,24 +1564,6 @@ mod tests {
         assert_eq!(Dec32::<0>::MIN.saturating_to_fx::<0>(Floor), Fx32::MIN);
     }
 
-    #[test]
-    fn display() {
-        assert_eq!(format!("{}", d2(1234)), "12.34");
-        assert_eq!(format!("{}", d2(-1234)), "-12.34");
-        assert_eq!(format!("{}", d2(5)), "0.05");
-        assert_eq!(format!("{}", d2(-5)), "-0.05");
-        assert_eq!(format!("{}", d2(0)), "0.00");
-        assert_eq!(format!("{}", d2(100)), "1.00");
-        assert_eq!(format!("{}", D2::MAX), "21474836.47");
-        assert_eq!(format!("{}", D2::MIN), "-21474836.48");
-        assert_eq!(format!("{}", Dec32::<0>::from_raw(-7)), "-7");
-        assert_eq!(format!("{}", Dec32::<0>::MIN), "-2147483648");
-        assert_eq!(format!("{}", Dec32::<9>::from_raw(1)), "0.000000001");
-        assert_eq!(format!("{}", Dec32::<9>::MIN), "-2.147483648");
-        assert_eq!(format!("{}", Dec32::<9>::MAX), "2.147483647");
-        assert_eq!(format!("{}", Dec32::<3>::from_raw(-1_050)), "-1.050");
-    }
-
     const MODES: [Rounding; 6] = [
         Floor,
         Ceil,
@@ -2067,130 +1893,6 @@ mod tests {
         for (mode, want) in MODES.into_iter().zip([None, min, min, None, None, None]) {
             assert_eq!(one(-1_503_238_554, 7, mode), want, "{mode:?}");
             assert_eq!(one(1_503_238_554, -7, mode), want, "{mode:?}");
-        }
-    }
-
-    #[test]
-    fn parse_accepts() {
-        assert_eq!(D2::parse("12.34"), Ok(d2(1234)));
-        assert_eq!(D2::parse("12.3"), Ok(d2(1230)));
-        assert_eq!(D2::parse("12"), Ok(d2(1200)));
-        assert_eq!(D2::parse("-0.07"), Ok(d2(-7)));
-        assert_eq!(D2::parse("0"), Ok(d2(0)));
-        assert_eq!(D2::parse("-0"), Ok(d2(0)));
-        assert_eq!(D2::parse("-0.00"), Ok(d2(0)));
-        assert_eq!(D2::parse("007.50"), Ok(d2(750)));
-        assert_eq!(D2::parse("0000000000000000000000000000000.01"), Ok(d2(1)));
-        assert_eq!(D2::parse("21474836.47"), Ok(D2::MAX));
-        assert_eq!(D2::parse("-21474836.48"), Ok(D2::MIN));
-        assert_eq!(Dec32::<0>::parse("7"), Ok(Dec32::from_raw(7)));
-        assert_eq!(Dec32::<0>::parse("2147483647"), Ok(Dec32::MAX));
-        assert_eq!(Dec32::<0>::parse("-2147483648"), Ok(Dec32::MIN));
-        assert_eq!(Dec32::<9>::parse("2.147483647"), Ok(Dec32::MAX));
-        assert_eq!(Dec32::<9>::parse("-2.147483648"), Ok(Dec32::MIN));
-        assert_eq!(Dec32::<9>::parse("0.000000001"), Ok(Dec32::from_raw(1)));
-        assert_eq!(Dec32::<9>::parse("2"), Ok(Dec32::from_raw(2_000_000_000)));
-        assert_eq!(Dec32::<9>::parse("-0.5"), Ok(Dec32::from_raw(-500_000_000)));
-        // FromStr is the same function.
-        assert_eq!("12.34".parse(), Ok(d2(1234)));
-        assert_eq!("x".parse::<D2>(), Err(ParseDecError::Invalid));
-        // Usable in a constant.
-        const LIMIT: D2 = match D2::parse("130") {
-            Ok(v) => v,
-            Err(_) => D2::ZERO,
-        };
-        assert_eq!(LIMIT, d2(13_000));
-    }
-
-    #[test]
-    fn parse_rejects() {
-        use ParseDecError::{Invalid, OutOfRange, TooManyDigits};
-        for text in [
-            "",
-            "-",
-            ".",
-            "-.",
-            "1.",
-            ".5",
-            "-.5",
-            "+1",
-            " 1",
-            "1 ",
-            "1e3",
-            "1.2.3",
-            "--1",
-            "1,5",
-            "1.-2",
-            "1-",
-            "0x10",
-            "1_000",
-            "\u{663}",
-            "1.2x",
-            "1.234x",
-            "x1.234",
-            "99999999999999999999x",
-        ] {
-            assert_eq!(D2::parse(text), Err(Invalid), "{text:?}");
-        }
-        // Never rounds, not even trailing zeros.
-        for text in [
-            "1.234",
-            "0.000",
-            "-0.001",
-            "1.230",
-            "99999999999999999999.123",
-        ] {
-            assert_eq!(D2::parse(text), Err(TooManyDigits), "{text:?}");
-        }
-        assert_eq!(Dec32::<0>::parse("7.0"), Err(TooManyDigits));
-        assert_eq!(Dec32::<9>::parse("0.0000000001"), Err(TooManyDigits));
-        for text in [
-            "21474836.48",
-            "-21474836.49",
-            "21474837",
-            "-21474837",
-            "21474836.5",
-            "100000000",
-            "99999999999999999999999999999999999999999999",
-            "-99999999999999999999999999999999999999999999.99",
-        ] {
-            assert_eq!(D2::parse(text), Err(OutOfRange), "{text:?}");
-        }
-        assert_eq!(Dec32::<0>::parse("2147483648"), Err(OutOfRange));
-        assert_eq!(Dec32::<0>::parse("-2147483649"), Err(OutOfRange));
-        assert_eq!(Dec32::<9>::parse("2.147483648"), Err(OutOfRange));
-        assert_eq!(Dec32::<9>::parse("-2.147483649"), Err(OutOfRange));
-        assert_eq!(Dec32::<9>::parse("3"), Err(OutOfRange));
-        assert_eq!(Dec32::<9>::parse("2.2"), Err(OutOfRange));
-        assert_eq!(format!("{Invalid}"), "invalid decimal syntax");
-        assert_eq!(
-            format!("{TooManyDigits}"),
-            "more fractional digits than the format holds"
-        );
-        assert_eq!(format!("{OutOfRange}"), "decimal out of range");
-    }
-
-    #[test]
-    fn parse_reads_display_back() {
-        for raw in [
-            i32::MIN,
-            i32::MIN + 1,
-            -12_345,
-            -100,
-            -99,
-            -1,
-            0,
-            1,
-            5,
-            99,
-            100,
-            12_345,
-            i32::MAX,
-        ] {
-            assert_eq!(D2::parse(&format!("{}", d2(raw))), Ok(d2(raw)));
-            let (zero, nine) = (Dec32::<0>::from_raw(raw), Dec32::<9>::from_raw(raw));
-            assert_eq!(Dec32::parse(&format!("{zero}")), Ok(zero));
-            assert_eq!(Dec32::parse(&format!("{nine}")), Ok(nine));
         }
     }
 

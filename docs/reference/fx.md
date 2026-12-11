@@ -208,9 +208,9 @@ rounding mode either way.
   `saturating_div_clamps` for the sign combinations on each way out of range).
 - `display`: harness `fx_display_bound` (every `i32`: error bound per mode into
   nine digits, exact when the digits cover the bits), unit test
-  `display_rounds_once`, oracle tests `fx_display_*` (the rounded integer, the
-  shape of the text, and reading it back as a `Dec32`), grid test
-  `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
+  `display_rounds_once` in `src/text.rs`, oracle tests `fx_display_*` (the
+  rounded integer, the shape of the text, and reading it back as a `Dec32`),
+  grid test `grid_fx_display` (every `F` with every `DIGITS`, 310 pairs), and a
   `compile_fail` doctest for `DIGITS = 10`.
 - `parse`: harnesses `fx_parse_total` (every text of up to four bytes and every
   mode: no panic, and `Fx32<16>` and `Fx64<16>` give the same value or the same
