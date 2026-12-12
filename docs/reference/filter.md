@@ -70,6 +70,27 @@ The mean of the last `N` samples, `1 <= N <= 2^30` (checked at compile time).
 - **Cost**: one addition and two comparisons per sample; one multiplication and
   one shift per reading; two 64-bit divisions in `new`.
 
+## LowPass64\<F\>, MovingAverage64\<F, N\>, Integrator64\<F\>
+
+The same three filters on `Fx64<F>` samples, with the same functions and the
+same contract; the state is an exact 128-bit integer.
+
+|                                                | 32 bits                | 64 bits                |
+| ---------------------------------------------- | ---------------------- | ---------------------- |
+| `LowPass64::new`: `None` for a shift above     | 30                     | 62                     |
+| State of the low-pass                          | `\|s\| <= 2^61`        | `\|s\| <= 2^125`       |
+| A constant input is reached after at most      | `45 * 2^shift` samples | `90 * 2^shift` samples |
+| Window of the moving average, `1 <= N <= 2^30` | `4 * N` bytes          | `8 * N` bytes          |
+| Step of `Integrator64::new`                    | an `Fx32<G>`           | an `Fx64<G>`           |
+| `\|sum * T\|` of the integrator                | `<= 2^61`              | `<= 2^125`             |
+
+- **Same outputs as on 32 bits** for samples, limits and a step that fit 32
+  bits.
+- **Cost**: the low-pass shifts and adds on 128 bits. The moving average divides
+  128 bits by the number of samples through a reciprocal at each reading. The
+  integrator multiplies 128 bits by 64 at each reading, and divides twice
+  through a reciprocal in `new`.
+
 ## Debug
 
 `Debug` of a filter names the type with its format and shows the state as raw
@@ -118,3 +139,20 @@ are not part of the interface.
   `moving_average_small_windows`, `integrator_small_cases`.
 - `compile_fail` doctests: a `MovingAverage` with `N = 0` and with
   `N = 2^30 + 1`. (The largest accepted window, 4 GiB, is not built by a test.)
+- The 64-bit filters: harnesses `low_pass64_stays_between_its_inputs` (shifts 0,
+  1, 31 and 62, every state, sample and mode),
+  `low_pass64_approaches_a_constant_input` (shifts 0, 1, 4 and 62),
+  `low_pass64_new_total` (every shift and value), `moving_average64_window_3`
+  (five 16-bit samples, alone or moved by `2^40`), `integrator64_within_limits`
+  (the step one, any limits, sum and sample), `integrator64_small` (three steps,
+  8-bit limits and sample). Limit: the other shifts, wider samples of the moving
+  average and wider limits with a step other than one are established by the
+  tests. Unit tests in `src/filter64.rs`, of the same names as those of
+  `src/filter.rs`, with the shift 62 and the ends of the `i64` range. Oracle
+  tests `low_pass64`, `low_pass64_follows_the_exact_filter`,
+  `low_pass64_reaches_its_input`, `moving_average64_1`, `_2`, `_5`, `_16`,
+  `integrator64_0`, `_10`, `_32`, `_62`, and `filters_narrow` (the outputs of
+  the 32-bit filters on 32-bit samples). Grid test `grid_filters64` (every
+  shift, every `G`, windows from 1 to 1000). Exhaustive tests
+  `filters64_small_samples`, `integrator64_small_cases`. `compile_fail`
+  doctests: a `MovingAverage64` with `N = 0` and with `N = 2^30 + 1`.

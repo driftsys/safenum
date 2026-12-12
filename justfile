@@ -54,18 +54,35 @@ test:
     cargo test --all --locked --all-features
 
 # The test suite on a 32-bit target, run natively: a `usize` of 32 bits and
-# 64-bit arithmetic in software (needs gcc-multilib).
+# 64-bit arithmetic in software (needs gcc-multilib). Built with optimisation,
+# as `test-arm` is; overflow checks and debug assertions stay on.
 test-32:
     rustup target add i686-unknown-linux-gnu
-    cargo test --all --locked --target i686-unknown-linux-gnu
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+        cargo test --all --locked --target i686-unknown-linux-gnu
 
 # The test suite on a big-endian target, s390x, under qemu-s390x (needs
-# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user).
+# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user). Built with
+# optimisation, as `test-arm` is: the run under emulation is several times
+# shorter; overflow checks and debug assertions stay on.
 test-be:
     rustup target add s390x-unknown-linux-gnu
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
         cargo test --all --locked --target s390x-unknown-linux-gnu
+
+# The test suite on the instruction set of the target: ARMv7 with software
+# floating point, as `armv7r-none-eabi`, but with the Linux run-time that the
+# test harness needs, under qemu-arm (needs gcc-arm-linux-gnueabi,
+# libc6-dev-armel-cross and qemu-user). Built with optimisation, which halves
+# the run under emulation; overflow checks and debug assertions stay on.
+test-arm:
+    rustup target add armv7-unknown-linux-gnueabi
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER=arm-linux-gnueabi-gcc \
+    CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUNNER="qemu-arm -L /usr/arm-linux-gnueabi" \
+        cargo test --all --locked --target armv7-unknown-linux-gnueabi
 
 # Build for the bare-metal targets (Cortex-M4 and Cortex-R, both without a
 # floating-point unit): fails if anything pulls in std.
@@ -279,7 +296,8 @@ kani-shard k n:
     set -euo pipefail
     # `cargo kani list` writes kani-list.json in the current directory.
     trap 'rm -f kani-list.json' EXIT
-    cargo kani list --format json >/dev/null
+    # It does not read the unstable features that Cargo.toml turns on.
+    cargo kani list -Z stubbing --format json >/dev/null
     mapfile -t all < <(jq -r '."standard-harnesses" | to_entries | map(.value[]) | sort | .[]' kani-list.json)
     [ "${#all[@]}" -gt 0 ] || { echo "kani-shard: found no harness" >&2; exit 1; }
     args=()

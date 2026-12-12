@@ -55,6 +55,11 @@ all-features = true
 [package.metadata.kani.flags]
 all-features = true
 
+# The harnesses that state which division an operation performs replace
+# `div_round` by a model (`kani::stub`), an unstable feature of Kani.
+[package.metadata.kani.unstable]
+stubbing = true
+
 [dependencies]
 defmt = { version = "1", optional = true }
 serde = { version = "1", default-features = false, optional = true }

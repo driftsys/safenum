@@ -127,6 +127,50 @@ assert_eq!(speed.checked_encode(v, Rounding::Floor), Some(250));
 assert_eq!(speed.checked_encode(v, Rounding::Ceil), None);
 ```
 
+## On 64 bits
+
+`Linear64<D>` and `SignalDef64<D>` are the same coding with a factor and an
+offset held as `Dec64<D>`, for a signal whose range or resolution leaves 32
+bits: an odometer in millimetres, a time stamp in microseconds, an energy
+counter. The raw integer is still an `i64`, and what is received is the same
+`Signal`. S1 to S5 hold as stated, with these changes of width.
+
+- **Decoding** computes \\( r f + o \\) in 128 bits, where it is exact: \\(
+  \lvert r f \rvert \le 2^{126} \\). The result is `None` exactly when it does
+  not fit `Dec64<D>`.
+- **Encoding can fail.** \\( \lvert v - o \rvert \\) is below \\( 2^{64} \\),
+  not below \\( 2^{32} \\): divided by a factor of one or two steps the quotient
+  can leave the `i64` that carries a raw integer. The function is therefore
+  `checked_encode` and returns an `Option`, where the 32-bit `encode` returns a
+  value. It is `None` exactly when the rounded quotient is outside the `i64`
+  range; with a factor of three steps or more it never is. S3 reads
+  `checked_encode(checked_decode(r), mode) == Some(r)`.
+- **The division** is of a 128-bit numerator by a divisor of at most \\( 2^{63}
+  \\) known when the program runs: it goes through the reciprocal of
+  [Dividing 128 bits by a run-time value](division.md), not through a division
+  of 128 bits.
+- **A coding and a value of 32 bits** give the same answers through either
+  width: the arithmetic is exact, and the rounded quotient is the same integer.
+
+```rust
+use safenum::{Dec64, Linear64, Rounding, Signal, SignalDef64};
+
+// An odometer on 40 bits: one millimetre per unit, in metres; all ones
+// means "not available".
+let odometer = SignalDef64::<3> {
+    coding: Linear64::new(Dec64::from_raw(1), Dec64::ZERO).unwrap(),
+    raw_min: 0,
+    raw_max: (1 << 40) - 2,
+    not_available: Some((1 << 40) - 1),
+    error: None,
+};
+// 123 456 789.012 m does not fit Dec32<3>, whose range ends at 2 147 483.647.
+let d: Dec64<3> = "123456789.012".parse().unwrap();
+assert_eq!(odometer.decode(123_456_789_012), Signal::Valid(d));
+assert_eq!(odometer.checked_encode(d, Rounding::Floor), Some(123_456_789_012));
+assert_eq!(odometer.decode((1 << 40) - 1), Signal::NotAvailable);
+```
+
 ## Limits
 
 - The factor and the offset must be decimals with at most nine digits. A factor
@@ -134,6 +178,10 @@ assert_eq!(speed.checked_encode(v, Rounding::Ceil), None);
   which this version does not have.
 - The value must fit `Dec32<D>`: with \\( D \\) digits the range is \\( \pm
   2^{31} / 10^D \\). A signal that needs both many digits and a wide range does
-  not fit 32 bits; see [Choosing a format](../guide/choosing.md).
+  not fit 32 bits: it takes `Linear64` and `Dec64<D>`, with up to eighteen
+  digits and a range of \\( \pm 2^{63} / 10^D \\); see
+  [Choosing a format](../guide/choosing.md).
+- A raw integer is an `i64`: an unsigned field of 64 bits whose top bit can be
+  set is not covered.
 - Extracting the raw integer from the bytes of a frame (bit position, length,
   byte order, sign) is not part of this library.

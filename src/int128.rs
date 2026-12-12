@@ -9,7 +9,7 @@
 //! root is rounded by [`sqrt_round_wide`].
 
 use crate::Rounding;
-use crate::convert::{isqrt_rem, sqrt_start};
+use crate::convert::{Reciprocal, isqrt_rem, sqrt_start};
 
 /// Rounds a quotient given by its floor `q` and its remainder `0 <= r < d`,
 /// for a dividend whose sign is `negative`.
@@ -199,6 +199,95 @@ pub(crate) const fn sat_i64(x: i128) -> i64 {
         Some(v) => v,
         None if x.is_negative() => i64::MIN,
         None => i64::MAX,
+    }
+}
+
+/// The product `|y1 - y0| * num` of an interpolation. The two factors are
+/// below `2^64`, so it cannot overflow.
+#[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the distance of two i64 and num are both below 2^64: the product is below 2^128"
+)]
+pub(crate) const fn interp_product(y0: i64, y1: i64, num: u64) -> u128 {
+    y1.abs_diff(y0) as u128 * num as u128
+}
+
+/// `y0 + (y1 - y0) * num / den` rounded per `mode`, from the quotient `q`
+/// and the remainder `r < den` of [`interp_product`] by `den`. For
+/// `0 <= num <= den` and `den > 0`, which the callers ensure.
+///
+/// As on 32 bits ([`interp_round`](crate::convert::interp_round)), the
+/// rounding applies to the value itself, not to the step from `y0`. The
+/// value lies between `y0` and `y1`, so it always fits.
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the result lies between y0 and y1, two i64"
+)]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "num <= den, which the callers ensure, gives q <= |y1 - y0| < 2^64: the sums with y0 stay below 2^65 in magnitude; r < den where den - r is taken"
+)]
+pub(crate) const fn interp_round_wide(
+    y0: i64,
+    y1: i64,
+    q: u128,
+    r: u64,
+    den: u64,
+    mode: Rounding,
+) -> i64 {
+    // q < 2^64: it keeps its value as an i128.
+    let q = q.cast_signed();
+    // The exact value is base + rem / den with 0 <= rem < den: for a falling
+    // slope the floor of -m / den is -q - 1 when r != 0, and rem = den - r.
+    let (base, rem) = if y1 >= y0 {
+        (y0 as i128 + q, r)
+    } else if r == 0 {
+        (y0 as i128 - q, 0)
+    } else {
+        (y0 as i128 - q - 1, den - r)
+    };
+    round_quotient(base, rem as i128, den as i128, base < 0, mode) as i64
+}
+
+/// `y0 + (y1 - y0) * num / den` rounded per `mode`, for a denominator
+/// known only when the program runs: the 128-bit product is divided with
+/// a reciprocal computed without a division. `y0` for `den = 0`, which the
+/// callers exclude.
+///
+/// Under the model checker the division is the plain one
+/// ([`div_rem_plain`]), as for
+/// [`div_round_wide_run`](crate::convert::div_round_wide_run).
+#[inline]
+pub(crate) const fn interp_round_run(y0: i64, y1: i64, num: u64, den: u64, mode: Rounding) -> i64 {
+    if den == 0 {
+        return y0;
+    }
+    let m = interp_product(y0, y1, num);
+    #[cfg(kani)]
+    let (q, r) = div_rem_plain(m, den);
+    #[cfg(not(kani))]
+    let (q, r) = match Reciprocal::of(den) {
+        Some(by) => by.div_rem_wide(m),
+        // Unreachable: the divisor is not zero.
+        None => return y0,
+    };
+    interp_round_wide(y0, y1, q, r, den, mode)
+}
+
+/// `(floor(n / d), n mod d)` by the division of the language, and zeros for
+/// `d = 0`: what the model checker reads in place of the reciprocal, and
+/// what the tests compare the reciprocal with.
+#[cfg(any(test, kani))]
+pub(crate) const fn div_rem_plain(n: u128, d: u64) -> (u128, u64) {
+    match (n.checked_div(d as u128), n.checked_rem(d as u128)) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a remainder is below its divisor, a u64"
+        )]
+        (Some(q), Some(r)) => (q, r as u64),
+        _ => (0, 0),
     }
 }
 
@@ -562,5 +651,112 @@ mod tests {
         assert_eq!(sat_i64(i128::MIN), i64::MIN);
         assert_eq!(sat_i64(i128::MAX), i64::MAX);
         assert_eq!(sat_i64(-42), -42);
+    }
+
+    #[test]
+    fn interp_round_run_table() {
+        const TOP: u64 = u64::MAX;
+        const HALF: u64 = 1 << 63;
+        const BIG: i64 = 1 << 40;
+        // Columns as MODES.
+        for (y0, y1, num, den, want) in [
+            // Ends and exact points.
+            (10i64, 20i64, 0u64, 4u64, [10i64; 6]),
+            (10, 20, 4, 4, [20; 6]),
+            (10, 20, 2, 4, [15; 6]),
+            (20, 10, 2, 4, [15; 6]),
+            (7, 7, 3, 8, [7; 6]),
+            // 10.25 and 10.75, rising and falling.
+            (10, 11, 1, 4, [10, 11, 10, 10, 10, 10]),
+            (10, 11, 3, 4, [10, 11, 10, 11, 11, 11]),
+            (11, 10, 1, 4, [10, 11, 10, 11, 11, 11]),
+            (11, 10, 3, 4, [10, 11, 10, 10, 10, 10]),
+            // Ties at 10.5 and 11.5, rising and falling.
+            (10, 11, 1, 2, [10, 11, 10, 11, 10, 11]),
+            (10, 13, 1, 2, [11, 12, 11, 12, 12, 12]),
+            (11, 10, 1, 2, [10, 11, 10, 11, 10, 11]),
+            (13, 10, 1, 2, [11, 12, 11, 12, 12, 12]),
+            // Negative values: -10.5, -10.25, -10.75, and ties -11.5, -0.5, 0.5.
+            (-11, -10, 1, 2, [-11, -10, -10, -11, -10, -10]),
+            (-11, -10, 1, 4, [-11, -10, -10, -11, -11, -11]),
+            (-10, -11, 1, 4, [-11, -10, -10, -10, -10, -10]),
+            (-10, -11, 3, 4, [-11, -10, -10, -11, -11, -11]),
+            (-10, -13, 1, 2, [-12, -11, -11, -12, -12, -11]),
+            (-1, 0, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (1, 0, 1, 2, [0, 1, 0, 1, 0, 1]),
+            (-1, 1, 1, 4, [-1, 0, 0, -1, 0, 0]),
+            (1, -1, 1, 4, [0, 1, 0, 1, 0, 1]),
+            // Denominator 2^64 - 1 with remainders around 2^63: just below 1,
+            // just above 1.5, just above and just below 0.5, where twice the
+            // remainder does not fit 64 bits.
+            (0, 1, TOP - 1, TOP, [0, 1, 0, 1, 1, 1]),
+            (0, 3, HALF, TOP, [1, 2, 1, 2, 2, 2]),
+            (0, 1, HALF, TOP, [0, 1, 0, 1, 1, 1]),
+            (0, 1, HALF - 1, TOP, [0, 1, 0, 0, 0, 0]),
+            (0, -1, HALF, TOP, [-1, 0, 0, -1, -1, -1]),
+            // Beyond 32 bits: 2^40 + 0.25 and -2^40 - 0.5.
+            (BIG, BIG + 1, 1, 4, [BIG, BIG + 1, BIG, BIG, BIG, BIG]),
+            (
+                -BIG,
+                -BIG - 1,
+                1,
+                2,
+                [-BIG - 1, -BIG, -BIG, -BIG - 1, -BIG, -BIG],
+            ),
+            // The widest slope, whose length does not fit an i64: a third of
+            // it is exact, half of it is -0.5, and all but one part of
+            // 2^64 - 1 is one step from the end.
+            (i64::MIN, i64::MAX, 1, 3, [-3_074_457_345_618_258_603; 6]),
+            (i64::MIN, i64::MAX, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (i64::MAX, i64::MIN, 1, 2, [-1, 0, 0, -1, 0, 0]),
+            (i64::MIN, i64::MAX, TOP - 1, TOP, [i64::MAX - 1; 6]),
+            (i64::MAX, i64::MIN, TOP - 1, TOP, [i64::MIN + 1; 6]),
+            (i64::MIN, i64::MAX, TOP, TOP, [i64::MAX; 6]),
+            (i64::MAX, i64::MIN, TOP, TOP, [i64::MIN; 6]),
+            // No denominator: the first end.
+            (5, 9, 1, 0, [5; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    interp_round_run(y0, y1, num, den, mode),
+                    want,
+                    "{y0} {y1} {num}/{den} {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// The plain division is the one the reciprocal computes.
+    #[test]
+    fn div_rem_plain_is_the_reciprocal_division() {
+        assert_eq!(div_rem_plain(7, 0), (0, 0));
+        assert_eq!(div_rem_plain(7, 2), (3, 1));
+        assert_eq!(div_rem_plain(u128::MAX, 1), (u128::MAX, 0));
+        assert_eq!(div_rem_plain(u128::MAX, u64::MAX), ((1 << 64) + 1, 0));
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..2_000 {
+            let n = (next() as u128) << 64 | next() as u128;
+            let d = (next() >> (next() % 64)).max(1);
+            let want = Reciprocal::of(d).map(|by| by.div_rem_wide(n));
+            assert_eq!(Some(div_rem_plain(n, d)), want, "{n} / {d}");
+        }
+    }
+
+    #[test]
+    fn interp_product_reaches_the_top() {
+        assert_eq!(interp_product(3, 10, 5), 35);
+        assert_eq!(interp_product(10, 3, 5), 35);
+        assert_eq!(interp_product(-4, -4, u64::MAX), 0);
+        // (2^64 - 1)^2, the largest product: it fits 128 bits.
+        assert_eq!(
+            interp_product(i64::MIN, i64::MAX, u64::MAX),
+            u128::MAX - (1 << 65) + 2
+        );
     }
 }

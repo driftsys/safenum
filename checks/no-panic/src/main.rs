@@ -204,6 +204,10 @@ macro_rules! dec64 {
         bb(a.checked_rescale::<18>(m));
         bb(a.checked_to_fx::<0>(m));
         bb(a.saturating_to_fx::<62>(m));
+        bb(a.sin(m));
+        bb(a.cos(m));
+        bb(a.checked_atan2(b, m));
+        bb(a.atan(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
@@ -222,6 +226,10 @@ macro_rules! dec64 {
         bb(a.checked_ln(m));
         bb(a.checked_log2(m));
         bb(a.checked_log10(m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
     })*};
 }
 
@@ -249,6 +257,14 @@ macro_rules! fx64 {
         bb(a.checked_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));
         bb(a.saturating_to_dec::<18>(m));
+        bb(a.sin(m));
+        bb(a.cos(m));
+        bb(a.checked_atan2(b, m));
+        bb(a.atan(m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.display::<0>(m).scaled());
+        bb(a.display::<18>(m).scaled());
         bb(a.checked_exp(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
@@ -266,6 +282,8 @@ macro_rules! fx64 {
         bb(a.checked_div_to::<$f, 62>(b, m));
         bb(a.saturating_div_to::<$f, 0>(b, m));
         bb(a.saturating_div_to::<$f, 62>(b, m));
+        bb(a.checked_powi(bb(3), m));
+        bb(a.checked_pow(b, m));
     })*};
 }
 
@@ -325,6 +343,50 @@ pub extern "C" fn _start() -> ! {
         bb(def.checked_encode(Dec32::from_raw(bb(6)), mode()));
     }
 
+    if let Some(coding) =
+        safenum::Linear64::<4>::new(Dec64::from_raw(bb(1)), Dec64::from_raw(bb(2)))
+    {
+        bb(coding.factor());
+        bb(coding.offset());
+        bb(coding.checked_decode(bb(3)));
+        bb(coding.checked_encode(Dec64::from_raw(bb(4)), mode()));
+        let def = bb(safenum::SignalDef64 {
+            coding,
+            raw_min: 0,
+            raw_max: 250,
+            not_available: Some(255),
+            error: Some(254),
+        });
+        let signal = def.decode(bb(5));
+        bb(signal.is_valid());
+        bb(signal.valid());
+        bb(def.checked_encode(Dec64::from_raw(bb(6)), mode()));
+    }
+    {
+        type T = Fx64<32>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        if let Some(mut low_pass) = safenum::LowPass64::<32>::new(bb(3), a, m) {
+            bb(low_pass.update(b));
+            low_pass.reset(a);
+            bb(low_pass.value());
+        }
+        let mut average = safenum::MovingAverage64::<32, 4>::new();
+        average.update(a);
+        bb(average.value(m));
+        bb(average.len());
+        bb(average.is_empty());
+        average.reset();
+        if let Some(mut integrator) =
+            safenum::Integrator64::<32>::new(Fx64::<10>::from_raw(bb(1)), a, b)
+        {
+            integrator.saturating_update(a);
+            bb(integrator.value(m));
+            bb(integrator.is_saturated());
+            integrator.reset();
+        }
+    }
+
     #[cfg(feature = "canary")]
     {
         // An index the compiler cannot bound: a panic path on purpose.
@@ -338,6 +400,31 @@ pub extern "C" fn _start() -> ! {
     let _ = write!(sink, "{}", Dec32::<2>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Dec64::<4>::from_raw(bb(1)));
     let _ = write!(sink, "{}", Fx32::<24>::from_raw(bb(1)).display::<3>(mode()));
+    // The flags. The width and the precision are written in the format
+    // string: one passed as an argument (`w$`) is converted by `core::fmt`
+    // with a panic above `u16::MAX`, in the caller's code and not in this
+    // library.
+    let d32 = Dec32::<2>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d32:>9}|{d32:<9}|{d32:*^9}|{d32:+09}|{d32:.4}|{d32:^+12.1}"
+    );
+    let d0 = Dec32::<0>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d0:>9}|{d0:<9}|{d0:*^9}|{d0:+09}|{d0:.4}|{d0:^+12.1}"
+    );
+    let d64 = Dec64::<18>::from_raw(bb(-1));
+    let _ = write!(
+        sink,
+        "{d64:>29}|{d64:<29}|{d64:*^29}|{d64:+029}|{d64:.24}|{d64:^+32.1}"
+    );
+    let fx = Fx32::<24>::from_raw(bb(1)).display::<9>(mode());
+    let _ = write!(
+        sink,
+        "{fx:>19}|{fx:<19}|{fx:*^19}|{fx:+019}|{fx:.14}|{fx:^+22.1}"
+    );
+
     // Debug of the decimal types and of what is built on them.
     let d = Dec32::<2>::from_raw(bb(1));
     let _ = write!(sink, "{d:?}{d:#?}");

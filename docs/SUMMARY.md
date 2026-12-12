@@ -22,9 +22,12 @@
   - [The logarithms](math/log.md)
   - [The exponentials on 64 bits](math/wide-exp.md)
   - [The logarithms on 64 bits](math/wide-log.md)
+  - [The powers on 64 bits](math/wide-pow.md)
   - [Powers](math/pow.md)
   - [Sine and cosine](math/trig.md)
   - [The arctangent](math/atan.md)
+  - [Sine and cosine on 64 bits](math/wide-trig.md)
+  - [The arctangent on 64 bits](math/wide-atan.md)
 - [Filters: state without drift](math/filters.md)
 
 # Using the library

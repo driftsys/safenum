@@ -70,6 +70,33 @@ Public fields: `coding: Linear<D>`, `raw_min: i64`, `raw_max: i64`,
 
 A range with `raw_min > raw_max` accepts nothing.
 
+## Linear64\<D\> and SignalDef64\<D\>
+
+The same coding with `factor` and `offset` two `Dec64<D>`, for values that leave
+32 bits. The raw integer stays an `i64` and the answer of `decode` is a
+`Signal<Dec64<D>>`.
+
+| Function                            | Result                                                | Fails                                   |
+| ----------------------------------- | ----------------------------------------------------- | --------------------------------------- |
+| `Linear64::new(factor, offset)`     | the coding                                            | `None` for a zero factor                |
+| `factor()`, `offset()`              | the two parameters                                    | never                                   |
+| `checked_decode(raw)`               | `raw * factor + offset`, exact, for `raw: i64`        | `None` if it does not fit `Dec64<D>`    |
+| `checked_encode(value, mode)`       | `round((value - offset) / factor, mode)`, as an `i64` | `None` if the quotient leaves the `i64` |
+| `SignalDef64::decode(raw)`          | as `SignalDef::decode`                                |                                         |
+| `SignalDef64::checked_encode(v, m)` | as `SignalDef::checked_encode`                        |                                         |
+
+- **`checked_decode`** forms the product and the sum in 128 bits, where they are
+  exact, and tests the range once.
+- **`checked_encode`** is the one change of contract: `|value - offset|` is
+  below `2^64`, so the quotient by a factor of one or two steps can leave the
+  `i64` range, and the function returns an `Option` where `Linear::encode`
+  returns a value. With `|factor| >= 3` steps it is always `Some`.
+- **Round trip**: `checked_encode(checked_decode(raw)?, mode) == Some(raw)` for
+  every mode.
+- **Same answers as on 32 bits** for a coding and a value that fit 32 bits.
+- **Cost**: one 64-bit by 64-bit product to decode; a reciprocal and a division
+  of 128 bits by 64 to encode, without a software 128-bit division.
+
 ## Checked by
 
 - Harnesses `signal_decode_exact` (no panic for every `i64` raw integer; exact
@@ -80,8 +107,10 @@ A range with `raw_min > raw_max` accepts nothing.
   `signal_def_total` (any range and codes, every raw integer: the answer of
   `decode` case by case), `signal_def_encode_8` (any range and codes, every
   8-bit value, factor and offset: a value is sent exactly when the raw integer
-  reads back as a value), `signal_padding_total` (the fill around a word, every
-  length, width and alignment: it makes the width exactly, on the side asked).
+  reads back as a value). The fill around a word is placed by the function that
+  places a number, proved by `display_field_total` (every length, width and
+  alignment: it makes the width exactly, on the side asked; the characters
+  written are not proved).
 - Limit: the value of `encode` for 32-bit operands is a 64-bit division with a
   run-time divisor, established by the tests.
 - Unit tests in `src/signal.rs`: `decode_is_exact`, `decode_range`,
@@ -89,8 +118,8 @@ A range with `raw_min > raw_max` accepts nothing.
   `encode_extremes`, `encode_inverts_decode`, `def_decodes_codes_then_range`,
   `def_with_an_empty_or_single_range`, `def_with_a_negative_factor`,
   `def_never_sends_what_it_cannot_read`, `def_encodes_values_only`; for the
-  text, `padding_splits_the_field`, `display_of_each_state` and
-  `display_passes_the_flags_to_the_value`.
+  text, `display_of_each_state` and `display_passes_the_flags_to_the_value`,
+  with `field_places_the_number` in `src/text.rs` for the fill.
 - Oracle tests `signal_0`, `signal_2`, `signal_9` (`decode`, `encode`, `def`,
   `def_wide`; `display` against the text of the value and the placing of a
   string by the standard library).
@@ -99,3 +128,20 @@ A range with `raw_min > raw_max` accepts nothing.
 - Limit: the harness proves the split of the fill, not the characters written;
   those are established by the tests. The panic-freedom check links the
   `Display` of a signal in every state.
+- `Linear64`, `SignalDef64`: harnesses `signal64_decode_exact` (no panic for
+  every raw integer and coding; exact value for a 32-bit raw integer and a
+  16-bit factor), `signal64_encode_8`, `signal64_round_trip_8`,
+  `signal64_def_total` (any range, codes, coding and raw integer),
+  `signal64_def_encode_8`. Limit: the value of `checked_encode` beyond 8-bit
+  operands, and its absence of panic on full operands, are a division of 128
+  bits with a run-time divisor, established by the tests. Unit tests in
+  `src/signal64.rs`: `decode_is_exact`, `decode_range`,
+  `encode_rounds_the_quotient` (one column per mode, both signs of the factor),
+  `encode_extremes` (with the quotients that leave `i64`),
+  `encode_inverts_decode`, `def_decodes_codes_then_range`,
+  `def_with_an_empty_or_single_range`, `def_with_a_negative_factor`,
+  `def_never_sends_what_it_cannot_read`, `def_encodes_values_only`. Oracle tests
+  `signal64_dec0`, `_dec2`, `_dec9`, `_dec18` (`decode`, `encode`, `def`,
+  `def_wide`) and `signal64_narrow_dec0`, `_dec2`, `_dec9` (the answers of the
+  32-bit coding). Grid test `grid_signal64` (every `D`); exhaustive test
+  `signal64_small_codings`.
