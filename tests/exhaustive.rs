@@ -13,8 +13,8 @@ use common::{
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, sat,
 };
 use safenum::{
-    Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Signal, SignalDef,
-    div_round,
+    Dec32, Dec64, Fx32, Fx64, Integrator, Integrator64, Linear, Linear64, LowPass, LowPass64,
+    MovingAverage, MovingAverage64, Signal, SignalDef, SignalDef64, div_round,
 };
 
 /// The whole 8-bit operand space, and every 16-bit dividend against every
@@ -1532,6 +1532,200 @@ fn interp64_small_tables() {
                                         is_rounded_quotient_wide(n, den, mode, got),
                                         "{px:?} {py:?} x={x} {mode:?} = {got}"
                                     );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A base beyond 32 bits, to move a small case where only 64 bits reach.
+const FAR: i64 = 1 << 40;
+
+/// The 64-bit coding on every small coding, raw integer and value of
+/// `signal_small_codings`: the answers of the 32-bit coding, and the same
+/// answers moved by the offset when the offset is beyond 32 bits.
+#[test]
+fn signal64_small_codings() {
+    for f in (-8i32..=8).filter(|f| *f != 0) {
+        for o in [-37i32, -1, 0, 5, 100] {
+            let narrow = Linear::<1>::new(Dec32::from_raw(f), Dec32::from_raw(o)).unwrap();
+            let wide =
+                Linear64::<1>::new(Dec64::from_raw(f as i64), Dec64::from_raw(o as i64)).unwrap();
+            let far =
+                Linear64::<1>::new(Dec64::from_raw(f as i64), Dec64::from_raw(o as i64 + FAR))
+                    .unwrap();
+            let def = SignalDef {
+                coding: narrow,
+                raw_min: -100,
+                raw_max: 250,
+                not_available: Some(255),
+                error: Some(-50),
+            };
+            let def64 = |coding| SignalDef64 {
+                coding,
+                raw_min: -100,
+                raw_max: 250,
+                not_available: Some(255),
+                error: Some(-50),
+            };
+            let moved = |s: Signal<Dec32<1>>, by: i64| match s {
+                Signal::Valid(v) => Signal::Valid(Dec64::<1>::from_raw(v.raw() as i64 + by)),
+                Signal::NotAvailable => Signal::NotAvailable,
+                Signal::Error => Signal::Error,
+                Signal::OutOfRange => Signal::OutOfRange,
+            };
+            for raw in -512i64..=511 {
+                let value = narrow.checked_decode(raw).unwrap().raw() as i64;
+                assert_eq!(wide.checked_decode(raw).map(Dec64::raw), Some(value));
+                assert_eq!(far.checked_decode(raw).map(Dec64::raw), Some(value + FAR));
+                assert_eq!(def64(wide).decode(raw), moved(def.decode(raw), 0));
+                assert_eq!(def64(far).decode(raw), moved(def.decode(raw), FAR));
+            }
+            for v in -4200i32..=4200 {
+                for mode in MODES {
+                    let x = Dec32::<1>::from_raw(v);
+                    let (near, off) = (x.to_dec64(), Dec64::from_raw(v as i64 + FAR));
+                    let want = Some(narrow.encode(x, mode));
+                    assert_eq!(wide.checked_encode(near, mode), want);
+                    assert_eq!(far.checked_encode(off, mode), want);
+                    let sent = def.checked_encode(x, mode);
+                    assert_eq!(def64(wide).checked_encode(near, mode), sent);
+                    assert_eq!(def64(far).checked_encode(off, mode), sent);
+                }
+            }
+        }
+    }
+}
+
+/// The 64-bit low-pass filter and moving average on the small cases of the
+/// tests above: the outputs of the 32-bit filters, and the same outputs
+/// moved by a base beyond 32 bits when every sample is moved by it (in the
+/// modes that do not read the sign: an even base then moves the rounding
+/// with the value).
+#[test]
+fn filters64_small_samples() {
+    let wide = |x: i32, by: i64| Fx64::<8>::from_raw(x as i64 + by);
+    let moves = |mode| {
+        !matches!(
+            mode,
+            safenum::Rounding::Trunc | safenum::Rounding::NearestTiesAway
+        )
+    };
+    for shift in 0..=5u32 {
+        for y0 in -40..=40 {
+            for x in -40..=40 {
+                for mode in MODES {
+                    let mut narrow = LowPass::<8>::new(shift, Fx32::from_raw(y0), mode).unwrap();
+                    let mut near = LowPass64::<8>::new(shift, wide(y0, 0), mode).unwrap();
+                    let mut far = LowPass64::<8>::new(shift, wide(y0, FAR), mode).unwrap();
+                    for s in [x, x, y0, -x] {
+                        let y = narrow.update(Fx32::from_raw(s)).raw();
+                        assert_eq!(near.update(wide(s, 0)), wide(y, 0), "{y0} {x} {shift}");
+                        let got = far.update(wide(s, FAR));
+                        assert!(!moves(mode) || got == wide(y, FAR), "{y0} {x} {shift}");
+                    }
+                }
+            }
+        }
+    }
+    for a in -12..=12 {
+        for b in -12..=12 {
+            for c in -12..=12 {
+                for mode in MODES {
+                    let mut two = MovingAverage::<8, 2>::new();
+                    let mut three = MovingAverage::<8, 3>::new();
+                    let mut near = (
+                        MovingAverage64::<8, 2>::new(),
+                        MovingAverage64::<8, 3>::new(),
+                    );
+                    let mut far = (
+                        MovingAverage64::<8, 2>::new(),
+                        MovingAverage64::<8, 3>::new(),
+                    );
+                    for x in [a, b, c] {
+                        two.update(Fx32::from_raw(x));
+                        three.update(Fx32::from_raw(x));
+                        near.0.update(wide(x, 0));
+                        near.1.update(wide(x, 0));
+                        far.0.update(wide(x, FAR));
+                        far.1.update(wide(x, FAR));
+                        let (q2, q3) = (two.value(mode).unwrap(), three.value(mode).unwrap());
+                        assert_eq!(near.0.value(mode), Some(wide(q2.raw(), 0)));
+                        assert_eq!(near.1.value(mode), Some(wide(q3.raw(), 0)));
+                        if moves(mode) {
+                            assert_eq!(far.0.value(mode), Some(wide(q2.raw(), FAR)));
+                            assert_eq!(far.1.value(mode), Some(wide(q3.raw(), FAR)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The 64-bit integrator on the small steps, limits and samples of
+/// `integrator_small_cases`: the 32-bit integrator, and the same sums with
+/// a step and limits scaled beyond 32 bits.
+#[test]
+fn integrator64_small_cases() {
+    for dt in 1..=6i32 {
+        for (min, max) in [(-9, 9), (0, 7), (-7, 0), (-6, 20), (-2, 3), (0, 0)] {
+            for bits in [0u32, 2] {
+                let narrow = |g: u32| match g {
+                    0 => Integrator::<8>::new(
+                        Fx32::<0>::from_raw(dt),
+                        Fx32::from_raw(min),
+                        Fx32::from_raw(max),
+                    ),
+                    _ => Integrator::<8>::new(
+                        Fx32::<2>::from_raw(dt),
+                        Fx32::from_raw(min),
+                        Fx32::from_raw(max),
+                    ),
+                };
+                // The same step as a 64-bit value; and the same sums with
+                // the limits and the step multiplied by 2^40.
+                let wide = |scale: i64| {
+                    let (lo, hi) = (min as i64 * scale, max as i64 * scale);
+                    match bits {
+                        0 => Integrator64::<8>::new(
+                            Fx64::<0>::from_raw(dt as i64 * scale),
+                            Fx64::from_raw(lo),
+                            Fx64::from_raw(hi),
+                        ),
+                        _ => Integrator64::<8>::new(
+                            Fx64::<2>::from_raw(dt as i64 * scale),
+                            Fx64::from_raw(lo),
+                            Fx64::from_raw(hi),
+                        ),
+                    }
+                };
+                let (start, near, far) = (narrow(bits), wide(1), wide(FAR));
+                assert_eq!(start.is_some(), near.is_some(), "{dt} {min} {max}");
+                assert_eq!(start.is_some(), far.is_some(), "{dt} {min} {max}");
+                let (Some(start), Some(near), Some(far)) = (start, near, far) else {
+                    continue;
+                };
+                for a in -15..=15 {
+                    for b in -15..=15 {
+                        let (mut i32s, mut i64s, mut fars) = (start, near, far);
+                        for x in [a, b] {
+                            i32s.saturating_update(Fx32::from_raw(x));
+                            i64s.saturating_update(Fx64::from_raw(x as i64));
+                            fars.saturating_update(Fx64::from_raw(x as i64));
+                            assert_eq!(i64s.is_saturated(), i32s.is_saturated());
+                            assert_eq!(fars.is_saturated(), i32s.is_saturated());
+                            for mode in MODES {
+                                let q = i32s.value(mode).raw() as i64;
+                                assert_eq!(i64s.value(mode).raw(), q, "{dt} {min} {max} {a} {b}");
+                                // sum * dt * 2^40 / 2^bits: the same
+                                // quotient times 2^40 when it is exact.
+                                if bits == 0 {
+                                    assert_eq!(fars.value(mode).raw(), q * FAR);
                                 }
                             }
                         }

@@ -343,6 +343,50 @@ pub extern "C" fn _start() -> ! {
         bb(def.checked_encode(Dec32::from_raw(bb(6)), mode()));
     }
 
+    if let Some(coding) =
+        safenum::Linear64::<4>::new(Dec64::from_raw(bb(1)), Dec64::from_raw(bb(2)))
+    {
+        bb(coding.factor());
+        bb(coding.offset());
+        bb(coding.checked_decode(bb(3)));
+        bb(coding.checked_encode(Dec64::from_raw(bb(4)), mode()));
+        let def = bb(safenum::SignalDef64 {
+            coding,
+            raw_min: 0,
+            raw_max: 250,
+            not_available: Some(255),
+            error: Some(254),
+        });
+        let signal = def.decode(bb(5));
+        bb(signal.is_valid());
+        bb(signal.valid());
+        bb(def.checked_encode(Dec64::from_raw(bb(6)), mode()));
+    }
+    {
+        type T = Fx64<32>;
+        let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
+        let m = mode();
+        if let Some(mut low_pass) = safenum::LowPass64::<32>::new(bb(3), a, m) {
+            bb(low_pass.update(b));
+            low_pass.reset(a);
+            bb(low_pass.value());
+        }
+        let mut average = safenum::MovingAverage64::<32, 4>::new();
+        average.update(a);
+        bb(average.value(m));
+        bb(average.len());
+        bb(average.is_empty());
+        average.reset();
+        if let Some(mut integrator) =
+            safenum::Integrator64::<32>::new(Fx64::<10>::from_raw(bb(1)), a, b)
+        {
+            integrator.saturating_update(a);
+            bb(integrator.value(m));
+            bb(integrator.is_saturated());
+            integrator.reset();
+        }
+    }
+
     #[cfg(feature = "canary")]
     {
         // An index the compiler cannot bound: a panic path on purpose.

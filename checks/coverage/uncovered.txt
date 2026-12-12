@@ -17,6 +17,7 @@ src/exp64.rs | None => None, | 1
 src/exp64.rs | return None; | 3
 src/exp64.rs | return ZERO; | 3
 src/filter.rs | } | 1
+src/filter64.rs | } | 1
 src/fx.rs | None => 0, | 1
 src/fx.rs | None => Self(0), | 1
 src/fx.rs | return None; | 3

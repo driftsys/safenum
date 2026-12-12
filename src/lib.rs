@@ -83,6 +83,7 @@ mod defmt;
 mod exp;
 mod exp64;
 mod filter;
+mod filter64;
 // Kani always builds the conversions, so that its harness list does not
 // depend on a feature flag (`just kani-shard`).
 #[cfg(any(feature = "float", kani))]
@@ -99,6 +100,7 @@ mod rounding;
 #[cfg(feature = "serde")]
 mod serde;
 mod signal;
+mod signal64;
 mod text;
 mod trig;
 mod trig64;
@@ -108,10 +110,12 @@ pub use convert::div_round;
 pub use dec::Dec32;
 pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
+pub use filter64::{Integrator64, LowPass64, MovingAverage64};
 pub use fx::Fx32;
 pub use fx64::{Fx64, FxDisplay64};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
+pub use signal64::{Linear64, SignalDef64};
 pub use text::{FxDisplay, ParseDecError};
 
 #[cfg(kani)]

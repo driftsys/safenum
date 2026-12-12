@@ -233,7 +233,9 @@ On both types, with the contract of the 32-bit functions
 
 ## Not provided
 
-The signals and the filters exist for the 32-bit types only.
+`FxDisplay64` implements `Display` only: the text of a 64-bit binary value in a
+byte buffer (`checked_text`) exists for `Fx32` only. The signals and the filters
+of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
 
 ## Checked by
 

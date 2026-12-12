@@ -42,4 +42,10 @@ exclude_re = [
   # Equivalent: at a shift of exactly 128 both branches return the low
   # 128 bits unchanged (a shift by zero, plus a term shifted out).
   "pow64.rs:\\d+:21: replace > with >= in exponent",
+  # The same accessors of the 64-bit filters, compiled only under
+  # `cargo kani`.
+  "LowPass64<F>::with_state",
+  "LowPass64<F>::state",
+  "Integrator64<F>::sums",
+  "Integrator64<F>::with_sum",
 ]

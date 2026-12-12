@@ -227,6 +227,33 @@ operations! {
         }
         None => 0,
     };
+
+    signal64_decode: |a, b| match safenum::Linear64::<4>::new(D64::from_raw(wide(positive(b) >> 20, a)), D64::from_raw(wide(a >> 12, b))) {
+        Some(coding) => coding.checked_decode((a >> 16) as i64),
+        None => None,
+    };
+    signal64_encode: |a, b| match safenum::Linear64::<4>::new(D64::from_raw(wide(positive(b) >> 20, a)), D64::from_raw(wide(a >> 12, b))) {
+        Some(coding) => coding.checked_encode(D64::from_raw(wide(a, b)), MODE),
+        None => None,
+    };
+    low_pass64_update: |a, b| match safenum::LowPass64::<32>::new(4, F64::from_raw(wide(b, a)), MODE) {
+        Some(mut filter) => filter.update(F64::from_raw(wide(a, b))).raw(),
+        None => 0,
+    };
+    moving_average64: |a, b| {
+        let mut filter = safenum::MovingAverage64::<32, 8>::new();
+        filter.update(F64::from_raw(wide(a, b)));
+        filter.update(F64::from_raw(wide(b, a)));
+        filter.value(MODE)
+    };
+    integrator64_update: |a, b| match safenum::Integrator64::<32>::new(Fx64::<10>::from_raw(1), F64::MIN, F64::MAX) {
+        Some(mut filter) => {
+            filter.saturating_update(F64::from_raw(wide(a, b)));
+            filter.saturating_update(F64::from_raw(wide(b, a)));
+            filter.value(MODE).raw()
+        }
+        None => 0,
+    };
     // The functions of the 64-bit types.
     fx64_mul_to: |a, b| F64::from_raw(wide(a, b)).checked_mul_to::<40, 20>(Fx64::from_raw(wide(b, a)), MODE);
     fx64_div_to: |a, b| F64::from_raw(wide(a, b)).checked_div_to::<40, 20>(Fx64::from_raw(wide(b, a)), MODE);

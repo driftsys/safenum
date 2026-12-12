@@ -69,7 +69,12 @@ signal_decode               0        5        9
 signal_encode               4       67      104
 low_pass_update             9       12       14
 moving_average              9       30       36
-integrator_update           6        9       11
+integrator_update           6        9       12
+signal64_decode             4       41       43
+signal64_encode             7      286      313
+low_pass64_update           9       30       34
+moving_average64           10       90       91
+integrator64_update        10       29       32
 fx64_mul_to                11       70       74
 fx64_div_to                10      370      380
 fx64_div_to_down           10      157      307

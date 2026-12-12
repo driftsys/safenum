@@ -229,14 +229,61 @@ The integral is in the format of the samples: the unit of \\( \Delta t \\) is
 not tracked. Integrating a speed in m/s with a step in seconds gives metres in
 the same `Fx32<F>`.
 
+## On 64 bits
+
+`LowPass64<F>`, `MovingAverage64<F, N>` and `Integrator64<F>` are the same three
+filters on `Fx64<F>` samples, with the state held exactly as a 128-bit integer.
+F1 to F5 hold as stated; only the sizes change.
+
+|                                                    | 32 bits                            | 64 bits                             |
+| -------------------------------------------------- | ---------------------------------- | ----------------------------------- |
+| Largest shift of the low-pass                      | 30                                 | 62                                  |
+| State of the low-pass                              | \\( \lvert s \rvert \le 2^{61} \\) | \\( \lvert s \rvert \le 2^{125} \\) |
+| Samples to reach a constant input (F3)             | \\( 45 \cdot 2^k \\)               | \\( 90 \cdot 2^k \\)                |
+| Sum of the moving average, \\( N \le 2^{30} \\)    | \\( \le 2^{61} \\)                 | \\( \le 2^{93} \\)                  |
+| Window of the moving average                       | \\( 4N \\) bytes                   | \\( 8N \\) bytes                    |
+| Step of the integrator                             | `Fx32<G>`                          | `Fx64<G>`                           |
+| Sum of the integrator, and its product by the step | \\( \le 2^{61} \\)                 | \\( \le 2^{125} \\)                 |
+
+- **F1 and F2** do not depend on the width: the proofs use that a rounding is
+  monotonic and leaves integers unchanged, and that the fraction of \\( s / 2^k
+  \\) is a multiple of \\( 2^{-k} \\). With \\( k \le 62 \\) and samples of 64
+  bits, \\( \lvert s \rvert \le 2^{63 + k} \le 2^{125} \\).
+- **F3**: the distance \\( e \\) starts from at most \\( 2^{64 + k} \\) and is
+  below \\( 2^{k+1} \\) after \\( 2^{k+1} \cdot 63 \ln 2 \lt 88 \cdot 2^k \\)
+  samples, then decreases by at least one per sample for fewer than \\( 2^{k+1}
+  \\) samples: at most \\( 90 \cdot 2^k \\).
+- **F4**: the mean divides a sum of up to 94 bits by the number of samples held,
+  at most \\( 2^{30} \\) and known when the program runs: one reciprocal and a
+  division of 128 bits by 64
+  ([Dividing 128 bits by a run-time value](division.md)).
+- **F5**: the limits of the sum are two such divisions, made once in `new`, with
+  \\( \lvert 2^G m \rvert \le 2^{125} \\). Reading the value is one product of
+  the 128-bit sum by the 64-bit step, at most \\( 2^{125} \\), and a shift.
+- **Samples of 32 bits** give the same outputs through either width, for the
+  three filters: the states are the same integers.
+
+```rust
+use safenum::{Fx64, LowPass64, Rounding};
+
+// A position in Q32.32, beyond what Fx32 holds, filtered with 1/16.
+let mut filter = LowPass64::<32>::new(4, Fx64::ZERO, Rounding::NearestTiesEven).unwrap();
+let x = Fx64::<32>::checked_from_int(1_000_000).unwrap();
+let first = filter.update(x);
+assert_eq!(first, Fx64::checked_from_int(62_500).unwrap());
+// It arrives, exactly, and stays.
+let last = (0..2000).map(|_| filter.update(x)).last();
+assert_eq!(last, Some(x));
+```
+
 ## Limits
 
 - The filters hold one format. Filtering a decimal quantity means converting it
   first ([Conversions](conversions.md)) or working on the raw integers of the
   `Dec32`, which the same proofs cover since the format does not enter the
-  arithmetic; the library offers the types for `Fx32` only.
+  arithmetic; the library offers the types for `Fx32` and `Fx64` only.
 - The low-pass coefficient is a power of two. Another coefficient needs a
   multiplication at each sample and a wider state.
-- The moving average stores its window in the value itself, \\( 4N \\) bytes;
-  the type is not `Copy`.
+- The moving average stores its window in the value itself, \\( 4N \\) bytes
+  (\\( 8N \\) on 64 bits); the type is not `Copy`.
 - F3 bounds the number of samples, not the time: nothing here is constant-time.
