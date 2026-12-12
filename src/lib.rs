@@ -113,6 +113,9 @@ pub use signal::{Linear, Signal, SignalDef};
 pub use text::{FxDisplay, ParseDecError};
 
 #[cfg(kani)]
+pub mod model;
+
+#[cfg(kani)]
 #[path = "../proofs/mod.rs"]
 mod proofs;
 
