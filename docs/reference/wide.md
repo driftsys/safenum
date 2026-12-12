@@ -94,7 +94,7 @@ On both types, with `S` the scale of the format and angles in radians:
 
 | Function                                | Result                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; the flags of `Dec32`                                                                             |
 | `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
 | `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
@@ -102,6 +102,11 @@ On both types, with `S` the scale of the format and angles in radians:
 | `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`                                                                               |
 
 `parse(display(a)) == a` for every value.
+
+`Debug` of the two 64-bit types is still the derived one, the raw integer
+without its format (`Dec64(1234)`, `Fx64(4294967296)`). The readable form of the
+32-bit types (`Dec32<2>(12.34)`, `Fx32<24>(raw 8388608)`) comes to them in a
+separate change.
 
 ## Fx64 only
 
@@ -157,10 +162,45 @@ On both types, with `S` the scale of the format:
   64-bit multiplications for an exponential and forty for a logarithm, at the
   instruction counts of [Cost](../guide/cost.md).
 
+## Powers
+
+On both types:
+
+| Function                 | Result                                                                                                                                             | Fails                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `checked_powi(n, mode)`  | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
+| `checked_pow(exp, mode)` | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+
+- **`checked_powi`** computes `x^n` for an integer `n` of either sign. `x^0` is
+  one, for zero too; `x^1` is `x`. With `x = p / q` in lowest terms, the result
+  is the exact value rounded once, in every mode, when `p^|n|` and `q^|n|` are
+  below `2^63`, when `n` is 2 (a square is `checked_mul` of the value by
+  itself), and whenever the exact result is a value of the format or halfway
+  between two. Elsewhere it is faithful, with the bound of the exponentials
+  above: the smaller of `2^-34` of a step and `2^-97` of the result. A directed
+  mode can then return the next value outward: for a cube or a higher power of a
+  value beside one, in the finest formats (`F >= 50`, `D >= 15`), `Floor` and
+  `Trunc` do. [The 64-bit powers](../math/wide-pow.md) has the derivation and
+  the list.
+- **`checked_pow`** computes `x^y` for an exponent of the same format. An
+  exponent that is an integer gives the result of `checked_powi`. Otherwise zero
+  to a positive power is zero, and a negative `x` gives `None`. With the
+  exponent `n / b` in lowest terms, the result is rational only when
+  `x = (s /
+  t)^b`; it is then `(s / t)^n`, exact under the rule of
+  `checked_powi`. Everything else is faithful, with the same bound.
+- **Against the 32-bit powers**: on a value and an exponent that fit 32 bits,
+  the result is the same wherever the 32-bit power is a fixed case or correctly
+  rounded, and at most one step away elsewhere.
+- **Cost**: two 64-bit divisions to reduce the argument; then either a few
+  64-bit products and one 128-bit rounded division, or about sixty 64-bit
+  multiplications. A fractional exponent adds two root searches. See
+  [Cost](../guide/cost.md).
+
 ## Not provided
 
-The decimal text of a binary value (`display`), the powers and interpolation
-exist for the 32-bit types only.
+The decimal text of a binary value (`display`) and interpolation exist for the
+32-bit types only.
 
 ## Checked by
 
@@ -224,7 +264,9 @@ exist for the 32-bit types only.
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
-  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
+  `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
+  formatter flags).
 - `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
   tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
   an exact integer quotient computed without a width limit), grid test
@@ -261,7 +303,7 @@ exist for the 32-bit types only.
   `grid_hypot64`, `grid_fx64_to` and `grid_dec64_to` (triples of formats that
   reach every path: scaled up, scaled down, one division and two).
 - Exhaustive tests `wide_functions_small_values`, `wide_types_small_values`,
-  `dec64_parses_as_dec32`.
+  `dec64_parses_as_dec32`, `display_flags_short_texts`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
   operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
   cannot be narrowed.
@@ -278,6 +320,18 @@ exist for the 32-bit types only.
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of
   `src/log64.rs`; oracle tests `log64_*`; grid test `grid_log64`; exhaustive
   test `log64_small_arguments`.
+- `checked_powi`, `checked_pow`: harnesses `powi64_trivial`,
+  `powi64_square_is_the_product`, `pow64_of_zero`, `pow64_of_zero_dec`,
+  `pow64_exponent_total`, `pow64_log_total`, `pow64_log_total_dec`,
+  `pow64_wide_power_small`, `pow64_times_small_limbs`, `pow64_root_small`; unit
+  tests `powi_known_values`, `pow_known_values` and those of `src/pow64.rs` (the
+  constants recomputed by the reference, the measured error of the logarithm
+  asserted against its bound, the exact path and the directed modes beside one
+  with one column per mode), `magnitude_of_the_lowest_value` in `src/exp64.rs`;
+  oracle tests `powi64_*` and `pow64_*` (with `square_is_the_product` and
+  `integer_exponent`), and `pow64_narrow_*` against the 32-bit powers; grid
+  tests `grid_powi64` and `grid_pow64`; exhaustive tests
+  `powi64_small_arguments` and `pow64_small_arguments`.
 - Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
   fits 32 bits, in four formats of each type: the two results are at most one
   step apart, since both are faithful to the same value and neither is correctly

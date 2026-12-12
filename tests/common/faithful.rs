@@ -697,3 +697,149 @@ pub fn exp_ref_wide(base: super::big::Base, raw: i64, den: u64) -> Big {
     let raw = (raw as i128).clamp(lo, hi) as i64;
     super::big::exp_ref(base, raw, den, den)
 }
+
+/// What the contract of the 64-bit powers allows: [`PowiSpec`] on `i64`.
+pub enum PowSpecWide {
+    /// The rounding of the exact fraction `num / den`.
+    Exact(i128, i128),
+    /// The result is exactly this.
+    Fixed(Option<i64>),
+    /// The result is faithful to this magnitude, with this sign.
+    Faithful(bool, Big),
+}
+
+/// Does `got` honour the contract of a 64-bit power whose true magnitude is
+/// `y` steps (as clamped by the reference) and whose sign is `negative`?
+/// The bound is that of the 64-bit exponentials. A magnitude below 2^-70
+/// of a step gives zero, or one step away from zero in the mode that
+/// rounds away from it.
+pub fn check_power_wide(
+    got: Option<i64>,
+    negative: bool,
+    y: &Big,
+    mode: Rounding,
+) -> Result<(), String> {
+    if le(y, &pow2(70)) {
+        let outward = if negative {
+            mode == Rounding::Floor
+        } else {
+            mode == Rounding::Ceil
+        };
+        let want = match (outward, negative) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => -1,
+        };
+        return if got == Some(want) {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for a tiny magnitude, expected {want}"))
+        };
+    }
+    check_faithful_wide(got, negative, y, mode, &exp_eta_wide(y))
+}
+
+/// `den * (u / v)^e`, with its sign, when the contract asks for its
+/// correct rounding: `u^e` and `v^e` below 2^63, a square (`square`), or a
+/// result that is a value of the format or halfway between two.
+fn rational_spec_wide(
+    u: u128,
+    v: u128,
+    e: u64,
+    negative: bool,
+    den: u64,
+    square: bool,
+) -> Option<PowSpecWide> {
+    let power = |x: u128| match x {
+        0 | 1 => Some(x),
+        _ if e > 127 => None,
+        _ => x.checked_pow(e as u32),
+    };
+    let (ue, ve) = power(u).zip(power(v))?;
+    let num = ue.checked_mul(den as u128)?;
+    let g = gcd(num, ve);
+    let (num, d) = (num / g, ve / g);
+    if d <= 2 || square || (ue < 1 << 63 && ve < 1 << 63) {
+        let num = num.min(1 << 126) as i128;
+        return Some(PowSpecWide::Exact(
+            if negative { -num } else { num },
+            d as i128,
+        ));
+    }
+    None
+}
+
+/// The contract of the 64-bit `checked_powi` for `(raw / den)^n`: that of
+/// [`powi_spec`], with correct rounding when `p^|n|` and `q^|n|` are below
+/// 2^63, and for every square.
+pub fn powi_spec_wide(raw: i64, n: i64, den: u64) -> PowSpecWide {
+    if n == 0 {
+        return PowSpecWide::Fixed(Some(den as i64));
+    }
+    if raw == 0 {
+        return PowSpecWide::Fixed((n > 0).then_some(0));
+    }
+    let (a, e) = (raw.unsigned_abs() as u128, n.unsigned_abs());
+    let negative = raw < 0 && n % 2 != 0;
+    let g = gcd(a, den as u128);
+    let (p, q) = (a / g, den as u128 / g);
+    let (u, v) = if n > 0 { (p, q) } else { (q, p) };
+    match rational_spec_wide(u, v, e, negative, den, n == 2) {
+        Some(spec) => spec,
+        None => PowSpecWide::Faithful(negative, pow_ref(a as u64, den, n, den)),
+    }
+}
+
+/// The integer `s` with `s^b = p`, if there is one, for `p` below 2^64.
+fn exact_root_wide(p: u128, b: u64) -> Option<u128> {
+    if p == 1 {
+        return Some(1);
+    }
+    if b >= 64 {
+        return None;
+    }
+    let near = (p as f64).powf(1.0 / b as f64).round() as u128;
+    (near.saturating_sub(2)..=near + 2).find(|s| s.checked_pow(b as u32) == Some(p))
+}
+
+/// The contract of the 64-bit `checked_pow` for `(raw / den)^(exp / den)`:
+/// that of [`pow_spec`].
+pub fn pow_spec_wide(raw: i64, exp: i64, den: u64) -> PowSpecWide {
+    if exp as i128 % den as i128 == 0 {
+        return powi_spec_wide(raw, (exp as i128 / den as i128) as i64, den);
+    }
+    if raw <= 0 {
+        return PowSpecWide::Fixed((raw == 0 && exp > 0).then_some(0));
+    }
+    let g = gcd(exp.unsigned_abs() as u128, den as u128);
+    let (e, b) = (
+        (exp.unsigned_abs() as u128 / g) as u64,
+        (den as u128 / g) as u64,
+    );
+    let g = gcd(raw as u128, den as u128);
+    let (p, q) = (raw as u128 / g, den as u128 / g);
+    if let Some((s, t)) = exact_root_wide(p, b).zip(exact_root_wide(q, b)) {
+        let (u, v) = if exp > 0 { (s, t) } else { (t, s) };
+        if let Some(spec) = rational_spec_wide(u, v, e, false, den, false) {
+            return spec;
+        }
+    }
+    PowSpecWide::Faithful(false, powr_ref(raw as u64, den, exp, den, den))
+}
+
+impl PowSpecWide {
+    pub fn check(&self, got: Option<i64>, mode: Rounding) -> Result<(), String> {
+        let expect = |want: Option<i64>| {
+            if got == want {
+                Ok(())
+            } else {
+                Err(format!("{got:?}, expected exactly {want:?}"))
+            }
+        };
+        match self {
+            PowSpecWide::Fixed(want) => expect(*want),
+            PowSpecWide::Exact(num, d) => expect(i64::try_from(round_i128(*num, *d, mode)).ok()),
+            PowSpecWide::Faithful(negative, y) => check_power_wide(got, *negative, y, mode),
+        }
+    }
+}

@@ -3,8 +3,13 @@
 `value = raw * 10^-D`, `raw: i32`, `D <= 9`. A larger `D` is a build error as
 soon as a value is constructed (`from_raw`, a constant, `default`, `parse`, or a
 conversion); the check runs when code is generated, so `cargo check` alone does
-not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time. `Debug`
-prints the raw integer (`Dec32(1234)`).
+not report it. `Dec32::<D>::SCALE` is `10^D`, resolved at compile time.
+
+`Debug` names the type with its digits and writes the exact value:
+`Dec32<2>(12.34)`. It has the form of a tuple struct: `{:#?}` spreads it over
+three lines, and the flags reach the value as they reach a field. A failed
+assertion then shows the number, not an integer to divide. (Up to 0.2 the
+derived form was `Dec32(1234)`.)
 
 | Operation                               | Result                                                                                                                                             | Fails / saturates when                                                                                             |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -66,7 +71,34 @@ more digits are exact: there is no rounding inside them.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
-  It ignores every formatter flag: width, fill, precision and `+`.
+  The flags that do not change the value are honoured as `core::fmt` honours
+  them for an integer:
+
+  | Flag              | Example on -12.34 | Text                     |
+  | ----------------- | ----------------- | ------------------------ |
+  | none              | `{}`              | `-12.34`                 |
+  | width             | `{:9}`, `{:>9}`   | `___-12.34`              |
+  | alignment         | `{:<9}`, `{:^9}`  | `-12.34___`, `_-12.34__` |
+  | fill              | `{:*>9}`          | `***-12.34`              |
+  | zero padding      | `{:09}`           | `-00012.34`              |
+  | `+` (on 0.05)     | `{:+}`            | `+0.05`                  |
+  | longer precision  | `{:.4}`           | `-12.3400`               |
+  | shorter precision | `{:.1}`           | `-12.34`                 |
+
+  In this table `_` stands for a space, the default fill.
+
+  A number goes to the right when no alignment is asked. The `0` flag puts the
+  zeros between the sign and the digits and overrides the fill and the
+  alignment. A centred text has the odd unit of fill after it. A width smaller
+  than the text cuts nothing.
+
+  **A precision never rounds**, because `Display` has no rounding mode: one
+  above `D` adds zeros (and the point, for `D = 0`), one below `D` is ignored.
+  To print fewer digits, round first with `checked_rescale`, which takes the
+  mode; for a binary value, `Fx32::display` takes the digits and the mode.
+
+  The text written without flags is unchanged, and is the one `parse` reads
+  back. No allocation: the characters go to the formatter one part at a time.
 - **`checked_text`** writes the same text as `Display` into a byte buffer the
   caller supplies, and returns the written part, in ASCII. It uses integer
   arithmetic only: a program that calls it and not `Display` does not link
@@ -176,21 +208,47 @@ more digits are exact: there is no rounding inside them.
   `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
   `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
   `None` on a zero divisor; the value of the quotient is established by the
-  tests), `dec2_parse_total` (no panic on any text of up to four bytes).
+  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
+  `display_field_total` (the fill, the zeros and the number make the width
+  exactly, for every length, width, zero flag and alignment) and
+  `decimal_len_total` (the number of digits of every `u64`).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
-  `parse_reads_display_back`).
+  `parse_reads_display_back`; for the flags, `decimal_len_counts_digits`,
+  `field_places_the_number`, `dec32_flags`, `precision_never_rounds`,
+  `without_digits_the_flags_are_those_of_an_integer`, `flags_keep_the_value`).
+- `Debug`: harness `type_name_total` (the name written before the value, for
+  every `u64` parameter: the name, `<`, the digits, `>`, inside its buffer);
+  unit tests `type_name_is_the_name_and_its_parameters`,
+  `debug_of_a_decimal_is_the_type_and_the_exact_value`,
+  `debug_passes_the_flags_to_the_value` and `debug_of_a_signal_shows_its_values`
+  in `src/debug.rs`; oracle tests `debug` of the `Dec32`/`Fx32` pairs (an
+  independent reader gets the raw integer back from the plain and the pretty
+  text); grid tests `grid_dec_ops`, `grid_fx_ops` and `grid_fx_display` (every
+  `D`, every `F`, every `DIGITS`). The panic-freedom check links `{:?}` and
+  `{:#?}` of every type. Limit: the harness proves the name, not the text of the
+  value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
   `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
-  against an independent reader).
+  against an independent reader), `display_flags` (64 format specifications with
+  any width and precision, against an independent writing with strings).
 - Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
-  value), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and
+  value, and the flags against the standard library placing the plain text as a
+  string), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and
   `grid_dec_div_to` (180 format triples each).
 - Exhaustive tests `dec2_rounding_window`, `dec1_mul_window`,
   `parse_short_texts` (every text of up to six characters over an eight
-  character alphabet).
+  character alphabet), `display_flags_short_texts` (every value of up to three
+  digits, 64 format specifications, every width up to nine and precision up to
+  four; with no digit and no precision the reference is the integer of
+  `core::fmt`).
+- Limit: the harnesses prove the layout of the field and the count of digits,
+  not the characters written; those are established by the tests. The
+  panic-freedom check links `Display` with each flag. A width or a precision
+  passed as an argument (`{:w$}`) above `u16::MAX` panics inside `core::fmt`,
+  before this library is called.
 - `checked_text`: harnesses `text_bytes_total` (every `u32` magnitude, sign,
   number of digits up to 9 and buffer of up to 13 bytes: no panic, `None`
   exactly when the buffer is too short, the sign, the point and the digits in

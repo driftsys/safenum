@@ -22,7 +22,7 @@ use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
     check_atan2, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
     check_faithful_wide, check_trig, check_trig_wide, exp_ref_wide, exp_window, exp_window_wide,
-    log_eta, log_eta_wide, pow_spec, powi_spec,
+    log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Linear, LowPass, MovingAverage, Rounding,
@@ -527,6 +527,10 @@ fn fx_ops<const F: u32>() {
         );
         assert_eq!(xa.saturating_add(xb).raw(), sat(wa + wb));
         assert_eq!(xa.saturating_sub(xb).raw(), sat(wa - wb));
+        // Debug: the type with its fractional bits, around the raw integer.
+        assert_eq!(format!("{xa:?}"), format!("Fx32<{F}>(raw {a})"));
+        assert_eq!(format!("{xa:#?}"), format!("Fx32<{F}>(\n    raw {a},\n)"));
+        assert_eq!(format!("{xa:x?}"), format!("Fx32<{F}>(raw {a:x})"));
         assert_eq!(
             xa.checked_neg().map(|x| x.raw()),
             fits(-wa).then(|| (-wa) as i32)
@@ -646,9 +650,10 @@ fn dec_ops<const D: u32>() {
         );
         let s = format!("{xa}");
         assert_eq!(s, disp(a, D), "display D={D} {a}");
-        assert_eq!(format!("{xa:>30}"), s);
-        assert_eq!(format!("{xa:.1}"), s);
-        assert_eq!(format!("{xa:+}"), s, "plus flag");
+        flags_chk(&xa, &s, a < 0, D, a.unsigned_abs());
+        // Debug: the type with its digits, around the same exact text.
+        assert_eq!(format!("{xa:?}"), format!("Dec32<{D}>({s})"));
+        assert_eq!(format!("{xa:#?}"), format!("Dec32<{D}>(\n    {s},\n)"));
         assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
         assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
@@ -803,6 +808,47 @@ fn signal_chk<const D: u32>() {
         }
     }
 }
+/// The flags of a formatter on a decimal text whose plain form is `plain`.
+/// Second reference: the plain text placed in the field as the standard
+/// library places a string, with the sign, the zeros and the digits a
+/// precision adds counted here. The width and the precision come from
+/// `seed`.
+fn flags_chk<T: std::fmt::Display>(x: &T, plain: &str, negative: bool, digits: u32, seed: u32) {
+    let (w, p) = ((seed % 29) as usize, (seed % 13) as usize);
+    let at = format!("{plain:?} w={w} p={p}");
+    assert_eq!(format!("{x:w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:>w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:<w$}"), format!("{plain:<w$}"), "{at}");
+    assert_eq!(format!("{x:^w$}"), format!("{plain:^w$}"), "{at}");
+    assert_eq!(format!("{x:#^w$}"), format!("{plain:#^w$}"), "{at}");
+    // The plus sign, for a value that is not negative.
+    let signed = if negative {
+        plain.to_string()
+    } else {
+        format!("+{plain}")
+    };
+    assert_eq!(format!("{x:+}"), signed, "{at}");
+    assert_eq!(format!("{x:<+w$}"), format!("{signed:<w$}"), "{at}");
+    // Zeros between the sign and the digits, whatever the alignment.
+    let (sign, body) = signed.split_at(1);
+    let zeros = "0".repeat(w.saturating_sub(signed.len()));
+    assert_eq!(format!("{x:+0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    let (sign, body) = plain.split_at(usize::from(negative));
+    let zeros = "0".repeat(w.saturating_sub(plain.len()));
+    assert_eq!(format!("{x:0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    assert_eq!(format!("{x:*<0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    // A precision adds zeros beyond the digits and removes nothing.
+    let d = digits as usize;
+    let longer = if p > d {
+        let point = if d == 0 { "." } else { "" };
+        format!("{plain}{point}{}", "0".repeat(p - d))
+    } else {
+        plain.to_string()
+    };
+    assert_eq!(format!("{x:.p$}"), longer, "{at}");
+    assert_eq!(format!("{x:>w$.p$}"), format!("{longer:>w$}"), "{at}");
+}
+
 /// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
 /// has `f` decimal digits, found one at a time. Written here a second
 /// time, apart from the oracle's.
@@ -921,7 +967,7 @@ fn grid_signal() {
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {
     let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
     for m in MODES {
-        for &r in &s {
+        for (i, &r) in s.iter().enumerate() {
             let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
             let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
             assert_eq!(
@@ -939,6 +985,13 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
                 format!("{sign}{}.{frac}", mag / p10(DIGITS))
             };
             assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            // The flags do not depend on how the value was rounded, and one
+            // value in eight keeps this test within the time of the emulated
+            // targets.
+            if m == NearestTiesEven && i % 8 == 0 {
+                flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
+            }
+            assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
             if DIGITS >= F {
                 // Exact: the text holds the value itself.
                 assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
@@ -2629,6 +2682,7 @@ fn dec64_chk<const D: u32>() {
         );
         let shown = x.to_string();
         assert_eq!(shown.parse(), Ok(x), "{shown}");
+        flags_chk(&x, &shown, a < 0, D, (a.unsigned_abs() % 1009) as u32);
         // The text is the integer with a point D digits from the end.
         let digits: String = shown.chars().filter(|c| *c != '.').collect();
         assert_eq!(digits.parse::<i128>(), Ok(a as i128), "{shown}");
@@ -3967,6 +4021,243 @@ fn grid_text_bytes() {
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
             24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// Bases for the 64-bit powers of a format with scale `den`: small
+/// integers, the neighbours of one at several distances, a few powers of
+/// two and of ten of the format, the ends of the range and pseudo-random
+/// values, on both sides of zero.
+fn powi_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 2, 3, 5, 10, 46_341, 3_037_000_500, i64::MAX as i128];
+    v.extend([
+        d - 3,
+        d - 1,
+        d,
+        d + 1,
+        d + 2,
+        d + 1001,
+        d * 3 / 2,
+        d * 3,
+        d / 3,
+    ]);
+    v.extend([
+        d + (d >> 14),
+        d + (d >> 14) - 1,
+        d - (d >> 14),
+        d - (d >> 14) + 1,
+    ]);
+    v.extend([d + (d >> 20), d - (d >> 30), d + (d >> 40)]);
+    v.extend([
+        d * 2,
+        d * 4,
+        d / 2,
+        d / 8,
+        d * 10,
+        d / 10,
+        d / 5 + 1,
+        d * 7 / 10,
+    ]);
+    let mut r = Rng(seed | 1);
+    for _ in 0..6 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Integer exponents: the small ones, the ends of the range, and for a
+/// base beside one the exponents that bring the result to e and to the
+/// edge of the range.
+fn powi_exponents64(raw: i64, den: u64) -> Vec<i32> {
+    let mut v = vec![0, 1, 2, 3, 9, 31, 63, 64, 127, i32::MAX];
+    let k = (raw.unsigned_abs() as i128 - den as i128).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * den as i128 / k).clamp(1, i32::MAX as i128) as i32);
+    }
+    let neg: Vec<i32> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i32::MIN);
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The six results of one 64-bit power, checked against each other.
+fn powi_modes_chk64(what: &str, call: impl Fn(Rounding) -> Option<i64>) {
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(lo <= hi && hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST.into_iter().chain([Trunc]) {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+        if lo == hi {
+            // An exact result: the same in every mode.
+            for m in MODES {
+                assert_eq!(call(m), Some(lo), "{what} {m:?}");
+            }
+        }
+    }
+}
+
+fn fx_powi_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in powi_bases64(den, F as u64 * 3571 + 7) {
+        for n in powi_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{n}"), call);
+        }
+    }
+}
+
+fn dec_powi_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in powi_bases64(den, D as u64 * 5413 + 9) {
+        for n in powi_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{n}"), call);
+        }
+    }
+}
+
+/// The integer power of the 64-bit types, in every format and every mode,
+/// against its contract; and the six results of one power against each
+/// other.
+#[test]
+fn grid_powi64() {
+    each!(
+        fx_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Exponents for the 64-bit fractional power of `raw / den`: simple
+/// fractions, integers, the smallest steps, and those that bring a base
+/// beside one to the middle and to the end of the range.
+fn pow_exponents64(raw: i64, den: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 3, d / 2, d / 4, d / 5, d / 3, d / 10, d + 1];
+    v.extend([d * 3 / 2, d * 2, d * 5 / 2, d * 7, d * 63, i64::MAX as i128]);
+    let k = (raw as i128 - d).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * d).saturating_mul(d) / k);
+        v.push(((mult * d).saturating_mul(d) / k).saturating_add(1));
+    }
+    let neg: Vec<i128> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Bases for the 64-bit fractional power: those of the integer power that
+/// are not below -3, and perfect squares, fourth and fifth powers.
+fn pow_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let mut v: Vec<i128> = powi_bases64(den, seed)
+        .into_iter()
+        .map(i128::from)
+        .filter(|&x| x >= -3)
+        .collect();
+    let d = den as i128;
+    v.extend([4, 9, 16, 32, 81, 243, 1024, d * 4, d * 9, d / 4, d * 9 / 4]);
+    v.extend([
+        d * 16,
+        d * 32,
+        d / 16,
+        d * 121 / 100,
+        1 << 62,
+        3_486_784_401,
+    ]);
+    v.retain(|&x| x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+fn fx_pow_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in pow_bases64(den, F as u64 * 2909 + 3) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_pow(Fx64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+fn dec_pow_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in pow_bases64(den, D as u64 * 4517 + 5) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_pow(Dec64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+/// The power with an exponent of the same format on the 64-bit types, in
+/// every format and every mode, against its contract; and the six results
+/// of one power against each other.
+#[test]
+fn grid_pow64() {
+    each!(
+        fx_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]
     );
 }

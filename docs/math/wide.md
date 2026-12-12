@@ -295,13 +295,13 @@ width.
 
 ## Limits
 
-- The exponentials, the logarithms, the sine, the cosine and the arctangent
-  exist on 64 bits, with their own kernels and bounds:
+- The exponentials, the logarithms, the powers, the sine, the cosine and the
+  arctangent exist on 64 bits, with their own kernels and bounds:
   [The 64-bit exponentials](wide-exp.md), [The 64-bit logarithms](wide-log.md),
-  [The 64-bit sine and cosine](wide-trig.md) and
-  [The 64-bit arctangent](wide-atan.md). The powers and interpolation exist for
-  the 32-bit types only. Narrow a value, compute, and widen the result, when its
-  range allows.
+  [The 64-bit powers](wide-pow.md), [The 64-bit sine and cosine](wide-trig.md)
+  and [The 64-bit arctangent](wide-atan.md). Interpolation exists for the 32-bit
+  types only. Narrow a value, compute, and widen the result, when its range
+  allows.
 - There is no decimal text of a binary value (`display`): convert to a `Dec64`
   and print that.
 - The square root and the hypotenuse run 64 iterations on 128-bit integers. On a

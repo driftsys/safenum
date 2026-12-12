@@ -1,5 +1,6 @@
 use crate::exp64::{fx_exp, fx_exp2, fx_exp10};
 use crate::log64::{fx_ln, fx_log2, fx_log10};
+use crate::pow64::{fx_pow, fx_powi};
 use crate::{
     Dec64, Fx32, Rounding,
     atan64::fx_atan2,
@@ -798,6 +799,71 @@ impl<const F: u32> Fx64<F> {
     pub const fn checked_log10(self, mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         match fx_log10(self.0, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The integer power `self^n`. `None` if the result does not fit, and
+    /// for zero to a negative power. `x^0` is one, for zero too.
+    ///
+    /// The result is correctly rounded whenever it is a value of the format
+    /// or halfway between two, and whenever the powers of the numerator and
+    /// of the denominator of `self`, in lowest terms, are below 2^63. A
+    /// square is always correctly rounded: it is the product of the value
+    /// by itself.
+    /// Otherwise it is faithful, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp).
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// assert_eq!(q(-3).checked_powi(3, Rounding::Floor), Some(q(-27)));
+    /// // 2^-2 = 0.25
+    /// assert_eq!(q(2).checked_powi(-2, Rounding::Floor).unwrap().raw(), 1 << 30);
+    /// // 1.5^41 = 16585998.48... = 71236321049161692.19 / 2^32
+    /// let x = Fx64::<32>::from_raw(3 << 31);
+    /// assert_eq!(x.checked_powi(41, Rounding::Floor).unwrap().raw(), 71_236_321_049_161_692);
+    /// assert_eq!(x.checked_powi(41, Rounding::Ceil).unwrap().raw(), 71_236_321_049_161_693);
+    /// assert_eq!(q(2000).checked_powi(3, Rounding::Floor), None);
+    /// assert_eq!(Fx64::<32>::ZERO.checked_powi(-1, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_powi(self, n: i32, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_powi(self.0, n, F, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The power `self^exp`, for an exponent of the same format. `None` if
+    /// the result does not fit, for zero to a negative power, and for a
+    /// negative `self` with an exponent that is not an integer.
+    ///
+    /// An exponent that is an integer gives the result of
+    /// [`checked_powi`](Self::checked_powi). Otherwise the result is
+    /// correctly rounded whenever it is a value of the format or halfway
+    /// between two (a rational result of small terms, see the book), and
+    /// faithful elsewhere, with the guarantees of
+    /// [`checked_exp`](Self::checked_exp).
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let q = |i| Fx64::<32>::checked_from_int(i).unwrap();
+    /// let half = Fx64::<32>::from_raw(1 << 31);
+    /// // 4^0.5 = 2 and 4^-0.5 = 0.5, exactly.
+    /// assert_eq!(q(4).checked_pow(half, Rounding::Floor), Some(q(2)));
+    /// assert_eq!(q(4).checked_pow(half.checked_neg().unwrap(), Rounding::Ceil), Some(half));
+    /// // 2^0.5 = 1.41421356..., that is 6074000999.95 steps.
+    /// assert_eq!(q(2).checked_pow(half, Rounding::Floor).unwrap().raw(), 6_074_000_999);
+    /// assert_eq!(q(2).checked_pow(half, Rounding::Ceil).unwrap().raw(), 6_074_001_000);
+    /// // An integer exponent is `checked_powi`.
+    /// assert_eq!(q(-3).checked_pow(q(3), Rounding::Floor), Some(q(-27)));
+    /// assert_eq!(q(-3).checked_pow(half, Rounding::Floor), None);
+    /// ```
+    pub const fn checked_pow(self, exp: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fx_pow(self.0, exp.0, F, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
@@ -2375,5 +2441,233 @@ mod tests {
             let q: Option<Q32> = Q32::MIN.checked_div_to(Fx64::<20>::ONE, mode);
             assert_eq!(q, Some(Q32::MIN));
         }
+    }
+
+    /// [`known`] for a function of two arguments.
+    fn known2(
+        what: &str,
+        rows: &[((i64, i64), i128, bool)],
+        call: impl Fn(i64, i64, Rounding) -> Option<i64>,
+    ) {
+        for &((raw, exp), floor, up) in rows {
+            known(
+                &std::format!("{what} {raw}^{exp}"),
+                &[(raw, floor, up)],
+                |r, m| call(r, exp, m),
+            );
+        }
+    }
+
+    // Values from an independent computation with 150 digits: no result is
+    // within 2^-28 of a value of the format or of a tie, unless it is far
+    // below one step.
+    #[test]
+    fn powi_known_values() {
+        // Fx64<32>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            ((6_442_450_944, 41), 71_236_321_049_161_692, false),
+            ((-6_442_450_944, 41), -71_236_321_049_161_693, true),
+            ((6_442_450_944, -41), 258, true),
+            ((-6_442_450_944, -41), -259, false),
+            ((4_294_967_725, 100_000_000), 93_515_086_469_774, false),
+            ((4_294_966_866, 100_000_000), 192_719, true),
+            ((15_891_378_995, 23), 50_303_651_892_554_211_349_921, false),
+            ((15_891_378_995, 24), 186_123_512_000_108_135_665_050, true),
+            (
+                (-15_891_378_996, 23),
+                -50_303_651_965_359_975_701_375,
+                false,
+            ),
+            ((1_288_490_188, 60), 0, false),
+            ((1_288_490_188, 80), 0, false),
+            ((4_294_967_297, 2_147_483_647), 7_081_203_935, true),
+            ((4_294_967_295, -2_147_483_648), 7_081_203_938, false),
+            ((9_223_372_036_854_775_807, -3), 0, false),
+        ];
+        known2("powi Fx64<32>", rows, |r, n, m| {
+            Fx64::<32>::from_raw(r)
+                .checked_powi(n as i32, m)
+                .map(Fx64::raw)
+        });
+        // Fx64<62>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            (
+                (5_072_854_620_270_126_694, 7),
+                8_986_871_403_940_365_911,
+                true,
+            ),
+            (
+                (5_072_854_620_270_126_694, 8),
+                9_885_558_544_334_402_502,
+                false,
+            ),
+            (
+                (-5_072_854_620_270_126_695, 7),
+                -8_986_871_403_940_365_925,
+                true,
+            ),
+            ((3_228_180_212_899_171_532, 100), 1_491, true),
+            ((3_228_180_212_899_171_532, 200), 0, false),
+            (
+                (4_611_686_018_427_387_905, 1_000_003),
+                4_611_686_018_428_387_907,
+                false,
+            ),
+            (
+                (4_611_686_018_427_387_903, -1_000_003),
+                4_611_686_018_428_387_907,
+                false,
+            ),
+            (
+                (4_611_686_018_427_400_249, 2_147_483_647),
+                4_611_712_529_189_209_777,
+                false,
+            ),
+            ((3, 2), 0, false),
+            (
+                (3, -1),
+                7_089_215_977_519_551_322_153_637_654_828_504_405,
+                false,
+            ),
+        ];
+        known2("powi Fx64<62>", rows, |r, n, m| {
+            Fx64::<62>::from_raw(r)
+                .checked_powi(n as i32, m)
+                .map(Fx64::raw)
+        });
+        // Fx64<1>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            ((3, 105), 6_174_647_883_816_081_417, true),
+            ((3, 107), 13_892_957_738_586_183_190, false),
+            ((-3, 105), -6_174_647_883_816_081_418, false),
+            ((5, 47), 10_097_419_586_828_951_109, false),
+            ((5, 48), 25_243_548_967_072_377_773, false),
+        ];
+        known2("powi Fx64<1>", rows, |r, n, m| {
+            Fx64::<1>::from_raw(r)
+                .checked_powi(n as i32, m)
+                .map(Fx64::raw)
+        });
+    }
+
+    #[test]
+    fn pow_known_values() {
+        // Fx64<32>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            ((8_589_934_592, 2_147_483_648), 6_074_000_999, true),
+            ((12_884_901_888, 2_147_483_648), 7_439_101_573, true),
+            ((42_949_672_960, 1_073_741_824), 7_637_651_909, false),
+            ((2_147_483_648, 2_147_483_648), 3_037_000_499, true),
+            ((8_589_934_592, -2_147_483_648), 3_037_000_499, true),
+            ((6_442_450_944, 87_187_836_108), 16_129_184_880_929, true),
+            (
+                (6_442_450_944, 229_780_750_336),
+                11_319_890_366_751_833_714,
+                false,
+            ),
+            ((6_442_450_944, -233_216_724_173), 1, false),
+            (
+                (30_064_771_072, 47_287_589_928),
+                8_659_429_516_308_435_014,
+                true,
+            ),
+            (
+                (30_064_771_072, 47_674_136_985),
+                10_316_873_495_262_188_224,
+                true,
+            ),
+            ((4_294_967, 14_173_392_076), 0, true),
+            ((4_294_967, 15_891_378_995), 0, false),
+            (
+                (4_294_967_297, 4_294_967_298_147_483_648),
+                5_420_969_016,
+                false,
+            ),
+            (
+                (4_294_967_295, -4_294_967_298_147_483_648),
+                5_420_969_016,
+                false,
+            ),
+            (
+                (9_223_372_036_854_775_807, 4_252_017_623),
+                7_439_957_044_279_829_507,
+                true,
+            ),
+            (
+                (9_223_372_036_854_775_807, 4_294_967_725),
+                9_223_391_832_733_234_824,
+                true,
+            ),
+            ((3, 2_147_483_648), 113_511, true),
+            ((3, -133_143_987), 8_256_402_559, true),
+        ];
+        known2("pow Fx64<32>", rows, |r, e, m| {
+            Fx64::<32>::from_raw(r)
+                .checked_pow(Fx64::from_raw(e), m)
+                .map(Fx64::raw)
+        });
+        // Fx64<62>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            (
+                (6_917_529_027_641_081_856, 2_305_843_009_213_693_952),
+                5_648_138_799_537_240_564,
+                false,
+            ),
+            (
+                (6_917_529_027_641_081_856, 7_839_866_231_326_559_436),
+                9_187_870_631_856_891_698,
+                false,
+            ),
+            (
+                (6_917_529_027_641_081_856, 7_885_983_091_510_833_315),
+                9_225_199_868_821_046_422,
+                false,
+            ),
+            (
+                (1_383_505_805_528_216_371, 8_762_203_435_012_037_017),
+                468_155_484_035_668_537,
+                false,
+            ),
+            (
+                (1_383_505_805_528_216_371, -2_305_843_009_213_693_952),
+                8_419_748_201_412_885_080,
+                true,
+            ),
+            (
+                (4_611_686_018_427_387_905, 7_839_866_231_326_559_436),
+                4_611_686_018_427_387_905,
+                true,
+            ),
+            (
+                (4_611_686_018_427_387_903, -5_995_191_823_955_604_276),
+                4_611_686_018_427_387_905,
+                false,
+            ),
+            ((3, 1_152_921_504_606_846_976), 130_970_990_521_293, false),
+            ((3, 4_611_686_018_427_387), 4_422_552_454_990_678_131, true),
+        ];
+        known2("pow Fx64<62>", rows, |r, e, m| {
+            Fx64::<62>::from_raw(r)
+                .checked_pow(Fx64::from_raw(e), m)
+                .map(Fx64::raw)
+        });
+        // Fx64<1>
+        let rows: &[((i64, i64), i128, bool)] = &[
+            ((3, 211), 7_562_368_328_352_674_117, false),
+            ((3, 211), 7_562_368_328_352_674_117, false),
+            ((5, 95), 15_965_422_192_387_909_549, true),
+            ((5, 97), 39_913_555_480_969_773_873, true),
+            ((1_099_511_627_776, 3), 815_238_614_083_298_888, false),
+            (
+                (1_099_511_627_776, 5),
+                448_182_167_798_289_119_349_855_505_819,
+                true,
+            ),
+        ];
+        known2("pow Fx64<1>", rows, |r, e, m| {
+            Fx64::<1>::from_raw(r)
+                .checked_pow(Fx64::from_raw(e), m)
+                .map(Fx64::raw)
+        });
     }
 }

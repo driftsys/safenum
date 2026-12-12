@@ -7,11 +7,14 @@ produces, not estimated from the source.
 ## How it is measured
 
 `just insn-count` builds the program in `checks/insn-count` for
-`thumbv7em-none-eabi` with the default release profile and runs it under
-`qemu-arm`, which logs every instruction it executes. Each operation runs on the
-same 64 pairs of raw values: the ends of the range, a few small values, then a
-fixed pseudo-random sequence over every magnitude. The rounding mode is
-`NearestTiesEven`, given as a constant, as in ordinary use.
+`thumbv7em-none-eabi` with the default release profile, as one codegen unit, and
+runs it under `qemu-arm`, which logs every instruction it executes. One unit
+keeps a count independent of the other operations the program measures: with
+several, the compiler inlines within a unit only and fills the units by the size
+of the whole program. Each operation runs on the same 64 pairs of raw values:
+the ends of the range, a few small values, then a fixed pseudo-random sequence
+over every magnitude. The rounding mode is `NearestTiesEven`, given as a
+constant, as in ordinary use.
 
 The table gives the fewest, the mean and the most instructions of one call, less
 the cost of the measuring loop. The fewest is usually an early return: a zero
@@ -50,20 +53,22 @@ instruction pays more for every division.
 
 ## Reading the table
 
-| Kind of cost                   | Operations                                                                                                                     | Instructions   |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | -------------- |
-| Additions and comparisons      | sums, differences, signal decoding, the update of a filter                                                                     | about 10       |
-| One multiplication, a shift    | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product                                         | 10 to 60       |
-| A hardware 32-bit division     | division by an integer, the reading of a moving average                                                                        | 20 to 40       |
-| Two 64-bit multiplications     | decimal product, decimal to binary                                                                                             | 60 to 70       |
-| A software 64-bit division     | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250     |
-| A loop of 32 steps             | square root, hypotenuse                                                                                                        | about 580      |
-| Wide products                  | exponentials, logarithms, sine and cosine                                                                                      | 300 to 800     |
-| Wide products and divisions    | arctangent (four software divisions), powers                                                                                   | 1,300 to 2,900 |
-| Four 64-bit multiplications    | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280     |
-| A reciprocal, then the same    | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400     |
-| A loop of 64 steps on 128 bits | the 64-bit square root and hypotenuse                                                                                          | 2,800 to 3,300 |
-| Two-limb products              | the exponentials and logarithms of the 64-bit types                                                                            | 650 to 1,000   |
+| Kind of cost                    | Operations                                                                                                                     | Instructions         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| Additions and comparisons       | sums, differences, signal decoding, the update of a filter                                                                     | about 10             |
+| One multiplication, a shift     | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product                                         | 10 to 60             |
+| A hardware 32-bit division      | division by an integer, the reading of a moving average                                                                        | 20 to 40             |
+| Two 64-bit multiplications      | decimal product, decimal to binary                                                                                             | 60 to 70             |
+| A software 64-bit division      | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250           |
+| A loop of 32 steps              | square root, hypotenuse                                                                                                        | about 580            |
+| Wide products                   | exponentials, logarithms, sine and cosine                                                                                      | 300 to 800           |
+| Wide products and divisions     | arctangent (four software divisions), powers                                                                                   | 1,300 to 3,100       |
+| Four 64-bit multiplications     | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280           |
+| A reciprocal, then the same     | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400           |
+| A loop of 64 steps on 128 bits  | the 64-bit square root and hypotenuse                                                                                          | 2,800 to 3,300       |
+| Two-limb products               | the exponentials, logarithms, sine and cosine of the 64-bit types                                                              | 650 to 1,150         |
+| The same, or a 128-bit division | the powers of the 64-bit types (the most is a decimal fractional exponent)                                                     | 800 to 4,500         |
+| Two-limb products and divisions | the arctangent of the 64-bit types (four divisions)                                                                            | 1,350, 2,000 at most |
 
 Three points follow for the choice of a format and of an operation.
 

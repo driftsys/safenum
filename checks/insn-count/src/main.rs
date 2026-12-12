@@ -175,6 +175,8 @@ operations! {
     fx64_ln: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
     fx64_log2: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log2(MODE);
     fx64_log10: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
+    fx64_powi: |a, b| F64::from_raw(wide(a >> 16, b)).checked_powi(b & 7, MODE);
+    fx64_pow: |a, b| F64::from_raw(wide(positive(a) >> 16, b)).checked_pow(F64::from_raw(wide(b >> 16, a)), MODE);
 
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
@@ -188,6 +190,8 @@ operations! {
     dec64_exp10: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp10(MODE), b);
     dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
     dec64_log10: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
+    dec64_powi: |a, b| D64::from_raw((a >> 14) as i64).checked_powi(b & 7, MODE);
+    dec64_pow: |a, b| D64::from_raw((positive(a) >> 14) as i64).checked_pow(D64::from_raw((b >> 14) as i64), MODE);
 
     signal_decode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
         Some(coding) => coding.checked_decode((a >> 16) as i64),
