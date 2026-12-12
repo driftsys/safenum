@@ -81,10 +81,12 @@ kernels.
 - `div_round_neg(n, d, mode)`: the negative-divisor branch of `div_round`, on
   unsigned magnitudes.
 - `sqrt_round(n, mode)`: the square root of an unsigned integer rounded per
-  `mode`, from `isqrt_rem(n)`, the integer root with remainder (32 fixed
-  iterations). Derivation and tests in [The square root](../math/sqrt.md);
-  harnesses `isqrt_rem_definition` and `isqrt_rem_high_radicands`, unit tests
-  `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
+  `mode`, from `isqrt_rem(n)`, the integer root with remainder (one iteration
+  per bit of the root, from the highest power of four in `n`: 32 at most).
+  Derivation and tests in [The square root](../math/sqrt.md); harnesses
+  `isqrt_rem_definition`, `isqrt_rem_high_radicands` and `isqrt_rem_two_words`,
+  unit tests `sqrt_start_is_the_highest_power_of_four`, `isqrt_rem_table`,
+  `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table`.
 - `interp_round(y0, y1, num, den, mode)`: `y0 + (y1 - y0) * num / den` rounded
   once, for `0 < den` and `num <= den`, with the product held as an unsigned
   64-bit magnitude. Derivation in

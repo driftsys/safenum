@@ -9,7 +9,7 @@
 //! root is rounded by [`sqrt_round_wide`].
 
 use crate::Rounding;
-use crate::convert::Reciprocal;
+use crate::convert::{Reciprocal, isqrt_rem, sqrt_start};
 
 /// Rounds a quotient given by its floor `q` and its remainder `0 <= r < d`,
 /// for a dividend whose sign is `negative`.
@@ -120,23 +120,40 @@ pub(crate) const fn round_magnitude_wide(
 /// Integer square root with remainder of a 128-bit value: the largest `q`
 /// with `q * q <= n`, and `n - q * q` (which is at most `2 * q`).
 ///
-/// The digit-by-digit method of [`isqrt_rem`](crate::convert::isqrt_rem) on
-/// twice the width: 64 iterations whatever `n`, no division and no
-/// multiplication.
+/// The digit-by-digit method of [`isqrt_rem`] on twice the width, no
+/// division and no multiplication. The steps whose bit is in the high word
+/// are the root of that word, taken with [`isqrt_rem`]; the others run on
+/// the whole value, from the highest power of four in `n`
+/// ([`sqrt_start`]). One step per bit of the root: half the bit length of
+/// `n`, rounded up, so 64 at most and none for zero.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "q is below 2^127 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction"
+    reason = "q is below 2^127 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction; the two words of the remainder are joined by a sum of disjoint bits"
 )]
 pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
-    let mut rem = n;
-    let mut q = 0u128;
-    let mut bit = 1u128 << 126;
+    // Zero has no step. Leaving here, the loop below is entered with a bit
+    // to decide.
+    if n == 0 {
+        return (0, 0);
+    }
+    // The steps whose bit is in the high word. The root so far has no bit
+    // below that one, so its low word is zero, t is a multiple of 2^64 and
+    // the low word of the remainder takes no part: these steps are the
+    // root of the high word, with its remainder.
+    #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
+    let (hi, lo) = ((n >> 64) as u64, n as u64);
+    let (q_hi, rem_hi) = isqrt_rem(hi);
+    // The steps whose bit is in the low word: from 2^62 after the high
+    // word, or from the highest power of four in the low word.
+    let mut rem = ((rem_hi as u128) << 64) + lo as u128;
+    let mut q = (q_hi as u128) << 64;
+    let mut bit = if hi != 0 { 1u64 << 62 } else { sqrt_start(lo) };
     while bit != 0 {
-        let t = q + bit;
+        let t = q + bit as u128;
         q >>= 1;
         if rem >= t {
             rem -= t;
-            q += bit;
+            q += bit as u128;
         }
         bit >>= 2;
     }
@@ -483,6 +500,23 @@ mod tests {
             round_magnitude_wide(odd, ten36 / 2, ten36, true, NearestTiesUp),
             -odd.cast_signed()
         );
+    }
+
+    /// One step per bit of the root, on either side of the two words: at
+    /// every bit length of the radicand the root has half as many bits,
+    /// rounded up, and is the root.
+    #[test]
+    fn isqrt_rem_wide_at_every_bit_length() {
+        assert_eq!(isqrt_rem_wide(0), (0, 0));
+        for k in 0..128u32 {
+            let ones = u128::MAX >> (127 - k);
+            for n in [1u128 << k, (1 << k) | 1, ones] {
+                let (q, rem) = isqrt_rem_wide(n);
+                assert_eq!(128 - q.leading_zeros(), (k + 2) / 2, "{n}");
+                assert_eq!(q * q + rem, n, "{n}");
+                assert!(rem <= 2 * q, "{n}");
+            }
+        }
     }
 
     #[test]

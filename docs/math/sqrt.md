@@ -82,6 +82,29 @@ is set) to restore the invariant for bit \\( k - 1 \\). After bit 0, \\(
 \\) is a multiple of \\( 2^{k+1} \\), \\( \mathit{res} \le 2^{62} \\) and the
 sum \\( \mathit{res} + 2^{2k} \\) fits 64 bits for every 64-bit \\( N \\).
 
+**Where the loop starts.** While \\( Q = 0 \\) the test reads \\( 2^{2k} \le N
+\\): it fails for every \\( k \\) with \\( 4^k \gt N \\), and such a step
+changes nothing, \\( \mathit{res} \\) being zero. The loop therefore starts at
+the highest power of four that is at most \\( N \\), found from the number of
+leading zeros of \\( N \\) (`sqrt_start`), and gives the same \\( q \\) and \\(
+\rho \\) as a loop from bit 31. With \\( b \\) the bit length of \\( N \\) (zero
+for \\( N = 0 \\)) it runs
+
+\\[ \left\lceil \frac{b}{2} \right\rceil \\]
+
+times: once per bit of the root, 32 times at most, and not at all for zero.
+
+**Two loops.** Before bit \\( k \\) is decided, \\( \mathit{res} \\) is a
+multiple of \\( 2^{2k+2} \\), so \\( \mathit{res} + 2^{2k} \\) is a multiple of
+\\( 2^{2k} \\). For \\( k \ge 16 \\) that is a multiple of \\( 2^{32} \\): the
+comparison with \\( \mathit{rem} \\) is decided by the high 32-bit words, and
+the subtraction leaves the low word of \\( \mathit{rem} \\) as it is. The steps
+from bit 31 to bit 16 are therefore taken on the high words alone, where they
+are the steps of the root of \\( \lfloor N / 2^{32} \rfloor \\), and the steps
+from bit 15 down on the whole value. The values of \\( \mathit{res} \\) and \\(
+\mathit{rem} \\) after each step are those of one loop; on a 32-bit processor a
+step of the first loop costs about a third of a step of the second.
+
 ## Error
 
 | Mode                     | Error of the result                                                          |
@@ -104,21 +127,58 @@ the definition itself, by squaring the result in wider integers.
 
 ## Cost
 
-Thirty-two iterations whatever the input, each made of at most two additions,
-one comparison, two shifts and at most one subtraction. No division. The binary
-type forms \\( N \\) with a shift, the decimal type with one multiplication by a
+One iteration per bit of the root, each made of at most two additions, one
+comparison, two shifts and at most one subtraction. No division. The binary type
+forms \\( N \\) with a shift, the decimal type with one multiplication by a
 constant.
+
+The number of iterations depends on the input: \\( \lceil b / 2 \rceil \\) with
+\\( b \\) the bit length of \\( N = x S \\), the raw value times the scale.
+
+| Input                                         | \\( N \\)            | Iterations |
+| --------------------------------------------- | -------------------- | ---------- |
+| zero                                          | 0                    | 0          |
+| one step of `Fx32<16>`                        | \\( 2^{16} \\)       | 9          |
+| 1.0 in `Fx32<16>`                             | \\( 2^{32} \\)       | 17         |
+| 1.00 in `Dec32<2>`                            | \\( 10^4 \\)         | 7          |
+| the largest value of `Fx32<30>` or `Dec32<9>` | below \\( 2^{61} \\) | 31         |
+| any 64-bit radicand                           | below \\( 2^{64} \\) | 32 at most |
+
+**The worst case is still 32 iterations**, and it is the figure to use for a
+time budget. Sixteen of them at most run on the whole value, the others on the
+high words, so the worst case costs less than the 32 unrolled steps it replaces.
+On `thumbv7em-none-eabi` ([Cost](../guide/cost.md)):
+
+| Instructions                                            | fixed 32 iterations | from the leading bit |
+| ------------------------------------------------------- | ------------------- | -------------------- |
+| `Fx32<16>` root, mean over the inputs of the cost table | 586                 | 311                  |
+| `Fx32<16>` root, most (24 iterations)                   | 595                 | 380                  |
+| `Dec32<4>` root, mean                                   | 586                 | 295                  |
+| hypotenuse, mean                                        | 587                 | 325                  |
+| hypotenuse, most (32 iterations)                        | 596                 | 447                  |
+
+A typical value costs about half; a radicand that fills 64 bits, which only the
+hypotenuse of two large legs forms, about a fifth less. The time depends on the
+magnitude of the input now: where that must not be observable, this function is
+not constant-time (nothing in this library claims to be).
 
 ## On 64 bits
 
 `Dec64` and `Fx64` have the same square root, correctly rounded, from the same
-loop on a 128-bit radicand with 64 steps: [The 64-bit types](wide.md), W7.
+method on a 128-bit radicand, with 64 steps at most:
+[The 64-bit types](wide.md), W7. The steps of its high 64-bit word are the root
+above, and the others run on 128 bits from the highest power of four of the
+radicand. Measured on the same target, the mean goes from 2,836 to 1,284
+instructions for `Fx64::sqrt`, from 2,851 to 1,060 for `Dec64::sqrt` and from
+3,034 to 1,328 for the 64-bit hypotenuse, whose largest measured count, on legs
+that fill 64 bits, goes from 3,318 to 1,629.
 
 ## Checked by
 
-- Unit tests `isqrt_rem_table`, `isqrt_rem_small`, `isqrt_rem_large`,
-  `sqrt_round_table` (`src/convert.rs`) and `sqrt_known_values` (`src/fx.rs`,
-  `src/dec.rs`).
+- Unit tests `sqrt_start_is_the_highest_power_of_four` (the start of the loop
+  and the number of its steps, for every bit length), `isqrt_rem_table`,
+  `isqrt_rem_small`, `isqrt_rem_large`, `sqrt_round_table` (`src/convert.rs`)
+  and `sqrt_known_values` (`src/fx.rs`, `src/dec.rs`).
 - Oracle tests `sqrt_*`: random raw values and modes in five formats of each
   type, against the definition.
 - Grid test `grid_sqrt`: every `F` and every `D`, against a root found by
@@ -126,5 +186,6 @@ loop on a 128-bit radicand with 64 steps: [The 64-bit types](wide.md), W7.
 - Exhaustive tests `sqrt_small_raws` (every raw value below \\( 2^{18} \\) in
   four formats, every mode) and `sqrt_top_of_range`.
 - Kani harnesses `isqrt_rem_definition`, `isqrt_rem_high_radicands`,
+  `isqrt_rem_two_words` (eight free bits in each 32-bit word),
   `fx8_sqrt_correctly_rounded`, `dec2_sqrt_correctly_rounded` (16-bit inputs)
   and `sqrt_total` (every 32-bit input, widest formats, no panic).

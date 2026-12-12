@@ -1222,6 +1222,19 @@ fn isqrt_rem_high_radicands() {
     assert!(rem <= 2 * q);
 }
 
+/// The same identity where both loops act: eight free bits in each word,
+/// so the steps on the high words hand a remainder and a root to the steps
+/// on the whole value.
+#[kani::proof]
+#[kani::unwind(34)]
+fn isqrt_rem_two_words() {
+    let n = (kani::any::<u8>() as u64) << 32 | kani::any::<u8>() as u64;
+    let (q, rem) = isqrt_rem(n);
+    assert!(q < 1 << 20);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
 /// Fx32<8> square root on 16-bit raw values: `None` exactly for negatives;
 /// otherwise the result is the correctly rounded root in every mode (checked
 /// by squaring). A small format keeps the squares within the solver's reach;
@@ -3080,6 +3093,18 @@ fn wide_isqrt_rem_high_radicands() {
     let n = (kani::any::<u8>() as u128) << 117;
     let (q, rem) = isqrt_rem_wide(n);
     assert!(q < 1 << 63);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
+/// The same identity where the root of the high word is followed by the
+/// steps on 128 bits: eight free bits in each 64-bit word.
+#[kani::proof]
+#[kani::unwind(66)]
+fn wide_isqrt_rem_two_words() {
+    let n = (kani::any::<u8>() as u128) << 64 | kani::any::<u8>() as u128;
+    let (q, rem) = isqrt_rem_wide(n);
+    assert!(q < 1 << 36);
     assert!(q * q + rem == n);
     assert!(rem <= 2 * q);
 }
