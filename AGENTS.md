@@ -7,8 +7,11 @@ Instructions for AI coding agents working in this repository.
 `safenum` — exact fixed-point arithmetic for safety-critical systems. Sibling of
 [`safeio`](https://github.com/driftsys/safeio).
 
-Rust 2024, `no_std`, no dependency, no `unsafe`, no floating-point operation, no
-panic in the public API. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and
+Rust 2024, `no_std`, no dependency by default, no `unsafe`, no floating-point
+operation, no panic in the public API. The only dependencies are optional, each
+behind a feature that is off by default: `defmt` (`src/defmt.rs`) and `serde`
+(`src/serde.rs`); a new one follows that model and keeps the recipes that use
+`--all-features` passing. Two types (`Dec32<D>` decimal, `Fx32<F>` binary) and
 explicit, bounded conversions between them, with 64-bit companions (`Dec64<D>`,
 `Fx64<F>`) that round through the 128-bit kernels of `src/int128.rs` and the
 reciprocal divisions of `src/convert.rs`. Every rounding operation takes a
@@ -69,11 +72,13 @@ just fmt        # prim + cargo fmt, in place
 just build      # full local gate (toolchain, prim, fmt, compile, test, clippy, no_std, shellcheck, CI scope test)
 just test-32    # the test suite on 32-bit x86, natively (needs gcc-multilib)
 just test-be    # the test suite on big-endian s390x, under qemu (needs the s390x cross toolchain)
+just test-arm   # the test suite on ARMv7 soft-float, under qemu (needs the ARM cross toolchain)
 just msrv       # build and test with the oldest supported compiler (Cargo.toml rust-version)
 just semver     # public interface against the last published version (needs cargo-semver-checks)
 just coverage-check  # uncovered lines of library code against checks/coverage/uncovered.txt (needs cargo-llvm-cov)
 just fuzz arith 600  # one fuzz target of checks/fuzz against the reference model, for 600 s (needs nightly and cargo-fuzz)
 just no-panic   # link check: no panic path in the public operations (part of `just build`)
+just no-fmt     # link check: `checked_text` does not link core::fmt (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)

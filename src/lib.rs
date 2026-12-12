@@ -43,7 +43,8 @@
 //!
 //! `Debug` names the format and is exact: `Dec32<2>(12.34)` for a decimal,
 //! `Fx32<24>(raw 8388608)` for a binary value. `Display` on [`Dec32`]
-//! prints the value (`12.34`). A binary value is printed through
+//! prints the value (`12.34`) and honours width, fill, alignment, `0` and
+//! `+`; a precision never rounds. A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]
@@ -71,6 +72,7 @@
 )]
 
 mod atan;
+mod atan64;
 mod buffer;
 mod convert;
 mod debug;
@@ -93,6 +95,7 @@ mod log;
 mod log64;
 mod parse;
 mod pow;
+mod pow64;
 mod rounding;
 #[cfg(feature = "serde")]
 mod serde;
@@ -100,6 +103,7 @@ mod signal;
 mod signal64;
 mod text;
 mod trig;
+mod trig64;
 mod wide;
 
 pub use convert::div_round;
@@ -108,11 +112,14 @@ pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
 pub use filter64::{Integrator64, LowPass64, MovingAverage64};
 pub use fx::Fx32;
-pub use fx64::Fx64;
+pub use fx64::{Fx64, FxDisplay64};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
 pub use signal64::{Linear64, SignalDef64};
 pub use text::{FxDisplay, ParseDecError};
+
+#[cfg(kani)]
+pub mod model;
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]

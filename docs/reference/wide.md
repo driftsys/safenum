@@ -53,11 +53,48 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
   64 iterations on 128-bit integers. `checked_div_int` and `round_to_int` stay
   in 64 bits. See [What an operation costs](../guide/cost.md).
 
+## Trigonometry
+
+On both types, with `S` the scale of the format and angles in radians:
+
+| Function                 | Result                                                                                                         | Fails                                                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `sin(mode)`, `cos(mode)` | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                        | never                                                                          |
+| `checked_atan2(x, mode)` | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step) | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians) |
+| `atan(mode)`             | the angle of the point `(1, x)`, faithful, same bound                                                          | never                                                                          |
+
+- **The sine and the cosine** are faithful, as on 32 bits: a nearest mode is
+  within `1/2 + 2^-45` of a step of the true value; `Floor` is never above it
+  and `Ceil` never below it, within `1 + 2^-44` of a step; `Trunc` is `Floor`
+  for a positive result and `Ceil` for a negative one. The precise bound is
+  `2^-108 * S + 2^-61` of a step in place of `2^-45`. `sin 0` and `cos 0` are
+  exact, the result is never above one in magnitude nor of the wrong sign, and
+  the sine is never above its argument in magnitude. The argument is reduced
+  with `2 / pi` on 192 bits: the bound holds over the whole range.
+  [The 64-bit sine and cosine](../math/wide-trig.md) derives the bound.
+
+- **The arctangent** is faithful: a nearest mode is within `1/2 + 2^-59` of a
+  step, a directed mode on its side within `1 + 2^-58`. The precise bound is
+  `2^-122 * S + 2^-61`. The angle of a point of the positive `x` axis is zero in
+  every mode; the result has the sign of `y`, depends on the quotient and the
+  quadrant only, and `atan` is never above its argument in magnitude.
+  [The 64-bit arctangent](../math/wide-atan.md) derives the bound and gives the
+  one known case where a nearest mode takes the further neighbour.
+
+- **A value that fits 32 bits** gives, through the 64-bit type of the same
+  format, the result of the 32-bit function or its neighbour: both are faithful
+  and each kernel has its own bound, so the two may differ by one step where the
+  true result is beside a representable value or a half step.
+
+- **Cost**: about forty 64-bit multiplications for a sine or a cosine and no
+  division; about fifty and four divisions of 128 bits through one reciprocal
+  for an arctangent, at the instruction counts of [Cost](../guide/cost.md).
+
 ## Dec64 only
 
 | Function                                | Result                                                                                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; formatter flags are ignored                                                                      |
+| `Display`                               | sign, integer part, and for `D > 0` a point and exactly `D` digits; the flags of `Dec32`                                                                             |
 | `parse(text)` (a `const fn`), `FromStr` | the grammar and the errors of `Dec32::parse`; exact, nothing is rounded                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text at the start of `buf`, without `core::fmt`; `None` if `buf` is too short, never with `TEXT_LEN` bytes (20 for `D = 0`, 21 otherwise) |
 | `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
@@ -73,15 +110,27 @@ separate change.
 
 ## Fx64 only
 
-| Function                       | Result                                                                                  |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                    |
-| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                    |
-| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30` |
-| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once |
+| Function                       | Result                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                        |
+| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                        |
+| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30`     |
+| `display::<DIGITS>(mode)`      | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay64<DIGITS>` that implements `Display` |
+| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once     |
 
 `parse` reads any number of fractional digits with integers below `2^66`, one
 128-bit division by ten per digit.
+
+`display` is the 64-bit form of [`Fx32::display`](fx.md): the value rounded once
+to `DIGITS` decimal digits (`DIGITS <= 18`, checked at compile time), written
+with the sign, the integer part and exactly `DIGITS` fractional digits. A value
+that rounds to zero is written without a sign, and the formatter flags are
+ignored. The rounded value is held on 128 bits (`scaled()` returns it, at most
+`2^63 * 10^DIGITS` in magnitude), so the function cannot fail, where
+`checked_to_dec` returns `None` once the decimal leaves `i64`. The text is exact
+when `DIGITS >= F`. A value that fits 32 bits gives the text of `Fx32::display`.
+Writing the text divides the magnitude once by `10^DIGITS`, with a reciprocal
+prepared when the program is compiled.
 
 ## On the 32-bit types
 
@@ -125,11 +174,68 @@ On both types, with `S` the scale of the format:
   64-bit multiplications for an exponential and forty for a logarithm, at the
   instruction counts of [Cost](../guide/cost.md).
 
+## Powers
+
+On both types:
+
+| Function                 | Result                                                                                                                                             | Fails                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `checked_powi(n, mode)`  | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
+| `checked_pow(exp, mode)` | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+
+- **`checked_powi`** computes `x^n` for an integer `n` of either sign. `x^0` is
+  one, for zero too; `x^1` is `x`. With `x = p / q` in lowest terms, the result
+  is the exact value rounded once, in every mode, when `p^|n|` and `q^|n|` are
+  below `2^63`, when `n` is 2 (a square is `checked_mul` of the value by
+  itself), and whenever the exact result is a value of the format or halfway
+  between two. Elsewhere it is faithful, with the bound of the exponentials
+  above: the smaller of `2^-34` of a step and `2^-97` of the result. A directed
+  mode can then return the next value outward: for a cube or a higher power of a
+  value beside one, in the finest formats (`F >= 50`, `D >= 15`), `Floor` and
+  `Trunc` do. [The 64-bit powers](../math/wide-pow.md) has the derivation and
+  the list.
+- **`checked_pow`** computes `x^y` for an exponent of the same format. An
+  exponent that is an integer gives the result of `checked_powi`. Otherwise zero
+  to a positive power is zero, and a negative `x` gives `None`. With the
+  exponent `n / b` in lowest terms, the result is rational only when
+  `x = (s /
+  t)^b`; it is then `(s / t)^n`, exact under the rule of
+  `checked_powi`. Everything else is faithful, with the same bound.
+- **Against the 32-bit powers**: on a value and an exponent that fit 32 bits,
+  the result is the same wherever the 32-bit power is a fixed case or correctly
+  rounded, and at most one step away elsewhere.
+- **Cost**: two 64-bit divisions to reduce the argument; then either a few
+  64-bit products and one 128-bit rounded division, or about sixty 64-bit
+  multiplications. A fractional exponent adds two root searches. See
+  [Cost](../guide/cost.md).
+
+## Interpolation
+
+On both types, with the contract of the 32-bit functions
+([Linear interpolation](../math/interpolation.md)):
+
+| Function                         | Result                                                                                | Fails                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `checked_lerp(to, t, mode)`      | `round(a + (b - a) * t / S_T, mode)`, `t` a value of the same type with its own scale | `None` if `t` is outside `[0, 1]`                             |
+| `checked_interp(&xs, &ys, mode)` | piecewise-linear table value at `self`, rounded once                                  | `None` outside the table, or for an empty or mismatched table |
+
+- The result is the exact interpolated value rounded once
+  ([W10](../math/wide.md#interpolation)). It lies between the two ends, or
+  between the two values of the segment, so it always fits, whatever the
+  distance between them.
+- `xs` must be strictly increasing; a table that is not cannot cause a panic, as
+  on 32 bits. The values `ys` have their own format.
+- A value that fits 32 bits gives the same result as the 32-bit function.
+- **Cost**: `Fx64::checked_lerp` shifts a 128-bit product. `Dec64::checked_lerp`
+  divides it by a constant, with a reciprocal prepared at compile time.
+  `checked_interp` divides it by the length of the segment, with a reciprocal
+  computed when the program runs, after a bisection of the table.
+
 ## Not provided
 
-The decimal text of a binary value (`display`), the other faithful functions
-(powers, sine, cosine, arctangent), the integer power and interpolation exist
-for the 32-bit types only.
+`FxDisplay64` implements `Display` only: the text of a 64-bit binary value in a
+byte buffer (`checked_text`) exists for `Fx32` only. The signals and the filters
+of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
 
 ## Checked by
 
@@ -146,7 +252,10 @@ for the 32-bit types only.
   saturating forms agree), `wide_mul_div_small` (products and quotients of both
   types on 8-bit raw values, against the definition), `wide_conversions_small`
   (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
-  to four bytes: no panic, and the value or the error of `Dec32`).
+  to four bytes: no panic, and the value or the error of `Dec32`),
+  `fx64_display_bound` (`display`: every `i64` without a dropped bit and with no
+  digit, against the exact value; 16-bit raw values against the definition of
+  each mode).
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic: every
@@ -166,6 +275,20 @@ for the 32-bit types only.
   `dec64_mul_to_two_divisions_small` (a step of 10^19: the two divisions against
   the definition), `fx64_div_to_range` (the widest factor, every `i64` dividend:
   where the numerator leaves 128 bits).
+- `sin`, `cos`: harnesses `trig64_reduce_total`, `trig64_series_total`,
+  `trig64_zero`, `trig64_small_total`; unit tests `trig_known_values` and those
+  of `src/trig64.rs` (the constants recomputed by the reference, the closest
+  approach to a multiple of `pi / 2` in every format, the measured error of the
+  kernel asserted against its bound, the rounding table with one column per
+  mode); oracle tests `trig64_*` and `trig64_narrow_*`; grid test `grid_trig64`;
+  exhaustive test `trig64_small_arguments`.
+- `checked_atan2`, `atan`: harnesses `atan64_fixed_cases`,
+  `atan64_first_octant_total`, `atan64_interval_small`; unit tests
+  `atan_known_values` and those of `src/atan64.rs` (the tables recomputed by the
+  reference, the measured error of the kernel asserted against its derived
+  bound, the rounding table with one column per mode); oracle tests `atan64_*`
+  and `trig64_narrow_*`; grid test `grid_atan64`; exhaustive test
+  `atan2_64_small_arguments`.
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit
@@ -179,7 +302,10 @@ for the 32-bit types only.
   `constants_and_integers`, `sums_are_exact_or_refused`, `integer_factors` and
   `round_to_int_and_rescale` for the binary, `integer_factors_and_round_to_int`
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
-  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal).
+  (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
+  `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
+  formatter flags); `display_rounds_once` with one column per mode and
+  `display_is_the_32_bit_text` for the binary, in `src/fx64.rs`.
 - `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
   tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
   an exact integer quotient computed without a width limit), grid test
@@ -216,7 +342,7 @@ for the 32-bit types only.
   `grid_hypot64`, `grid_fx64_to` and `grid_dec64_to` (triples of formats that
   reach every path: scaled up, scaled down, one division and two).
 - Exhaustive tests `wide_functions_small_values`, `wide_types_small_values`,
-  `dec64_parses_as_dec32`.
+  `dec64_parses_as_dec32`, `display_flags_short_texts`.
 - `compile_fail` doctests: `Fx64::<63>` and `Dec64::<19>` cannot be built, as an
   operand or as the result of `checked_mul_to`; `Fx64::<40>` and `Dec64::<12>`
   cannot be narrowed.
@@ -233,8 +359,35 @@ for the 32-bit types only.
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of
   `src/log64.rs`; oracle tests `log64_*`; grid test `grid_log64`; exhaustive
   test `log64_small_arguments`.
+- `checked_powi`, `checked_pow`: harnesses `powi64_trivial`,
+  `powi64_square_is_the_product`, `pow64_of_zero`, `pow64_of_zero_dec`,
+  `pow64_exponent_total`, `pow64_log_total`, `pow64_log_total_dec`,
+  `pow64_wide_power_small`, `pow64_times_small_limbs`, `pow64_root_small`; unit
+  tests `powi_known_values`, `pow_known_values` and those of `src/pow64.rs` (the
+  constants recomputed by the reference, the measured error of the logarithm
+  asserted against its bound, the exact path and the directed modes beside one
+  with one column per mode), `magnitude_of_the_lowest_value` in `src/exp64.rs`;
+  oracle tests `powi64_*` and `pow64_*` (with `square_is_the_product` and
+  `integer_exponent`), and `pow64_narrow_*` against the 32-bit powers; grid
+  tests `grid_powi64` and `grid_pow64`; exhaustive tests
+  `powi64_small_arguments` and `pow64_small_arguments`.
 - Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
   fits 32 bits, in four formats of each type: the two results are at most one
   step apart, since both are faithful to the same value and neither is correctly
   rounded; where the 32-bit result leaves its range the 64-bit one is at that
   end or beyond).
+- `checked_lerp`, `checked_interp`: harnesses `wide_interp_round_spec_8` (the
+  kernel against the definition of each mode: 8-bit ends, denominators up to 8),
+  `wide_interp_round_full_slope` (from one end of the range to the other),
+  `fx64_lerp_total` (every `i64` triple: no panic, `None` exactly outside the
+  interval, result between the ends), `dec64_lerp_small` (16-bit ends, every
+  `i64` weight), `interp64_total` (every table of up to four 8-bit entries,
+  sorted or not: no panic, no out-of-bounds access); unit tests
+  `interp_round_run_table` and `interp_product_reaches_the_top`
+  (`src/int128.rs`), `lerp_known_values`, `interp_known_values`,
+  `lerp_beyond_32_bits`, `interp_beyond_32_bits` (`src/fx64.rs`,
+  `src/dec64.rs`); oracle tests `lerp64_*` (six format combinations per type,
+  with `same_as_32_bits`), `fx64_interp`, `dec64_interp`,
+  `interp64_never_panics`, `interp64_same_as_32_bits`; grid tests `grid_lerp64`
+  (every weight format of both types) and `grid_interp64`; exhaustive tests
+  `lerp64_small_windows` and `interp64_small_tables`.

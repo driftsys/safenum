@@ -293,15 +293,57 @@ for another. Changing the number of digits or bits is `checked_rescale`, a
 separate and explicit step, so that a rounding is never hidden in a change of
 width.
 
+## Interpolation
+
+`checked_lerp` and `checked_interp` are those of the 32-bit types
+([Linear interpolation](interpolation.md)): the exact interpolated value,
+rounded once.
+
+**W10 (interpolation, rounded once).** Let \\( y_0 \\) and \\( y_1 \\) be two
+raw integers of 64 bits and \\( 0 \le n \le d \\) with \\( 0 \lt d \lt 2^{64}
+\\). The functions return
+
+\\[ \rho\left( y_0 + \frac{(y_1 - y_0) n}{d} \right), \\]
+
+which lies between \\( y_0 \\) and \\( y_1 \\) and so always fits.
+
+_Proof._ The distance \\( \lvert y_1 - y_0 \rvert \\) is below \\( 2^{64} \\),
+and so is \\( n \\): the product \\( p = \lvert y_1 - y_0 \rvert n \\) is below
+\\( 2^{128} \\) and is exact in an unsigned 128-bit integer. Dividing it by \\(
+d \\) gives \\( p = q d + r \\) with \\( 0 \le r \lt d \\), and \\( q \le \lvert
+y_1 - y_0 \rvert \\) because \\( n \le d \\). For a rising slope the value is
+\\( (y_0 + q) + r / d \\). For a falling one it is \\( (y_0 - q) - r / d \\),
+which is \\( (y_0 - q - 1) + (d - r) / d \\) when \\( r \ne 0 \\). In both cases
+the value is written \\( B + \rho' / d \\) with \\( B \\) its floor and \\( 0
+\le \rho' \lt d \\), and \\( \lvert B \rvert \\) is below \\( 2^{65} \\). The
+rounding is then read on \\( B \\) and \\( \rho' \\) as
+[on 32 bits](interpolation.md#why-one-rounding-is-enough), by the rule of W1,
+which compares \\( \rho' \\) with \\( d - \rho' \\) and so never doubles a
+64-bit remainder. \\( \blacksquare \\)
+
+The three callers divide the product in three ways, none of them a software
+128-bit division:
+
+- `Fx64::checked_lerp`: \\( d = 2^T \\), a shift; the remainder is the bits
+  shifted out;
+- `Dec64::checked_lerp`: \\( d = 10^T \\), by the reciprocal prepared at compile
+  time;
+- `checked_interp`: \\( d = x_1 - x_0 \\), the length of a segment of the table,
+  known only when the program runs, by a reciprocal computed without a division
+  ([Rounded division](division.md)). A segment can be as long as \\( 2^{64} - 1
+  \\), from the smallest abscissa to the largest.
+
+The properties of the 32-bit functions follow in the same way: the ends are
+exact, the result is monotonic in the weight, and the mode applies to the value
+and not to the step. The search of `checked_interp` is the same code.
+
 ## Limits
 
-- The exponentials and the logarithms exist on 64 bits, with their own kernels
-  and bounds: [The 64-bit exponentials](wide-exp.md) and
-  [The 64-bit logarithms](wide-log.md). The other faithful functions (powers,
-  sine, cosine and arctangent) and interpolation exist for the 32-bit types
-  only. Narrow a value, compute, and widen the result, when its range allows.
-- There is no decimal text of a binary value (`display`): convert to a `Dec64`
-  and print that.
+- The exponentials, the logarithms, the powers, the sine, the cosine and the
+  arctangent exist on 64 bits, with their own kernels and bounds:
+  [The 64-bit exponentials](wide-exp.md), [The 64-bit logarithms](wide-log.md),
+  [The 64-bit powers](wide-pow.md), [The 64-bit sine and cosine](wide-trig.md)
+  and [The 64-bit arctangent](wide-atan.md).
 - The square root and the hypotenuse run 64 iterations on 128-bit integers. On a
   32-bit processor that is about five times the cost of the 32-bit function
   ([What an operation costs](../guide/cost.md)).

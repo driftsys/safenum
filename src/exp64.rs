@@ -75,7 +75,7 @@ const EXP2_TAIL: [u64; 7] = [
 /// `1 / 10^d` for `d` in `0..=18`, as `(mantissa, shift)`: the value is
 /// `mantissa / 2^shift`, with `mantissa` in `[2^127, 2^128)` rounded to
 /// nearest.
-const INV_POW10: [(U128, u32); 19] = [
+pub(crate) const INV_POW10: [(U128, u32); 19] = [
     (w(0x8000000000000000, 0x0000000000000000), 127),
     (w(0xcccccccccccccccc, 0xcccccccccccccccd), 131),
     (w(0xa3d70a3d70a3d70a, 0x3d70a3d70a3d70a4), 134),
@@ -144,7 +144,7 @@ const LOG2_10_POW10: [(U128, u32); 19] = [
 ];
 
 /// `10^n` for `n` in `0..=18`.
-const POW10: [u64; 19] = [
+pub(crate) const POW10: [u64; 19] = [
     1,
     10,
     100,
@@ -255,15 +255,7 @@ pub(crate) const fn exp2_reduce(neg: bool, mag: u64, mant: U128, shift: u32) -> 
 }
 
 /// `2^(k + frac / 2^128) * scale`, rounded per `mode`; `None` if the result
-/// is above `i64::MAX`. `scale` is in `1..2^63`. With `exact`, the exponent
-/// is the true one and `frac` is zero: the result is correctly rounded.
-/// Otherwise the exponent is within 132 * 2^-128 of the true one, and the
-/// result is faithful: the directed modes round the lower or the upper end
-/// of the error interval.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "scale is in 1..2^63, so d is in 1..=63; -129 <= k <= 63 after the two returns above, so 126 - d - k is in 0..=254"
-)]
+/// is above `i64::MAX`. See [`exp2_magnitude`].
 pub(crate) const fn exp2_round(
     k: i64,
     frac: U128,
@@ -271,6 +263,30 @@ pub(crate) const fn exp2_round(
     exact: bool,
     mode: Rounding,
 ) -> Option<i64> {
+    match exp2_magnitude(k, frac, scale, exact, mode) {
+        Some(v) if v <= i64::MAX.cast_unsigned() => Some(v.cast_signed()),
+        _ => None,
+    }
+}
+
+/// `2^(k + frac / 2^128) * scale`, rounded per `mode`; `None` if the result
+/// is above 2^63, the magnitude of the lowest value. `scale` is in
+/// `1..2^63`. With `exact`, the exponent is the true one and `frac` is
+/// zero: the result is correctly rounded. Otherwise the exponent is within
+/// 2^-100 of the true one (132 * 2^-128 for the exponentials), and the
+/// result is faithful: the directed modes round the lower or the upper end
+/// of the error interval.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "scale is in 1..2^63, so d is in 1..=63; -129 <= k <= 63 after the two returns above, so 126 - d - k is in 0..=254"
+)]
+pub(crate) const fn exp2_magnitude(
+    k: i64,
+    frac: U128,
+    scale: u64,
+    exact: bool,
+    mode: Rounding,
+) -> Option<u64> {
     if k >= 64 {
         // At least 2^64 * (1 - 2^-97): above the range in every mode.
         return None;
@@ -306,8 +322,8 @@ pub(crate) const fn exp2_round(
     )]
     let places = (126 - d as i64 - k) as u32;
     let r = wide.shr_round(places, mode);
-    if r.hi == 0 && r.lo <= i64::MAX.cast_unsigned() {
-        Some(r.lo.cast_signed())
+    if r.hi == 0 && r.lo <= 1 << 63 {
+        Some(r.lo)
     } else {
         None
     }
@@ -704,6 +720,48 @@ mod tests {
         assert_eq!(exp2_reduce(true, 1 << 40, w(1 << 63, 0), 127).0, -1000);
         assert_eq!(exp2_reduce(true, 1001, w(1 << 63, 0), 127).0, -1000);
         assert_eq!(exp2_reduce(true, 1000, w(1 << 63, 0), 127).0, -1001);
+    }
+
+    /// The magnitude 2^63, of the lowest value only, is returned by the
+    /// kernel and refused for a positive result.
+    #[test]
+    fn magnitude_of_the_lowest_value() {
+        use Rounding::*;
+        let top = w(u64::MAX, u64::MAX);
+        for mode in [
+            Floor,
+            Ceil,
+            Trunc,
+            NearestTiesAway,
+            NearestTiesEven,
+            NearestTiesUp,
+        ] {
+            for (k, scale) in [(63, 1), (1, 1 << 62), (33, 1 << 30)] {
+                assert_eq!(exp2_magnitude(k, ZERO, scale, true, mode), Some(1 << 63));
+                assert_eq!(exp2_round(k, ZERO, scale, true, mode), None);
+            }
+            assert_eq!(
+                exp2_magnitude(62, ZERO, 1, true, mode),
+                Some(1 << 62),
+                "{mode:?}"
+            );
+            // Within the allowance of 2^63, below it and above it: the
+            // nearest modes reach it, and the upper end of the interval
+            // leaves the range.
+            let below = match mode {
+                Floor | Trunc => Some((1 << 63) - 1),
+                Ceil => None,
+                _ => Some(1 << 63),
+            };
+            assert_eq!(exp2_magnitude(62, top, 1, false, mode), below);
+            let above = match mode {
+                Floor | Trunc => Some((1 << 63) - 1),
+                Ceil => None,
+                _ => Some(1 << 63),
+            };
+            assert_eq!(exp2_magnitude(63, w(0, 5), 1, false, mode), above);
+            assert_eq!(exp2_magnitude(64, ZERO, 1, true, mode), None);
+        }
     }
 
     #[test]

@@ -132,6 +132,107 @@ fn parse_wide_ref(text: &str, d: u32) -> Result<i128, ParseDecError> {
     Ok(if neg { -mag } else { mag })
 }
 
+/// The flags of a format specification that place a number in a field.
+#[derive(Clone, Copy, Debug)]
+pub struct Flags {
+    pub fill: char,
+    /// `<`, `^` or `>`, when one is written.
+    pub align: Option<char>,
+    pub plus: bool,
+    pub zero: bool,
+    pub width: usize,
+    pub precision: Option<usize>,
+}
+
+/// An independent writing of the decimal `raw * 10^-d` with flags, by
+/// operations on strings: the digits of the integer with a point `d` from
+/// the end, the zeros a longer precision adds, then the sign, and the fill
+/// or the zeros that bring the text to the width.
+pub fn display_ref(raw: i128, d: u32, flags: Flags) -> String {
+    let d = d as usize;
+    let mut body = format!("{:0>1$}", raw.unsigned_abs(), d + 1);
+    let shown = flags.precision.map_or(d, |p| p.max(d));
+    if shown > 0 {
+        body.insert(body.len() - d, '.');
+        body.extend(std::iter::repeat_n('0', shown - d));
+    }
+    let sign = match (raw < 0, flags.plus) {
+        (true, _) => "-",
+        (false, true) => "+",
+        (false, false) => "",
+    };
+    let missing = flags.width.saturating_sub(sign.len() + body.len());
+    if flags.zero {
+        return format!("{sign}{}{body}", "0".repeat(missing));
+    }
+    let fill = |n: usize| flags.fill.to_string().repeat(n);
+    match flags.align {
+        Some('<') => format!("{sign}{body}{}", fill(missing)),
+        Some('^') => format!(
+            "{}{sign}{body}{}",
+            fill(missing / 2),
+            fill(missing - missing / 2)
+        ),
+        _ => format!("{}{sign}{body}", fill(missing)),
+    }
+}
+
+/// The text of `$x` under 64 format specifications, each with its flags:
+/// eight fills and alignments, with and without `+`, `0` and a precision.
+/// The width `$w` and the precision `$p` are given at run time.
+#[macro_export]
+macro_rules! flag_texts {
+    ($x:expr, $w:expr, $p:expr) => {{
+        let mut out: Vec<($crate::common::Flags, String)> = Vec::new();
+        $crate::flag_row!(out, $x, $w, $p, "", ' ', None);
+        $crate::flag_row!(out, $x, $w, $p, "<", ' ', Some('<'));
+        $crate::flag_row!(out, $x, $w, $p, "^", ' ', Some('^'));
+        $crate::flag_row!(out, $x, $w, $p, ">", ' ', Some('>'));
+        $crate::flag_row!(out, $x, $w, $p, "*<", '*', Some('<'));
+        $crate::flag_row!(out, $x, $w, $p, "*^", '*', Some('^'));
+        $crate::flag_row!(out, $x, $w, $p, "0>", '0', Some('>'));
+        $crate::flag_row!(out, $x, $w, $p, "-^", '-', Some('^'));
+        out
+    }};
+}
+
+/// One fill and alignment of `flag_texts`, with the four sign and zero
+/// combinations.
+#[macro_export]
+macro_rules! flag_row {
+    ($out:ident, $x:expr, $w:expr, $p:expr, $a:literal, $fill:expr, $align:expr) => {
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "", false, "", false);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "+", true, "", false);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "", false, "0", true);
+        $crate::flag_cell!($out, $x, $w, $p, $a, $fill, $align, "+", true, "0", true);
+    };
+}
+
+/// One specification of `flag_texts`, without and with the precision.
+#[macro_export]
+macro_rules! flag_cell {
+    ($out:ident, $x:expr, $w:expr, $p:expr, $a:literal, $fill:expr, $align:expr,
+     $s:literal, $plus:expr, $z:literal, $zero:expr) => {
+        let flags = $crate::common::Flags {
+            fill: $fill,
+            align: $align,
+            plus: $plus,
+            zero: $zero,
+            width: $w,
+            precision: None,
+        };
+        $out.push((flags, format!(concat!("{:", $a, $s, $z, "1$}"), $x, $w)));
+        let flags = $crate::common::Flags {
+            precision: Some($p),
+            ..flags
+        };
+        $out.push((
+            flags,
+            format!(concat!("{:", $a, $s, $z, "1$.2$}"), $x, $w, $p),
+        ));
+    };
+}
+
 /// The exact decimal text of `raw * 2^-f`, for `f <= 64`: the integer part,
 /// then the `f` digits that a binary fraction of `f` bits has, one
 /// multiplication by ten per digit.
@@ -267,6 +368,46 @@ pub fn exact_round_wide(n: i128, d: i128, mode: Rounding) -> i128 {
         }
     }
     unreachable!("no rounded quotient beside the floor")
+}
+
+/// The reference of the 64-bit interpolation: `y0 + (y1 - y0) * num / den`
+/// rounded per `mode`, for `num <= den` and `den > 0`.
+///
+/// The value is formed as the weighted mean of the two ends, each moved up
+/// by 2^63 so that every term is positive: `(y0' * (den - num) + y1' * num)
+/// / den`, on a number of unbounded size. Its floor and its remainder give
+/// the rounding, and the offset is taken back at the end. Nothing is shared
+/// with the library, which adds a rounded step to `y0`.
+pub fn interp_ref_wide(y0: i64, y1: i64, num: u64, den: u64, mode: Rounding) -> i128 {
+    use big::Big;
+    use std::cmp::Ordering;
+    let up = |y: i64| Big::from_u64((y as i128 + (1 << 63)) as u64);
+    let n = up(y0).mul_u64(den - num).add(&up(y1).mul_u64(num));
+    let q = n.div_u64(den);
+    let rem = n.sub(&q.mul_u64(den));
+    // The floor of the true value, which the offset left even or odd as it
+    // was.
+    let floor = q.low_u128() as i128 - (1 << 63);
+    if rem.is_zero() {
+        return floor;
+    }
+    let twice = rem.mul_u64(2).cmp(&Big::from_u64(den));
+    let negative = floor < 0;
+    let round_up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil => true,
+        Rounding::Trunc => negative,
+        _ => match twice {
+            Ordering::Greater => true,
+            Ordering::Less => false,
+            Ordering::Equal => match mode {
+                Rounding::NearestTiesAway => !negative,
+                Rounding::NearestTiesEven => floor & 1 != 0,
+                _ => true,
+            },
+        },
+    };
+    floor + round_up as i128
 }
 
 /// The decimal text of `raw * 10^-digits`, built digit by digit from the

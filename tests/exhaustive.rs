@@ -4,11 +4,12 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, powi_spec,
+    check_atan2, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
+    check_faithful_wide, check_trig, check_trig_wide, exp_window, exp_window_wide, log_eta,
+    log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use common::{
-    MODES, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
+    MODES, display_ref, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
     is_rounded_quotient_wide, is_rounded_sqrt, parse_ref, sat,
 };
 use safenum::{
@@ -264,6 +265,64 @@ fn dec1_mul_window() {
                 );
             }
         }
+    }
+}
+
+/// Every short decimal text under every flag: each value of up to three
+/// digits and both signs, in four formats of the 32-bit type, two of the
+/// 64-bit type and two rounded binary ones, under 64 format specifications
+/// with every width up to nine and every precision up to four. The
+/// reference writes the text with strings; with no fractional digit and no
+/// precision it is `core::fmt` writing the integer.
+#[test]
+fn display_flags_short_texts() {
+    use safenum::Rounding::Floor;
+    for raw in -1100i32..=1100 {
+        for w in 0usize..=9 {
+            for p in 0usize..=4 {
+                let wide = raw as i128;
+                for (flags, text) in flag_texts!(Dec32::<0>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<1>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 1, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<2>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 2, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec32::<4>::from_raw(raw), w, p) {
+                    assert_eq!(text, display_ref(wide, 4, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec64::<0>::from_raw(raw as i64), w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                for (flags, text) in flag_texts!(Dec64::<3>::from_raw(raw as i64), w, p) {
+                    assert_eq!(text, display_ref(wide, 3, flags), "{raw} {flags:?}");
+                }
+                // A binary value shown exactly: raw / 4 with two digits,
+                // and the integer raw.
+                let quarter = Fx32::<2>::from_raw(raw).display::<2>(Floor);
+                for (flags, text) in flag_texts!(quarter, w, p) {
+                    assert_eq!(text, display_ref(wide * 25, 2, flags), "{raw} {flags:?}");
+                }
+                let whole = Fx32::<0>::from_raw(raw).display::<0>(Floor);
+                for (flags, text) in flag_texts!(whole, w, p) {
+                    assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                }
+                // The reference itself, against the integer of core::fmt.
+                for (flags, text) in flag_texts!(raw, w, p) {
+                    if flags.precision.is_none() {
+                        assert_eq!(text, display_ref(wide, 0, flags), "{raw} {flags:?}");
+                    }
+                }
+            }
+        }
+    }
+    // Without flags the text is unchanged, and `parse` reads it back.
+    for raw in -1100i32..=1100 {
+        let x = Dec32::<2>::from_raw(raw);
+        assert_eq!(Dec32::parse(&format!("{x}")), Ok(x));
+        assert_eq!(format!("{x:.2}"), format!("{x}"));
     }
 }
 
@@ -1292,6 +1351,197 @@ fn dec64_parses_as_dec32() {
     }
 }
 
+/// The 64-bit sine and cosine of every 13-bit raw value of either sign, in
+/// small formats (several turns in the coarse ones) and in the finest.
+#[test]
+fn trig64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -(1 << 12)..=1 << 12 {
+            for mode in MODES {
+                let x = Fx64::<F>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig_wide(got.raw(), raw, 1 << F, cosine, mode) {
+                        panic!("Fx64<{F}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -(1 << 12)..=1 << 12 {
+            for mode in MODES {
+                let x = Dec64::<D>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig_wide(got.raw(), raw, 10u64.pow(D), cosine, mode) {
+                        panic!("Dec64<{D}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<6>();
+    fx::<12>();
+    fx::<62>();
+    dec::<0>();
+    dec::<2>();
+    dec::<3>();
+    dec::<18>();
+}
+
+/// Every pair of small coordinates through the 64-bit arctangent, in small
+/// and in the finest formats: every quotient of two integers up to 32 in
+/// magnitude, in every octant.
+#[test]
+fn atan2_64_small_arguments() {
+    fn fx<const F: u32>() {
+        for y in -32..=32 {
+            for x in -32..=32 {
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(y).checked_atan2(Fx64::from_raw(x), mode);
+                    if let Err(e) = check_atan2_wide(got.map(|v| v.raw()), y, x, 1 << F, mode) {
+                        panic!("Fx64<{F}> atan2({y}, {x}) {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for y in -32..=32 {
+            for x in -32..=32 {
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(y).checked_atan2(Dec64::from_raw(x), mode);
+                    if let Err(e) = check_atan2_wide(got.map(|v| v.raw()), y, x, 10u64.pow(D), mode)
+                    {
+                        panic!("Dec64<{D}> atan2({y}, {x}) {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<6>();
+    fx::<62>();
+    dec::<0>();
+    dec::<3>();
+    dec::<18>();
+}
+
+/// Interpolation on the 64-bit types, on three small windows in full: the
+/// ends within nine steps of zero, of the largest value and of the smallest,
+/// every weight of four weight formats (denominators 8, 64, 10 and 100),
+/// every mode.
+#[test]
+fn lerp64_small_windows() {
+    fn chk(a: i64, b: i64, t: i64, den: i64, got: Option<i64>, mode: safenum::Rounding) {
+        let n = a as i128 * den as i128 + (b as i128 - a as i128) * t as i128;
+        let got = got.expect("weight in range") as i128;
+        assert!(
+            is_rounded_quotient_wide(n, den as i128, mode, got),
+            "{a}->{b} {t}/{den} {mode:?} = {got}"
+        );
+    }
+    let window = |centre: i64| (0..=18i64).map(move |k| centre.saturating_add(k - 9));
+    for centre in [0, i64::MAX - 9, i64::MIN + 9] {
+        for a in window(centre) {
+            for b in window(centre) {
+                for mode in MODES {
+                    let (xa, xb) = (Fx64::<3>::from_raw(a), Fx64::<3>::from_raw(b));
+                    for t in 0..=64 {
+                        let got = xa.checked_lerp(xb, Fx64::<6>::from_raw(t), mode);
+                        chk(a, b, t, 64, got.map(|x| x.raw()), mode);
+                    }
+                    for t in 0..=8 {
+                        let got = xa.checked_lerp(xb, Fx64::<3>::from_raw(t), mode);
+                        chk(a, b, t, 8, got.map(|x| x.raw()), mode);
+                    }
+                    let (da, db) = (Dec64::<1>::from_raw(a), Dec64::<1>::from_raw(b));
+                    for t in 0..=100 {
+                        let got = da.checked_lerp(db, Dec64::<2>::from_raw(t), mode);
+                        chk(a, b, t, 100, got.map(|x| x.raw()), mode);
+                    }
+                    for t in 0..=10 {
+                        let got = da.checked_lerp(db, Dec64::<1>::from_raw(t), mode);
+                        chk(a, b, t, 10, got.map(|x| x.raw()), mode);
+                    }
+                }
+            }
+        }
+    }
+    // The two ends of the range against each other, the same weights.
+    for (a, b) in [(i64::MIN, i64::MAX), (i64::MAX, i64::MIN)] {
+        for mode in MODES {
+            for t in 0..=64 {
+                let got = Fx64::<3>::from_raw(a).checked_lerp(
+                    Fx64::from_raw(b),
+                    Fx64::<6>::from_raw(t),
+                    mode,
+                );
+                chk(a, b, t, 64, got.map(|x| x.raw()), mode);
+            }
+            for t in 0..=100 {
+                let got = Dec64::<1>::from_raw(a).checked_lerp(
+                    Dec64::from_raw(b),
+                    Dec64::<2>::from_raw(t),
+                    mode,
+                );
+                chk(a, b, t, 100, got.map(|x| x.raw()), mode);
+            }
+        }
+    }
+}
+
+/// Every three-point table of the 64-bit types with the first point at 0,
+/// the others in 1..=6 and values in -3..=3, read at every abscissa from -1
+/// to 7, every mode; and the same tables moved to the top of the range.
+#[test]
+fn interp64_small_tables() {
+    for shift in [0i64, i64::MAX - 6] {
+        for x1 in 1..=5i64 {
+            for x2 in x1 + 1..=6 {
+                for y0 in -3..=3i64 {
+                    for y1 in -3..=3 {
+                        for y2 in -3..=3 {
+                            let (px, py) = ([0, x1, x2].map(|x| x + shift), [y0, y1, y2]);
+                            let xs = px.map(Fx64::<4>::from_raw);
+                            let ys = py.map(Fx64::<9>::from_raw);
+                            let dxs = px.map(Dec64::<0>::from_raw);
+                            let dys = py.map(Dec64::<5>::from_raw);
+                            for x in -1..=7i64 {
+                                let Some(x) = x.checked_add(shift) else {
+                                    continue;
+                                };
+                                for mode in MODES {
+                                    let got = Fx64::<4>::from_raw(x)
+                                        .checked_interp(&xs, &ys, mode)
+                                        .map(|v| v.raw());
+                                    let dgot = Dec64::<0>::from_raw(x)
+                                        .checked_interp(&dxs, &dys, mode)
+                                        .map(|v| v.raw());
+                                    assert_eq!(got, dgot);
+                                    if x < px[0] || x > px[2] {
+                                        assert_eq!(got, None);
+                                        continue;
+                                    }
+                                    let i = if x < px[1] { 0 } else { 1 };
+                                    let den = (px[i + 1] - px[i]) as i128;
+                                    let n = py[i] as i128 * den
+                                        + (py[i + 1] - py[i]) as i128 * (x - px[i]) as i128;
+                                    let got = got.expect("inside the table") as i128;
+                                    assert!(
+                                        is_rounded_quotient_wide(n, den, mode, got),
+                                        "{px:?} {py:?} x={x} {mode:?} = {got}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A base beyond 32 bits, to move a small case where only 64 bits reach.
 const FAR: i64 = 1 << 40;
 
@@ -1606,4 +1856,76 @@ fn text_bytes_small_values() {
             assert_eq!(shown.checked_text(&mut buf[..want.len() - 1]), None);
         }
     }
+}
+
+/// Every small base with every small integer exponent on the 64-bit types,
+/// in four small formats.
+#[test]
+fn powi64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec_wide(raw, n as i64, 1 << F);
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx64<{F}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -120..=120 {
+            for n in -24..=24 {
+                let spec = powi_spec_wide(raw, n as i64, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(raw).checked_powi(n, mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec64<{D}> {raw}^{n} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<5>();
+    dec::<0>();
+    dec::<1>();
+}
+
+/// Every small base with every small exponent on the 64-bit types,
+/// fractional ones included, in four small formats.
+#[test]
+fn pow64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec_wide(raw, exp, 1 << F);
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(raw).checked_pow(Fx64::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Fx64<{F}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -8..=130 {
+            for exp in -70..=70 {
+                let spec = pow_spec_wide(raw, exp, 10u64.pow(D));
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(raw).checked_pow(Dec64::from_raw(exp), mode);
+                    if let Err(e) = spec.check(got.map(|r| r.raw()), mode) {
+                        panic!("Dec64<{D}> {raw}^{exp} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<3>();
+    fx::<5>();
+    dec::<1>();
+    dec::<2>();
 }

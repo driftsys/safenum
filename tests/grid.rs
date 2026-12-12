@@ -20,9 +20,9 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
-    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec,
-    powi_spec,
+    check_atan2, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
+    check_faithful_wide, check_trig, check_trig_wide, exp_ref_wide, exp_window, exp_window_wide,
+    log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, FxDisplay, Integrator, Integrator64, Linear, Linear64, LowPass,
@@ -650,12 +650,10 @@ fn dec_ops<const D: u32>() {
         );
         let s = format!("{xa}");
         assert_eq!(s, disp(a, D), "display D={D} {a}");
+        flags_chk(&xa, &s, a < 0, D, a.unsigned_abs());
         // Debug: the type with its digits, around the same exact text.
         assert_eq!(format!("{xa:?}"), format!("Dec32<{D}>({s})"));
         assert_eq!(format!("{xa:#?}"), format!("Dec32<{D}>(\n    {s},\n)"));
-        assert_eq!(format!("{xa:>30}"), s);
-        assert_eq!(format!("{xa:.1}"), s);
-        assert_eq!(format!("{xa:+}"), s, "plus flag");
         assert_eq!(X::<D>::parse(&s), Ok(xa), "parse D={D} {a}");
         assert_eq!(s.parse(), Ok(xa));
         // parse back exactly
@@ -810,6 +808,47 @@ fn signal_chk<const D: u32>() {
         }
     }
 }
+/// The flags of a formatter on a decimal text whose plain form is `plain`.
+/// Second reference: the plain text placed in the field as the standard
+/// library places a string, with the sign, the zeros and the digits a
+/// precision adds counted here. The width and the precision come from
+/// `seed`.
+fn flags_chk<T: std::fmt::Display>(x: &T, plain: &str, negative: bool, digits: u32, seed: u32) {
+    let (w, p) = ((seed % 29) as usize, (seed % 13) as usize);
+    let at = format!("{plain:?} w={w} p={p}");
+    assert_eq!(format!("{x:w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:>w$}"), format!("{plain:>w$}"), "{at}");
+    assert_eq!(format!("{x:<w$}"), format!("{plain:<w$}"), "{at}");
+    assert_eq!(format!("{x:^w$}"), format!("{plain:^w$}"), "{at}");
+    assert_eq!(format!("{x:#^w$}"), format!("{plain:#^w$}"), "{at}");
+    // The plus sign, for a value that is not negative.
+    let signed = if negative {
+        plain.to_string()
+    } else {
+        format!("+{plain}")
+    };
+    assert_eq!(format!("{x:+}"), signed, "{at}");
+    assert_eq!(format!("{x:<+w$}"), format!("{signed:<w$}"), "{at}");
+    // Zeros between the sign and the digits, whatever the alignment.
+    let (sign, body) = signed.split_at(1);
+    let zeros = "0".repeat(w.saturating_sub(signed.len()));
+    assert_eq!(format!("{x:+0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    let (sign, body) = plain.split_at(usize::from(negative));
+    let zeros = "0".repeat(w.saturating_sub(plain.len()));
+    assert_eq!(format!("{x:0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    assert_eq!(format!("{x:*<0w$}"), format!("{sign}{zeros}{body}"), "{at}");
+    // A precision adds zeros beyond the digits and removes nothing.
+    let d = digits as usize;
+    let longer = if p > d {
+        let point = if d == 0 { "." } else { "" };
+        format!("{plain}{point}{}", "0".repeat(p - d))
+    } else {
+        plain.to_string()
+    };
+    assert_eq!(format!("{x:.p$}"), longer, "{at}");
+    assert_eq!(format!("{x:>w$.p$}"), format!("{longer:>w$}"), "{at}");
+}
+
 /// The exact decimal text of `raw * 2^-f`: a binary fraction of `f` bits
 /// has `f` decimal digits, found one at a time. Written here a second
 /// time, apart from the oracle's.
@@ -928,7 +967,7 @@ fn grid_signal() {
 fn fx_display_chk<const DIGITS: u32, const F: u32>() {
     let s = singles(DIGITS as u64 * 71 + F as u64 + 11);
     for m in MODES {
-        for &r in &s {
+        for (i, &r) in s.iter().enumerate() {
             let shown = Fx32::<F>::from_raw(r).display::<DIGITS>(m);
             let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
             assert_eq!(
@@ -946,6 +985,12 @@ fn fx_display_chk<const DIGITS: u32, const F: u32>() {
                 format!("{sign}{}.{frac}", mag / p10(DIGITS))
             };
             assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            // The flags do not depend on how the value was rounded, and one
+            // value in eight keeps this test within the time of the emulated
+            // targets.
+            if m == NearestTiesEven && i % 8 == 0 {
+                flags_chk(&shown, &want, exact < 0, DIGITS, r.unsigned_abs());
+            }
             assert_eq!(format!("{shown:?}"), format!("FxDisplay<{DIGITS}>({want})"));
             if DIGITS >= F {
                 // Exact: the text holds the value itself.
@@ -2637,6 +2682,7 @@ fn dec64_chk<const D: u32>() {
         );
         let shown = x.to_string();
         assert_eq!(shown.parse(), Ok(x), "{shown}");
+        flags_chk(&x, &shown, a < 0, D, (a.unsigned_abs() % 1009) as u32);
         // The text is the integer with a point D digits from the end.
         let digits: String = shown.chars().filter(|c| *c != '.').collect();
         assert_eq!(digits.parse::<i128>(), Ok(a as i128), "{shown}");
@@ -2777,6 +2823,82 @@ fn conv64_chk<const D: u32, const F: u32>() {
     }
 }
 
+/// The decimal text of a 64-bit binary value: the exact value rounded once
+/// to DIGITS digits, written as an integer with a point DIGITS from the end.
+fn fx64_display_chk<const DIGITS: u32, const F: u32>() {
+    let g = grid64(0xD15 + (DIGITS * 64 + F) as u64);
+    for m in MODES {
+        for &r in &g {
+            let shown = Fx64::<F>::from_raw(r).display::<DIGITS>(m);
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            assert_eq!(shown.scaled(), exact, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            let mag = exact.unsigned_abs();
+            let sign = if exact < 0 { "-" } else { "" };
+            let ten = 10u128.pow(DIGITS);
+            let want = if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                let frac = format!("{:018}", mag % ten);
+                let frac = &frac[18 - DIGITS as usize..];
+                format!("{sign}{}.{frac}", mag / ten)
+            };
+            assert_eq!(format!("{shown}"), want, "F={F} DIGITS={DIGITS} {r} {m:?}");
+            if DIGITS >= F {
+                // Exact: the text holds the value itself.
+                assert_eq!(exact * p2(F), r as i128 * p10(DIGITS));
+            }
+            // The text of the 32-bit type, where both exist.
+            if let (true, Ok(n)) = (F <= 30 && DIGITS <= 9, i32::try_from(r)) {
+                assert_eq!(
+                    fx32_text::<DIGITS, F>(n, m),
+                    want,
+                    "F={F} DIGITS={DIGITS} {r}"
+                );
+            }
+        }
+    }
+}
+
+/// `Fx32::display` for a format the 32-bit type has; never called otherwise.
+fn fx32_text<const DIGITS: u32, const F: u32>(r: i32, m: Rounding) -> String {
+    match (F, DIGITS) {
+        (0, 0) => Fx32::<0>::from_raw(r).display::<0>(m).to_string(),
+        (0, 9) => Fx32::<0>::from_raw(r).display::<9>(m).to_string(),
+        (1, 0) => Fx32::<1>::from_raw(r).display::<0>(m).to_string(),
+        (16, 4) => Fx32::<16>::from_raw(r).display::<4>(m).to_string(),
+        (30, 9) => Fx32::<30>::from_raw(r).display::<9>(m).to_string(),
+        (30, 0) => Fx32::<30>::from_raw(r).display::<0>(m).to_string(),
+        _ => {
+            // Every other pair: the definition, which `grid_fx_display` holds
+            // the 32-bit text to.
+            let exact = rnd(r as i128 * p10(DIGITS), p2(F), m);
+            let (mag, sign) = (exact.unsigned_abs(), if exact < 0 { "-" } else { "" });
+            let ten = 10u128.pow(DIGITS);
+            if DIGITS == 0 {
+                format!("{sign}{mag}")
+            } else {
+                format!("{sign}{}.{:0w$}", mag / ten, mag % ten, w = DIGITS as usize)
+            }
+        }
+    }
+}
+
+/// Every `DIGITS` with every `F`: 19 by 63 pairs.
+#[test]
+fn grid_fx64_display() {
+    cross2!(
+        fx64_display_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ],
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+}
+
 /// Every `F` of `Fx64`.
 #[test]
 fn grid_fx64() {
@@ -2815,6 +2937,241 @@ fn grid_conv64() {
             46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
         ]
     );
+}
+
+// ---- Interpolation on the 64-bit types ----
+
+/// The interpolated value by a second route: the step `|y1 - y0| * num /
+/// den` is divided natively on 128 bits, and the fraction left is rounded
+/// by [`rnd`] on a stand-in for the integer part that keeps its sign and
+/// its parity (the two things a rounding mode reads).
+fn lerp_ref64(y0: i64, y1: i64, num: u64, den: u64, m: Rounding) -> i128 {
+    let prod = y1.abs_diff(y0) as u128 * num as u128;
+    let (q, r) = ((prod / den as u128) as i128, (prod % den as u128) as i128);
+    let s = if y1 >= y0 { 1 } else { -1 };
+    let base = y0 as i128 + s * q;
+    let stand_in = if (-1..=1).contains(&base) {
+        base
+    } else {
+        base.signum() * (2 + (base & 1))
+    };
+    base - stand_in + rnd(stand_in * den as i128 + s * r, den as i128, m)
+}
+
+/// The weights of a lerp check: 0, 1, the middle, a third, and their
+/// neighbours, for the scale `one`.
+fn lerp_weights(one: i64) -> Vec<i64> {
+    let mut ts: Vec<i64> = vec![
+        0,
+        1,
+        2,
+        one / 3,
+        one / 2 - 1,
+        one / 2,
+        one / 2 + 1,
+        one - 2,
+        one - 1,
+        one,
+    ];
+    ts.retain(|t| (0..=one).contains(t));
+    ts.sort_unstable();
+    ts.dedup();
+    ts
+}
+
+/// Interpolation with a weight in `Fx64<T>`: end pairs over the whole
+/// range, weights at 0, 1, the middle and around them; the result against
+/// the reference, between the ends, and monotonic in the weight.
+fn fx64_lerp_chk<const F: u32, const T: u32>() {
+    let one = 1i64 << T;
+    let ts = lerp_weights(one);
+    let g: Vec<i64> = grid64(T as u64 * 31 + F as u64)
+        .into_iter()
+        .step_by(5)
+        .collect();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i64> = None;
+                for &t in &ts {
+                    let got = Fx64::<F>::from_raw(a)
+                        .checked_lerp(Fx64::from_raw(b), Fx64::<T>::from_raw(t), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = lerp_ref64(a, b, t as u64, one as u64, m);
+                    assert_eq!(got as i128, want, "F={F} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Fx64::<F>::from_raw(1), Fx64::<F>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(-1), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(one + 1), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(i64::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(i64::MIN), m), None);
+    }
+}
+
+fn dec64_lerp_chk<const D: u32, const T: u32>() {
+    let one = p10(T) as i64;
+    let ts = lerp_weights(one);
+    let g: Vec<i64> = grid64(T as u64 * 37 + D as u64)
+        .into_iter()
+        .step_by(5)
+        .collect();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i64> = None;
+                for &t in &ts {
+                    let got = Dec64::<D>::from_raw(a)
+                        .checked_lerp(Dec64::from_raw(b), Dec64::<T>::from_raw(t), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = lerp_ref64(a, b, t as u64, one as u64, m);
+                    assert_eq!(got as i128, want, "D={D} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Dec64::<D>::from_raw(1), Dec64::<D>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(-1), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(one + 1), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(i64::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(i64::MIN), m), None);
+    }
+}
+
+/// Every weight format of both types, with the end formats at both ends of
+/// their range and in the middle.
+#[test]
+fn grid_lerp64() {
+    macro_rules! weights {
+        ($f:ident, $a:literal, [$($t:literal),*]) => { $( $f::<$a, $t>(); )* };
+    }
+    weights!(
+        fx64_lerp_chk,
+        32,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    cross2!(fx64_lerp_chk, [0, 62], [0, 1, 31, 32, 33, 62]);
+    weights!(
+        dec64_lerp_chk,
+        4,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+    cross2!(dec64_lerp_chk, [0, 18], [0, 1, 9, 10, 18]);
+}
+
+/// [`interp_chk`] for the 64-bit types: the points and the values span the
+/// whole `i64` range, so that a segment and a slope can exceed 2^63.
+fn interp64_chk<const F: u32, const G: u32, const D: u32, const D2: u32>(seed: u64) {
+    let mut r = Rng(seed | 1);
+    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 64, 300] {
+        for variant in 0..6 {
+            let (narrow, small_y, dups) =
+                (variant & 1 == 1, (2..4).contains(&variant), variant >= 4);
+            let mut px: Vec<i64> = (0..n)
+                .map(|_| if narrow { r.i64() >> 52 } else { r.i64() })
+                .collect();
+            px.sort_unstable();
+            if dups {
+                // Repeat some points: a non-decreasing table.
+                for k in 1..n {
+                    if r.next().is_multiple_of(3) {
+                        px[k] = px[k - 1];
+                    }
+                }
+                px.sort_unstable();
+            } else {
+                px.dedup();
+            }
+            let n = px.len();
+            let py: Vec<i64> = (0..n)
+                .map(|_| {
+                    if small_y {
+                        (r.next() % 7) as i64 - 3
+                    } else {
+                        r.i64()
+                    }
+                })
+                .collect();
+            let fx: Vec<Fx64<F>> = px.iter().map(|&v| Fx64::from_raw(v)).collect();
+            let fy: Vec<Fx64<G>> = py.iter().map(|&v| Fx64::from_raw(v)).collect();
+            let dx: Vec<Dec64<D>> = px.iter().map(|&v| Dec64::from_raw(v)).collect();
+            let dy: Vec<Dec64<D2>> = py.iter().map(|&v| Dec64::from_raw(v)).collect();
+            let mut probes = vec![i64::MIN, i64::MAX, 0];
+            for &p in &px {
+                probes.extend([p.saturating_sub(1), p, p.saturating_add(1)]);
+            }
+            for w in px.windows(2) {
+                probes.push(((w[0] as i128 + w[1] as i128) / 2) as i64);
+                probes.push(((w[0] as i128 + w[1] as i128 + 1) / 2) as i64);
+            }
+            for &x in &probes {
+                for m in MODES {
+                    let want = if x < px[0] || x > px[n - 1] {
+                        None
+                    } else {
+                        let i = px.iter().rposition(|&p| p <= x).unwrap();
+                        if px[i] == x {
+                            Some(py[i] as i128)
+                        } else {
+                            let (num, den) = (x.abs_diff(px[i]), px[i + 1].abs_diff(px[i]));
+                            Some(lerp_ref64(py[i], py[i + 1], num, den, m))
+                        }
+                    };
+                    let got = Fx64::<F>::from_raw(x).checked_interp(&fx, &fy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                    let got = Dec64::<D>::from_raw(x).checked_interp(&dx, &dy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                }
+            }
+            // Mismatched lengths and the empty table.
+            assert_eq!(fx[0].checked_interp(&fx, &fy[..n - 1], Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..n - 1], &fy, Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..0], &fy[..0], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx, &dy[..n - 1], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..n - 1], &dy, Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..0], &dy[..0], Floor), None);
+        }
+    }
+}
+
+#[test]
+fn grid_interp64() {
+    interp64_chk::<0, 0, 0, 0>(1);
+    interp64_chk::<32, 48, 4, 12>(0x9E37_79B9);
+    interp64_chk::<62, 0, 18, 0>(0xDEAD_BEEF_0001);
+    interp64_chk::<8, 62, 1, 18>(77_777);
 }
 
 /// Pairs of the 64-bit grid: one value against a few others, so that both
@@ -3673,6 +4030,252 @@ fn grid_dec64_to() {
 
 /// The float conversions (feature `float`): every `D` and every `F`, on the
 /// grid, with the floats around each grid value and around each midpoint.
+/// Arguments for the 64-bit sine and cosine in a format of scale `den`:
+/// the smallest values, the values beside each multiple of a quarter turn
+/// up to three turns (to the 17 digits of the constant), the ends of the
+/// range, and a few random ones.
+fn trig_args64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        100,
+        d / 2,
+        d,
+        3 * d / 2,
+        7 * d,
+        i32::MAX as i128,
+        i64::MAX as i128,
+    ];
+    for k in 1..=12i128 {
+        // k * pi / 2.
+        let q = k * d * 15_707_963_267_948_966 / 10_000_000_000_000_000;
+        v.extend([q - 1, q, q + 1, q + 2]);
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..12 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// [`trig_modes_chk`] for the 64-bit types.
+fn trig_modes_chk64(what: &str, raw: i64, call: impl Fn(Rounding) -> i64) {
+    let (lo, hi) = (call(Floor), call(Ceil));
+    if raw == 0 {
+        assert_eq!(lo, hi, "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+    }
+}
+
+fn fx64_trig_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in trig_args64(den, F as u64 * 1723 + 11) {
+        let x = Fx64::<F>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig_wide(got.raw(), raw, den, cosine, m) {
+                    panic!("Fx64<{F}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk64(&format!("Fx64<{F}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk64(&format!("Fx64<{F}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+fn dec64_trig_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in trig_args64(den, D as u64 * 3313 + 13) {
+        let x = Dec64::<D>::from_raw(raw);
+        for m in MODES {
+            for (cosine, got) in [(false, x.sin(m)), (true, x.cos(m))] {
+                if let Err(e) = check_trig_wide(got.raw(), raw, den, cosine, m) {
+                    panic!("Dec64<{D}> {raw} cosine {cosine} {m:?}: {e}");
+                }
+            }
+        }
+        trig_modes_chk64(&format!("Dec64<{D}> sin {raw}"), raw, |m| x.sin(m).raw());
+        trig_modes_chk64(&format!("Dec64<{D}> cos {raw}"), raw, |m| x.cos(m).raw());
+    }
+}
+
+/// The 64-bit sine and cosine in every format and every mode, against
+/// their contract; and the six results of one call against each other.
+#[test]
+fn grid_trig64() {
+    each!(
+        fx64_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Coordinates for the 64-bit arctangent in a format of scale `den`: zero,
+/// the smallest values, one, the ends of the range, values whose quotients
+/// fall on the ends of the table intervals, and a few random ones.
+fn atan_coords64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![
+        0,
+        1,
+        2,
+        3,
+        127,
+        128,
+        129,
+        d,
+        d + 1,
+        2 * d,
+        i32::MAX as i128,
+        i64::MAX as i128,
+    ];
+    let mut r = Rng(seed | 1);
+    for _ in 0..4 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// [`atan_modes_chk`] for the 64-bit types.
+fn atan_modes_chk64(what: &str, exact: bool, call: impl Fn(Rounding) -> Option<i64>) {
+    let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) else {
+        return;
+    };
+    if exact {
+        assert_eq!((lo, hi), (0, 0), "{what}");
+    } else {
+        assert!(
+            hi - lo == 1 || hi - lo == 2,
+            "{what}: floor {lo}, ceil {hi}"
+        );
+    }
+    for m in NEAREST.into_iter().chain([Trunc]) {
+        let n = call(m);
+        assert!(
+            n.is_some_and(|n| lo <= n && n <= hi),
+            "{what} {m:?}: {n:?} outside [{lo}, {hi}]"
+        );
+    }
+}
+
+fn fx64_atan_chk<const F: u32>() {
+    let den = 1u64 << F;
+    let coords = atan_coords64(den, F as u64 * 2741 + 17);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Fx64::<F>::from_raw(y)
+                    .checked_atan2(Fx64::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_wide(call(m), y, x, den, m) {
+                    panic!("Fx64<{F}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk64(&format!("Fx64<{F}> atan2({y}, {x})"), y == 0 && x > 0, call);
+            }
+        }
+        for m in MODES {
+            let got = Fx64::<F>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Fx64::<F>::from_raw(y).checked_atan2(Fx64::ONE, m),
+                "Fx64<{F}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+fn dec64_atan_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    let coords = atan_coords64(den, D as u64 * 4099 + 19);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Dec64::<D>::from_raw(y)
+                    .checked_atan2(Dec64::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_wide(call(m), y, x, den, m) {
+                    panic!("Dec64<{D}> atan2({y}, {x}) {m:?}: {e}");
+                }
+            }
+            if y != 0 || x != 0 {
+                atan_modes_chk64(
+                    &format!("Dec64<{D}> atan2({y}, {x})"),
+                    y == 0 && x > 0,
+                    call,
+                );
+            }
+        }
+        for m in MODES {
+            let got = Dec64::<D>::from_raw(y).atan(m);
+            assert_eq!(
+                Some(got),
+                Dec64::<D>::from_raw(y).checked_atan2(Dec64::ONE, m),
+                "Dec64<{D}> atan({y}) {m:?}"
+            );
+            assert!(got.raw().unsigned_abs() <= y.unsigned_abs());
+        }
+    }
+}
+
+/// The 64-bit arctangent in every format and every mode, against its
+/// contract; and the six results of one call against each other.
+#[test]
+fn grid_atan64() {
+    each!(
+        fx64_atan_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_atan_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
 #[cfg(feature = "float")]
 mod float_grid {
     use super::*;
@@ -3915,6 +4518,243 @@ fn grid_text_bytes() {
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
             24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+}
+
+/// Bases for the 64-bit powers of a format with scale `den`: small
+/// integers, the neighbours of one at several distances, a few powers of
+/// two and of ten of the format, the ends of the range and pseudo-random
+/// values, on both sides of zero.
+fn powi_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 2, 3, 5, 10, 46_341, 3_037_000_500, i64::MAX as i128];
+    v.extend([
+        d - 3,
+        d - 1,
+        d,
+        d + 1,
+        d + 2,
+        d + 1001,
+        d * 3 / 2,
+        d * 3,
+        d / 3,
+    ]);
+    v.extend([
+        d + (d >> 14),
+        d + (d >> 14) - 1,
+        d - (d >> 14),
+        d - (d >> 14) + 1,
+    ]);
+    v.extend([d + (d >> 20), d - (d >> 30), d + (d >> 40)]);
+    v.extend([
+        d * 2,
+        d * 4,
+        d / 2,
+        d / 8,
+        d * 10,
+        d / 10,
+        d / 5 + 1,
+        d * 7 / 10,
+    ]);
+    let mut r = Rng(seed | 1);
+    for _ in 0..6 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Integer exponents: the small ones, the ends of the range, and for a
+/// base beside one the exponents that bring the result to e and to the
+/// edge of the range.
+fn powi_exponents64(raw: i64, den: u64) -> Vec<i32> {
+    let mut v = vec![0, 1, 2, 3, 9, 31, 63, 64, 127, i32::MAX];
+    let k = (raw.unsigned_abs() as i128 - den as i128).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * den as i128 / k).clamp(1, i32::MAX as i128) as i32);
+    }
+    let neg: Vec<i32> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i32::MIN);
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// The six results of one 64-bit power, checked against each other.
+fn powi_modes_chk64(what: &str, call: impl Fn(Rounding) -> Option<i64>) {
+    if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+        assert!(lo <= hi && hi - lo <= 2, "{what}: floor {lo}, ceil {hi}");
+        for m in NEAREST.into_iter().chain([Trunc]) {
+            let n = call(m).expect("between two results that fit");
+            assert!(lo <= n && n <= hi, "{what} {m:?}: {n} outside [{lo}, {hi}]");
+        }
+        if lo == hi {
+            // An exact result: the same in every mode.
+            for m in MODES {
+                assert_eq!(call(m), Some(lo), "{what} {m:?}");
+            }
+        }
+    }
+}
+
+fn fx_powi_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in powi_bases64(den, F as u64 * 3571 + 7) {
+        for n in powi_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{n}"), call);
+        }
+    }
+}
+
+fn dec_powi_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in powi_bases64(den, D as u64 * 5413 + 9) {
+        for n in powi_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_powi(n, m).map(|r| r.raw());
+            let spec = powi_spec_wide(raw, n as i64, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{n} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{n}"), call);
+        }
+    }
+}
+
+/// The integer power of the 64-bit types, in every format and every mode,
+/// against its contract; and the six results of one power against each
+/// other.
+#[test]
+fn grid_powi64() {
+    each!(
+        fx_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_powi_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Exponents for the 64-bit fractional power of `raw / den`: simple
+/// fractions, integers, the smallest steps, and those that bring a base
+/// beside one to the middle and to the end of the range.
+fn pow_exponents64(raw: i64, den: u64) -> Vec<i64> {
+    let d = den as i128;
+    let mut v: Vec<i128> = vec![0, 1, 3, d / 2, d / 4, d / 5, d / 3, d / 10, d + 1];
+    v.extend([d * 3 / 2, d * 2, d * 5 / 2, d * 7, d * 63, i64::MAX as i128]);
+    let k = (raw as i128 - d).abs().max(1);
+    for mult in [1, 43] {
+        v.push((mult * d).saturating_mul(d) / k);
+        v.push(((mult * d).saturating_mul(d) / k).saturating_add(1));
+    }
+    let neg: Vec<i128> = v.iter().map(|&n| -n).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// Bases for the 64-bit fractional power: those of the integer power that
+/// are not below -3, and perfect squares, fourth and fifth powers.
+fn pow_bases64(den: u64, seed: u64) -> Vec<i64> {
+    let mut v: Vec<i128> = powi_bases64(den, seed)
+        .into_iter()
+        .map(i128::from)
+        .filter(|&x| x >= -3)
+        .collect();
+    let d = den as i128;
+    v.extend([4, 9, 16, 32, 81, 243, 1024, d * 4, d * 9, d / 4, d * 9 / 4]);
+    v.extend([
+        d * 16,
+        d * 32,
+        d / 16,
+        d * 121 / 100,
+        1 << 62,
+        3_486_784_401,
+    ]);
+    v.retain(|&x| x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+fn fx_pow_chk64<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in pow_bases64(den, F as u64 * 2909 + 3) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Fx64::<F>::from_raw(raw);
+            let call = |m| x.checked_pow(Fx64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Fx64<{F}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Fx64<{F}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+fn dec_pow_chk64<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in pow_bases64(den, D as u64 * 4517 + 5) {
+        for exp in pow_exponents64(raw, den) {
+            let x = Dec64::<D>::from_raw(raw);
+            let call = |m| x.checked_pow(Dec64::from_raw(exp), m).map(|r| r.raw());
+            let spec = pow_spec_wide(raw, exp, den);
+            for m in MODES {
+                if let Err(e) = spec.check(call(m), m) {
+                    panic!("Dec64<{D}> {raw}^{exp} {m:?}: {e}");
+                }
+            }
+            powi_modes_chk64(&format!("Dec64<{D}> {raw}^{exp}"), call);
+        }
+    }
+}
+
+/// The power with an exponent of the same format on the 64-bit types, in
+/// every format and every mode, against its contract; and the six results
+/// of one power against each other.
+#[test]
+fn grid_pow64() {
+    each!(
+        fx_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]
     );
 }
