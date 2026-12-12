@@ -263,6 +263,8 @@ macro_rules! fx64 {
         bb(a.atan(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.display::<0>(m).scaled());
+        bb(a.display::<18>(m).scaled());
         bb(a.checked_exp(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));

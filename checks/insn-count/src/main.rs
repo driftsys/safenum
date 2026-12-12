@@ -175,6 +175,7 @@ operations! {
         let ys = [F64::from_raw(wide(a, b)), F64::from_raw(wide(b, b)), F64::from_raw(wide(a, a))];
         F64::from_raw(wide(a, a)).checked_interp(&xs, &ys, MODE)
     };
+    fx64_display: |a, b| F64::from_raw(wide(a, b)).display::<4>(MODE).scaled();
     fx64_exp: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp(MODE);
     fx64_exp2: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp2(MODE);
     fx64_exp10: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp10(MODE);

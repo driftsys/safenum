@@ -344,8 +344,6 @@ and not to the step. The search of `checked_interp` is the same code.
   [The 64-bit exponentials](wide-exp.md), [The 64-bit logarithms](wide-log.md),
   [The 64-bit powers](wide-pow.md), [The 64-bit sine and cosine](wide-trig.md)
   and [The 64-bit arctangent](wide-atan.md).
-- There is no decimal text of a binary value (`display`): convert to a `Dec64`
-  and print that.
 - The square root and the hypotenuse run 64 iterations on 128-bit integers. On a
   32-bit processor that is about five times the cost of the 32-bit function
   ([What an operation costs](../guide/cost.md)).

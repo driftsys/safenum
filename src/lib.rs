@@ -109,7 +109,7 @@ pub use dec::Dec32;
 pub use dec64::Dec64;
 pub use filter::{Integrator, LowPass, MovingAverage};
 pub use fx::Fx32;
-pub use fx64::Fx64;
+pub use fx64::{Fx64, FxDisplay64};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
 pub use text::{FxDisplay, ParseDecError};

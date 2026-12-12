@@ -110,15 +110,27 @@ separate change.
 
 ## Fx64 only
 
-| Function                       | Result                                                                                  |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                    |
-| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                    |
-| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30` |
-| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once |
+| Function                       | Result                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                        |
+| `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                        |
+| `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30`     |
+| `display::<DIGITS>(mode)`      | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay64<DIGITS>` that implements `Display` |
+| `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once     |
 
 `parse` reads any number of fractional digits with integers below `2^66`, one
 128-bit division by ten per digit.
+
+`display` is the 64-bit form of [`Fx32::display`](fx.md): the value rounded once
+to `DIGITS` decimal digits (`DIGITS <= 18`, checked at compile time), written
+with the sign, the integer part and exactly `DIGITS` fractional digits. A value
+that rounds to zero is written without a sign, and the formatter flags are
+ignored. The rounded value is held on 128 bits (`scaled()` returns it, at most
+`2^63 * 10^DIGITS` in magnitude), so the function cannot fail, where
+`checked_to_dec` returns `None` once the decimal leaves `i64`. The text is exact
+when `DIGITS >= F`. A value that fits 32 bits gives the text of `Fx32::display`.
+Writing the text divides the magnitude once by `10^DIGITS`, with a reciprocal
+prepared when the program is compiled.
 
 ## On the 32-bit types
 
@@ -221,7 +233,7 @@ On both types, with the contract of the 32-bit functions
 
 ## Not provided
 
-The decimal text of a binary value (`display`) exists for the 32-bit types only.
+The signals and the filters exist for the 32-bit types only.
 
 ## Checked by
 
@@ -238,7 +250,10 @@ The decimal text of a binary value (`display`) exists for the 32-bit types only.
   saturating forms agree), `wide_mul_div_small` (products and quotients of both
   types on 8-bit raw values, against the definition), `wide_conversions_small`
   (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
-  to four bytes: no panic, and the value or the error of `Dec32`).
+  to four bytes: no panic, and the value or the error of `Dec32`),
+  `fx64_display_bound` (`display`: every `i64` without a dropped bit and with no
+  digit, against the exact value; 16-bit raw values against the definition of
+  each mode).
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_total` (no panic: every
@@ -287,7 +302,8 @@ The decimal text of a binary value (`display`) exists for the 32-bit types only.
   and `rescale` for the decimal, `between_32_and_64_bits`), and `src/text.rs`
   (`display`, `parse_grammar`, `parse_reads_back_display` for the decimal;
   `dec64_flags` and `without_digits_the_flags_are_those_of_an_integer` for the
-  formatter flags).
+  formatter flags); `display_rounds_once` with one column per mode and
+  `display_is_the_32_bit_text` for the binary, in `src/fx64.rs`.
 - `Fx64::parse`: harnesses `fx_parse_total` and `scale_fraction_exact`, the unit
   tests of `src/parse.rs`, oracle tests `fx64_parse_*` (against the rounding of
   an exact integer quotient computed without a width limit), grid test

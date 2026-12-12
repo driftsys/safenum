@@ -4,7 +4,7 @@ use crate::pow64::{fx_pow, fx_powi};
 use crate::{
     Dec64, Fx32, Rounding,
     atan64::fx_atan2,
-    convert::{at, div_nz, div_round, div_round_wide_run, shr_round},
+    convert::{Reciprocal, at, div_nz, div_round, div_round_wide_run, shr_round},
     int128::{
         fit_i64, interp_product, interp_round_run, interp_round_wide, round_magnitude_wide,
         sat_i64, shr_round_wide, sqrt_round_wide,
@@ -565,6 +565,96 @@ impl<const F: u32> Fx64<F> {
     /// The nearest decimal per `mode`, clamped to the range of `Dec64<D>`.
     pub const fn saturating_to_dec<const D: u32>(self, mode: Rounding) -> Dec64<D> {
         Dec64(sat_i64(self.to_dec_wide::<D>(mode)))
+    }
+
+    /// The value rounded per `mode` to `DIGITS` decimal digits, ready to
+    /// print: the result implements [`core::fmt::Display`]. The 64-bit form
+    /// of [`Fx32::display`], with the same text for a value that fits 32
+    /// bits.
+    ///
+    /// A binary value has no `Display` of its own, because printing it in
+    /// decimal is a rounding, and a rounding takes a mode. `DIGITS` must be
+    /// at most 18 (compile-time check). The text is exact when
+    /// `DIGITS >= F`, since `2^-F` has `F` decimal digits. Unlike
+    /// [`Self::checked_to_dec`], this cannot fail: the rounded value is
+    /// held on 128 bits.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// // 2 / 3 in Q32.32: 0.66666666651144623756...
+    /// let x = Fx64::<32>::from_raw(2_863_311_530);
+    /// assert_eq!(x.display::<12>(Rounding::NearestTiesEven).to_string(), "0.666666666511");
+    /// assert_eq!(x.display::<12>(Rounding::Ceil).to_string(), "0.666666666512");
+    /// let eighth = Fx64::<3>::from_raw(-5); // -0.625, exact with three digits
+    /// assert_eq!(eighth.display::<3>(Rounding::Floor).to_string(), "-0.625");
+    /// assert_eq!(eighth.display::<0>(Rounding::Floor).to_string(), "-1");
+    /// // Beyond what an `Fx32` holds.
+    /// let big = Fx64::<8>::from_raw(256_000_000_000_064);
+    /// assert_eq!(big.display::<2>(Rounding::Floor).to_string(), "1000000000000.25");
+    /// ```
+    ///
+    /// ```compile_fail
+    /// // DIGITS = 19 is out of range.
+    /// use safenum::{Fx64, Rounding};
+    /// let _ = Fx64::<16>::ONE.display::<19>(Rounding::Floor);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|raw| <= 2^63 and the scale 10^DIGITS is at most 10^18: the product is below 2^123"
+    )]
+    pub const fn display<const DIGITS: u32>(self, mode: Rounding) -> FxDisplay64<DIGITS> {
+        let () = Self::SCALE_OK;
+        FxDisplay64(shr_round_wide(
+            (self.0 as i128) * (FxDisplay64::<DIGITS>::SCALE as i128),
+            F,
+            mode,
+        ))
+    }
+}
+
+/// A 64-bit binary value rounded to `DIGITS` decimal digits, made by
+/// [`Fx64::display`]. Its `Display` writes the sign, the integer part and
+/// exactly `DIGITS` fractional digits (`-12.34`, `0.05`, `7` for
+/// `DIGITS = 0`); a value that rounds to zero is written without a sign.
+/// Every formatter flag is ignored: width, fill, precision and `+`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FxDisplay64<const DIGITS: u32>(i128);
+
+impl<const DIGITS: u32> FxDisplay64<DIGITS> {
+    const SCALE: u64 = {
+        assert!(
+            DIGITS <= 18,
+            "FxDisplay64<DIGITS>: DIGITS must be at most 18"
+        );
+        10u64.pow(DIGITS)
+    };
+
+    /// The division by the scale, prepared when the program is compiled.
+    const BY: Reciprocal = Reciprocal::exact(Self::SCALE);
+
+    /// The rounded value in units of `10^-DIGITS`: at most
+    /// `2^63 * 10^DIGITS` in magnitude.
+    pub const fn scaled(self) -> i128 {
+        self.0
+    }
+}
+
+impl<const DIGITS: u32> core::fmt::Display for FxDisplay64<DIGITS> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The integer part is at most 2^63, the magnitude of the lowest raw
+        // value: it is written from the low half of the quotient.
+        let (int, frac) = Self::BY.div_rem_wide(self.0.unsigned_abs());
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the quotient is at most 2^63: |scaled| <= 2^63 * 10^DIGITS"
+        )]
+        let int = int as u64;
+        let sign = if self.0 < 0 { "-" } else { "" };
+        if DIGITS == 0 {
+            write!(f, "{sign}{int}")
+        } else {
+            write!(f, "{sign}{int}.{frac:0width$}", width = DIGITS as usize)
+        }
     }
 }
 
@@ -1361,6 +1451,164 @@ mod tests {
                 Fx64::<62>::MIN.checked_to_dec::<18>(mode),
                 Some(Dec64::from_raw(-2_000_000_000_000_000_000))
             );
+        }
+    }
+    #[test]
+    fn display_rounds_once() {
+        extern crate std;
+        use std::string::ToString;
+        // Halves into whole numbers are ties. Columns as MODES.
+        for (raw, want) in [
+            (1, ["0", "1", "0", "1", "0", "1"]),
+            (-1, ["-1", "0", "0", "-1", "0", "0"]),
+            (3, ["1", "2", "1", "2", "2", "2"]),
+            (-3, ["-2", "-1", "-1", "-2", "-2", "-1"]),
+            (4, ["2"; 6]),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let got = Fx64::<1>::from_raw(raw).display::<0>(mode).to_string();
+                assert_eq!(got, want, "{raw} {mode:?}");
+            }
+        }
+        // 2^32 / 3 steps of 2^-32: 0.33333333325572311878..., and its
+        // opposite, with twelve digits.
+        for (raw, want) in [
+            (
+                1_431_655_765,
+                [
+                    "0.333333333255",
+                    "0.333333333256",
+                    "0.333333333255",
+                    "0.333333333256",
+                    "0.333333333256",
+                    "0.333333333256",
+                ],
+            ),
+            (
+                -1_431_655_765,
+                [
+                    "-0.333333333256",
+                    "-0.333333333255",
+                    "-0.333333333255",
+                    "-0.333333333256",
+                    "-0.333333333256",
+                    "-0.333333333256",
+                ],
+            ),
+        ] {
+            for (mode, want) in MODES.into_iter().zip(want) {
+                let got = Fx64::<32>::from_raw(raw).display::<12>(mode).to_string();
+                assert_eq!(got, want, "{mode:?}");
+            }
+        }
+        // 5 / 2^32 = 0.00000000116: the sign survives only if a digit does.
+        for (mode, want) in MODES.into_iter().zip([
+            "-0.00000001",
+            "0.00000000",
+            "0.00000000",
+            "0.00000000",
+            "0.00000000",
+            "0.00000000",
+        ]) {
+            let got = Fx64::<32>::from_raw(-5).display::<8>(mode).to_string();
+            assert_eq!(got, want, "{mode:?}");
+        }
+        for mode in MODES {
+            // Exact when DIGITS >= F: 2^-F has F decimal digits.
+            assert_eq!(
+                Fx64::<3>::from_raw(-5).display::<5>(mode).to_string(),
+                "-0.62500"
+            );
+            assert_eq!(
+                Fx64::<18>::from_raw(1).display::<18>(mode).to_string(),
+                "0.000003814697265625"
+            );
+            assert_eq!(Fx64::<0>::from_raw(-7).display::<0>(mode).to_string(), "-7");
+            assert_eq!(
+                Fx64::<0>::from_raw(7).display::<2>(mode).to_string(),
+                "7.00"
+            );
+            assert_eq!(Fx64::<32>::ZERO.display::<3>(mode).to_string(), "0.000");
+            // The ends of the widest range, with the most digits: no
+            // failure, where `checked_to_dec` has no result.
+            assert_eq!(
+                Fx64::<0>::MIN.display::<18>(mode).to_string(),
+                "-9223372036854775808.000000000000000000"
+            );
+            assert_eq!(
+                Fx64::<0>::MAX.display::<18>(mode).to_string(),
+                "9223372036854775807.000000000000000000"
+            );
+            assert_eq!(
+                Fx64::<0>::MIN.display::<0>(mode).to_string(),
+                "-9223372036854775808"
+            );
+            assert_eq!(
+                Fx64::<62>::MIN.display::<18>(mode).to_string(),
+                "-2.000000000000000000"
+            );
+            assert_eq!(
+                Fx64::<0>::MIN.display::<18>(mode).scaled(),
+                -9_223_372_036_854_775_808_000_000_000_000_000_000
+            );
+            // Formatter flags are ignored.
+            let d = Fx64::<32>::ONE.display::<2>(mode);
+            assert_eq!(
+                std::format!("{d:>9}|{d:+}|{d:.5}|{d:07}"),
+                "1.00|1.00|1.00|1.00"
+            );
+        }
+        // MAX of Q2.62 is 2 - 2^-62 = 1.99999999999999999978...: the carry
+        // reaches the integer part.
+        let max = Fx64::<62>::MAX;
+        assert_eq!(max.display::<18>(Floor).to_string(), "1.999999999999999999");
+        assert_eq!(max.display::<18>(Ceil).to_string(), "2.000000000000000000");
+        assert_eq!(
+            max.display::<18>(NearestTiesEven).to_string(),
+            "2.000000000000000000"
+        );
+        assert_eq!(max.display::<17>(Trunc).to_string(), "1.99999999999999999");
+        // Leading zeros of the fraction are kept: 1 / 1024 = 0.0009765625.
+        let small = Fx64::<10>::from_raw(1);
+        assert_eq!(small.display::<9>(Floor).to_string(), "0.000976562");
+        assert_eq!(small.display::<9>(Ceil).to_string(), "0.000976563");
+        assert_eq!(
+            small.display::<9>(NearestTiesEven).to_string(),
+            "0.000976562"
+        );
+        assert_eq!(
+            small.display::<9>(NearestTiesAway).to_string(),
+            "0.000976563"
+        );
+        assert_eq!(small.display::<9>(NearestTiesUp).to_string(), "0.000976563");
+        assert_eq!(small.display::<3>(NearestTiesEven).to_string(), "0.001");
+    }
+
+    /// A value that fits 32 bits is written as `Fx32::display` writes it.
+    #[test]
+    fn display_is_the_32_bit_text() {
+        extern crate std;
+        use std::string::ToString;
+        for raw in [0, 1, -1, 5, -5, 21_845, -21_845, 65_535, i32::MAX, i32::MIN] {
+            for mode in MODES {
+                let narrow = crate::Fx32::<16>::from_raw(raw);
+                assert_eq!(
+                    narrow.to_fx64().display::<4>(mode).to_string(),
+                    narrow.display::<4>(mode).to_string(),
+                    "{raw} {mode:?}"
+                );
+                let narrow = crate::Fx32::<30>::from_raw(raw);
+                assert_eq!(
+                    narrow.to_fx64().display::<9>(mode).to_string(),
+                    narrow.display::<9>(mode).to_string(),
+                    "{raw} {mode:?}"
+                );
+                assert_eq!(
+                    i128::from(narrow.display::<0>(mode).scaled()),
+                    narrow.to_fx64().display::<0>(mode).scaled(),
+                    "{raw} {mode:?}"
+                );
+            }
         }
     }
 

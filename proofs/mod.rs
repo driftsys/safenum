@@ -2644,6 +2644,29 @@ fn scale_fraction_exact() {
     assert!(carry == (exact / 1000) as u128 && quarters == class(exact % 1000));
 }
 
+/// The decimal value shown for a 64-bit binary one. Every `i64`: no panic
+/// at the largest scaling (eighteen digits) with the largest shift and with
+/// none, and the exact value where no bit is dropped. 16-bit raw values:
+/// the rounding the mode defines. (The value on a full 64-bit operand with a
+/// shift that drops bits is tested, not proved.)
+#[kani::proof]
+fn fx64_display_bound() {
+    let raw: i64 = kani::any();
+    let mode = any_mode();
+    // Whole numbers with eighteen digits: the widest value held.
+    let shown = Fx64::<0>::from_raw(raw).display::<18>(mode).scaled();
+    assert!(shown == (raw as i128) * 1_000_000_000_000_000_000);
+    // No digit asked for: the rounding of `round_to_int`, never a panic.
+    let shown = Fx64::<62>::from_raw(raw).display::<0>(mode).scaled();
+    assert!(shown == Fx64::<62>::from_raw(raw).round_to_int(mode) as i128);
+    let small = kani::any::<i16>() as i64;
+    let shown = Fx64::<5>::from_raw(small).display::<2>(mode).scaled();
+    assert!(is_rounded_wide(small as i128 * 100, 32, mode, shown));
+    // Five fractional bits fit in five digits: exact.
+    let shown = Fx64::<5>::from_raw(small).display::<5>(mode).scaled();
+    assert!(shown * 32 == small as i128 * 100_000);
+}
+
 /// Parsing a `Dec64` never panics and never reads out of bounds, for every
 /// text of up to four bytes, and reads what `Dec32` reads.
 #[kani::proof]

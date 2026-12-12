@@ -40,7 +40,8 @@ fx64_sin                    9     1083     1129
 fx64_cos                   11     1071     1125
 fx64_atan2                 11     1345     1956
 fx64_lerp                  10       47       56
-fx64_interp                11      407      432
+fx64_interp                 9      407      432
+fx64_display               11       39       44
 fx64_exp                   11      944      993
 fx64_exp2                  11      833      863
 fx64_exp10                 13      956     1000
