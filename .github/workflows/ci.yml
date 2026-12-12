@@ -317,11 +317,13 @@ jobs:
       - name: mutants of the changed lines
         run: just mutants-diff ${{ github.base_ref }} ${{ matrix.shard }} 4
 
-  # main (when code or documentation changed) and a manual run test every mutant. There are about 1700 of
-  # them, each a build and a run of the tests: several hours on one runner,
-  # so the list is cut into twelve parts tested side by side.
+  # main (when code or documentation changed) and a manual run test every mutant. There are about 3500 of
+  # them, each a build and a run of the tests (four minutes and a half when the
+  # tests pass, four at a time): about 65 hours on one runner, so the list is
+  # cut into 48 parts tested side by side, of about 75 mutants and 85 minutes
+  # each.
   mutants-full:
-    name: mutation testing (${{ matrix.shard }}/12)
+    name: mutation testing (${{ matrix.shard }}/48)
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.mutants != 'false' }}
     runs-on: ubuntu-latest
@@ -329,7 +331,56 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+        ]
     steps:
       - uses: actions/checkout@v4
       - name: install the pinned toolchain
@@ -339,4 +390,4 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
       - name: one part of every mutant
-        run: just mutants-shard ${{ matrix.shard }} 12
+        run: just mutants-shard ${{ matrix.shard }} 48
