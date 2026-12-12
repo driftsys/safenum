@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 186d774ca2b3415e23ee3017b0bedeea8c53e392405479dc957e8079e7643479 # shrinks to (r, n) = (-2, 31), m = Floor
+cc 406beff110cab32b47b05a305f4eda780115dcf4aba8884d54c50cb2781c04e5 # shrinks to (r, e) = (9223372036854775807, -4611686018427387904), m = Floor
+cc ae3f12223c4a7a30ec69c1537b5c93455db70c8fc0fa4b715b1fd7d727805680 # shrinks to (r, n) = (144116603988798441, -1), m = Floor

@@ -50,11 +50,12 @@ optimisation, which would remove paths that an ordinary build keeps. A last
 build adds a deliberate panic and must fail, which shows that the check can
 still fail.
 
-`checks/no-fmt/check.sh` is a second check of the compiled code, for one claim:
-`checked_text` writes decimal text without `core::fmt`. It builds a program that
-calls only that function, for the same target and at both optimisation levels,
-and searches its symbols for the formatting machinery; the same search on a
-program that calls `Display` must find it.
+`just no-fmt` (the script `checks/no-fmt/check.sh`, part of `just build` and run
+in CI) is a second check of the compiled code, for one claim: `checked_text`
+writes decimal text without `core::fmt`. It builds a program that calls only
+that function, for the same target and at both optimisation levels, and searches
+its symbols for the formatting machinery; the same search on a program that
+calls `Display` must find it.
 
 What it does not cover: a build with overflow checks or debug assertions turned
 on, where the compiler adds its own tests to every addition; other targets and
@@ -94,7 +95,12 @@ Proved for all inputs:
   of each mode on small operands; the absence of panic of the binary root and of
   the mixed-format binary product for every 64-bit value. Their exponentials and
   logarithms: the exact points; the absence of panic of both kernels and of the
-  logarithms as a whole.
+  logarithms as a whole. Their sine, cosine and arctangent: the fixed cases; the
+  absence of panic of the reduction for every argument, and of the kernels on
+  arguments of 8 significant bits. Their interpolation: the kernel against the
+  definition of each mode on 8-bit ends; the absence of panic of the binary
+  `checked_lerp` for every 64-bit input, and of a table lookup for every table
+  of up to four 8-bit entries.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -164,22 +170,35 @@ Not proved, tested only:
   nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
   bound is derived in the text; the tests recompute every constant, assert the
   measured error against the derived bound, and check results against a 256-bit
-  reference. The same holds for the exponentials and logarithms of the 64-bit
-  types, whose kernels chain forty to fifty 64-bit products; the rounding of a
-  64-bit exponential is proved free of panic for an integer argument only.
+  reference. The same holds for the exponentials, the logarithms, the sine, the
+  cosine and the arctangent of the 64-bit types, whose kernels chain forty to
+  fifty 64-bit products; the rounding of a 64-bit exponential is proved free of
+  panic for an integer argument only, and the trigonometric functions as a whole
+  for small arguments only. And for the powers of the 64-bit types on both
+  paths: the exact one ends in a 128-bit division, and the approximate one
+  chains the logarithm, the exponent and that same rounding. Their fixed cases,
+  the square on 8-bit values, and the absence of panic of the logarithm (at two
+  scales) and of the exponent are proved.
 
 ## Other targets
 
 The tests run on the machine that builds them: 64 bits, little-endian. The
 library is meant for 32-bit processors of either byte order, so CI also runs the
-whole test suite, unchanged, on two other targets.
+whole test suite, unchanged, on three other targets.
 
-| Target                                 | How it runs                 | What it would catch                                                                     |
-| -------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------- |
-| `i686-unknown-linux-gnu` (32 bits)     | natively (`just test-32`)   | a `usize` assumed to be 64 bits; a 64-bit operation done by a different library routine |
-| `s390x-unknown-linux-gnu` (big-endian) | under qemu (`just test-be`) | an assumption on the order of bytes                                                     |
+| Target                                                         | How it runs                  | What it would catch                                                                              |
+| -------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `i686-unknown-linux-gnu` (32 bits)                             | natively (`just test-32`)    | a `usize` assumed to be 64 bits; a 64-bit operation done by a different library routine          |
+| `s390x-unknown-linux-gnu` (big-endian)                         | under qemu (`just test-be`)  | an assumption on the order of bytes                                                              |
+| `armv7-unknown-linux-gnueabi` (ARMv7, software floating point) | under qemu (`just test-arm`) | code generated wrongly, or a run-time routine that differs, on the instruction set of the target |
 
-The library forbids `unsafe` and never reads the bytes of a value, so neither is
+The ARM run uses the Linux flavour of the target, because the test harness needs
+an operating system: the instruction set and the software arithmetic routines
+are those of the bare-metal build, the start-up code and the memory layout are
+not. It is built with optimisation, as the released library is, with overflow
+checks and debug assertions kept.
+
+The library forbids `unsafe` and never reads the bytes of a value, so none is
 expected to fail; the runs turn that expectation into a check. An interpreter
 such as Miri was not retained for this: it executes the tests about a hundred
 times slower, which leaves a fraction of the suite, and its own purpose,
@@ -197,11 +216,11 @@ runs is either covered or recorded with its reason.
 Every line recorded today is of one kind: the fallback of a guard that replaced
 a possible panic.
 
-| Text of the line                                                         | What it is                                                                                                           |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `return 0;`, `return ZERO;`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
-| `None => 0,`, `None => None,`, `None => Self(0),`                        | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
-| `}` in `src/filter.rs`                                                   | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
+| Text of the line                                                                                       | What it is                                                                                                           |
+| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
+| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`                                | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
+| `}` in `src/filter.rs`                                                                                 | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
 
 These branches exist so that the compiled code holds no panic
 ([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test

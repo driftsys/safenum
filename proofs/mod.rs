@@ -5,23 +5,31 @@
 //! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
+use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+
 use crate::atan::angle;
+use crate::atan64;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
     div_round_wide_run_mul, interp_round, isqrt_rem, sat_i32, shr_round,
 };
+use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
-    div_round_wide, fit_i64, isqrt_rem_wide, round_magnitude_wide, sat_i64, shr_round_wide,
+    div_round_wide, fit_i64, interp_round_run, isqrt_rem_wide, round_magnitude_wide, sat_i64,
+    shr_round_wide,
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
+use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
-use crate::signal::padding;
+use crate::pow64;
+use crate::text::field;
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
+use crate::trig64;
 use crate::wide::U128;
 use crate::{
     Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
@@ -300,9 +308,8 @@ fn fx24_mul_total() {
 }
 
 /// Fx32<24> divide, every pair of i32 operands: no panic, and `None` on a
-/// zero divisor. The value of the quotient is checked by the tests only: a
-/// symbolic 64-bit division against a symbolic multiplier is out of reach
-/// of the solver, even on 16-bit operands.
+/// zero divisor. The value of the quotient is the subject of
+/// `fx24_div_value`.
 #[kani::proof]
 fn fx24_div_total() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
@@ -493,6 +500,278 @@ fn div_round_spec_8() {
         // On a tie the result is the upper one: the error is never +d/2.
         Rounding::NearestTiesUp => assert!(-d <= 2 * err && 2 * err < d),
     }
+}
+
+/// The definition of each rounding mode, for a result `v` and the exact
+/// value `tq + srem / d` with `d > 0`: `tq` is the quotient truncated
+/// towards zero and `srem`, of the sign of the value and below `d` in
+/// magnitude, the remainder. `err` is `(exact - v) * d`, as `n - v * d` in
+/// `div_round_spec_8`; `v` is at most one from `tq`, so no product is needed.
+fn assert_rounded(v: i128, tq: i128, srem: i128, d: i128, mode: Rounding) {
+    let step = tq - v;
+    assert!(-1 <= step && step <= 1);
+    let err = match step {
+        -1 => srem - d,
+        0 => srem,
+        _ => srem + d,
+    };
+    let negative = srem < 0;
+    match mode {
+        Rounding::Floor => assert!(0 <= err && err < d),
+        Rounding::Ceil => assert!(-d < err && err <= 0),
+        Rounding::Trunc => {
+            assert!(-d < err && err < d);
+            assert!(err == 0 || (err < 0) == negative);
+        }
+        Rounding::NearestTiesAway => {
+            assert!(-d <= 2 * err && 2 * err <= d);
+            // On a tie the result is the one further from zero.
+            if 2 * err == d {
+                assert!(negative);
+            }
+            if 2 * err == -d {
+                assert!(!negative);
+            }
+        }
+        Rounding::NearestTiesEven => {
+            assert!(-d <= 2 * err && 2 * err <= d);
+            if 2 * err == d || 2 * err == -d {
+                assert!(v % 2 == 0);
+            }
+        }
+        // On a tie the result is the upper one: the error is never +d/2.
+        Rounding::NearestTiesUp => assert!(-d <= 2 * err && 2 * err < d),
+    }
+}
+
+/// The quotient and the remainder that the models of the division below
+/// last gave. Atomics, as the crate forbids `unsafe`; the harnesses are
+/// single-threaded.
+static QUOT_I64: AtomicI64 = AtomicI64::new(0);
+static REM_I64: AtomicI64 = AtomicI64::new(0);
+static QUOT_U64: AtomicU64 = AtomicU64::new(0);
+static REM_U64: AtomicU64 = AtomicU64::new(0);
+
+/// A model of `i64::checked_div` by a positive divisor: any `t` that the
+/// truncated quotient `n / d` can be. Only what the rounding relies on is
+/// kept: `t = n` for `d = 1`, and `|t| <= 2^62` for `d >= 2`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_div_model(n: i64, d: i64) -> Option<i64> {
+    assert!(d > 0);
+    let t: i64 = kani::any();
+    kani::assume(if d == 1 {
+        t == n
+    } else {
+        -(1i64 << 62) <= t && t <= 1i64 << 62
+    });
+    QUOT_I64.store(t, Ordering::Relaxed);
+    Some(t)
+}
+
+/// A model of `i64::checked_rem` by a positive divisor: any `rem` that
+/// `n % d` can be, below `d` in magnitude and of the sign of `n`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_rem_model(n: i64, d: i64) -> Option<i64> {
+    assert!(d > 0);
+    let rem: i64 = kani::any();
+    kani::assume(-d < rem && rem < d);
+    kani::assume(rem == 0 || (rem < 0) == (n < 0));
+    REM_I64.store(rem, Ordering::Relaxed);
+    Some(rem)
+}
+
+/// A model of `u64::checked_div` on the magnitudes of two i64, the divisor
+/// not zero: any `q` that `un / ud` can be, at most `2^63`, `un` itself for
+/// `ud = 1` and at most `2^62` for `ud >= 2`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_div_u_model(un: u64, ud: u64) -> Option<u64> {
+    assert!(ud >= 1 && ud <= 1 << 63 && un <= 1 << 63);
+    let q: u64 = kani::any();
+    kani::assume(if ud == 1 { q == un } else { q <= 1 << 62 });
+    QUOT_U64.store(q, Ordering::Relaxed);
+    Some(q)
+}
+
+/// A model of `u64::checked_rem`: any `r` below the divisor, zero for a
+/// zero dividend.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn checked_rem_u_model(un: u64, ud: u64) -> Option<u64> {
+    assert!(ud >= 1);
+    let r: u64 = kani::any();
+    kani::assume(r < ud && r <= un);
+    REM_U64.store(r, Ordering::Relaxed);
+    Some(r)
+}
+
+/// `div_round` meets the definition of each rounding mode on top of the
+/// division of the language, for every i64 dividend, every non-zero i64
+/// divisor and every quotient and remainder that division can give. The
+/// division is replaced by a model that answers any pair within what the
+/// language guarantees: `n = t * d + rem` with `|rem| < |d|` and `rem` of
+/// the sign of `n`, of which the rounding uses the bounds stated on the
+/// models. The harness then checks the result against the pair. `None`
+/// exactly for the one quotient that leaves an i64, `2^63`.
+#[kani::proof]
+#[kani::stub(i64::checked_div, checked_div_model)]
+#[kani::stub(i64::checked_rem, checked_rem_model)]
+#[kani::stub(u64::checked_div, checked_div_u_model)]
+#[kani::stub(u64::checked_rem, checked_rem_u_model)]
+fn div_round_rounding() {
+    let (n, d): (i64, i64) = (kani::any(), kani::any());
+    kani::assume(d != 0);
+    let mode = any_mode();
+    let got = div_round(n, d, mode);
+    if d > 0 {
+        let (t, rem) = (
+            QUOT_I64.load(Ordering::Relaxed),
+            REM_I64.load(Ordering::Relaxed),
+        );
+        match got {
+            Some(v) => assert_rounded(v as i128, t as i128, rem as i128, d as i128, mode),
+            None => assert!(false),
+        }
+    } else {
+        // The magnitudes are divided; the quotient has the sign of -n.
+        let (q, r) = (
+            QUOT_U64.load(Ordering::Relaxed),
+            REM_U64.load(Ordering::Relaxed),
+        );
+        let (tq, srem) = if n > 0 {
+            (-(q as i128), -(r as i128))
+        } else {
+            (q as i128, r as i128)
+        };
+        match got {
+            Some(v) => assert_rounded(v as i128, tq, srem, d.unsigned_abs() as i128, mode),
+            None => assert!(n < 0 && q == 1 << 63 && r == 0),
+        }
+    }
+}
+
+/// What the model of `div_round` below was last called with, the quotient
+/// it gave, and the number of calls. Atomics, as the crate forbids `unsafe`;
+/// the harnesses are single-threaded.
+static DIV_NUM: AtomicI64 = AtomicI64::new(0);
+static DIV_DEN: AtomicI64 = AtomicI64::new(0);
+static DIV_MODE: AtomicU8 = AtomicU8::new(0);
+static DIV_QUOTIENT: AtomicI64 = AtomicI64::new(0);
+static DIV_CALLS: AtomicU8 = AtomicU8::new(0);
+
+/// Record a call of a model and give its quotient: any i64.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_record(num: i64, den: i64, mode: Rounding) -> i64 {
+    let v: i64 = kani::any();
+    DIV_NUM.store(num, Ordering::Relaxed);
+    DIV_DEN.store(den, Ordering::Relaxed);
+    DIV_MODE.store(mode as u8, Ordering::Relaxed);
+    DIV_QUOTIENT.store(v, Ordering::Relaxed);
+    DIV_CALLS.store(DIV_CALLS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
+    v
+}
+
+/// A model of `div_round` for the harnesses that state which division an
+/// operation performs: `None` where `div_round` is, otherwise any i64, with
+/// the call recorded. A harness that holds for every quotient this can give
+/// holds for the one `div_round` gives, whose value is the subject of
+/// `div_round_rounding`.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_round_model(num: i64, den: i64, mode: Rounding) -> Option<i64> {
+    if den == 0 || (num == i64::MIN && den == -1) {
+        return None;
+    }
+    Some(div_record(num, den, mode))
+}
+
+/// The same for `div_round_pos`, whose divisor is positive.
+#[allow(dead_code, reason = "reached through `kani::stub` only")]
+fn div_round_pos_model(n: i64, d: i64, mode: Rounding) -> i64 {
+    assert!(d > 0);
+    div_record(n, d, mode)
+}
+
+/// The one call recorded since `calls` calls: dividend, divisor, mode and
+/// the quotient given. Fails if the models were not called exactly once
+/// more.
+fn div_call(calls: u8, mode: Rounding) -> (i64, i64, i64) {
+    assert!(DIV_CALLS.load(Ordering::Relaxed) == calls + 1);
+    assert!(DIV_MODE.load(Ordering::Relaxed) == mode as u8);
+    (
+        DIV_NUM.load(Ordering::Relaxed),
+        DIV_DEN.load(Ordering::Relaxed),
+        DIV_QUOTIENT.load(Ordering::Relaxed),
+    )
+}
+
+/// `Some(v)` for a `v` inside an i32.
+fn fit_i32(v: i64) -> Option<i64> {
+    if i32::MIN as i64 <= v && v <= i32::MAX as i64 {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// The quotient of two Fx32<24>, every pair of i32 operands and every mode:
+/// one call of `div_round`, on the dividend scaled by `2^24`, exactly, and
+/// the divisor, in the mode asked; the result is its quotient, `None` in
+/// the checked form exactly when that leaves an i32, the nearest bound in
+/// the saturating form. With `div_round_rounding`, this
+/// is the exact quotient rounded per mode.
+#[kani::proof]
+#[kani::stub(div_round, div_round_model)]
+fn fx24_div_value() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(b != 0);
+    let mode = any_mode();
+    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
+    let saturating: bool = kani::any();
+    let got = if saturating {
+        x.saturating_div(y, mode)
+    } else {
+        x.checked_div(y, mode)
+    };
+    // |a| * 2^24 <= 2^55: the model is called once, and gives a quotient.
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == (a as i64) << 24 && d == b as i64);
+    let want = if saturating {
+        Some(sat_i32(v) as i64)
+    } else {
+        fit_i32(v)
+    };
+    assert!(got.map(|q| q.raw() as i64) == want);
+}
+
+/// The same for two Dec32<2>: the dividend scaled by `10^2`.
+#[kani::proof]
+#[kani::stub(div_round, div_round_model)]
+fn dec2_div_value() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(b != 0);
+    let mode = any_mode();
+    let got = Dec32::<2>::from_raw(a).checked_div(Dec32::<2>::from_raw(b), mode);
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == a as i64 * 100 && d == b as i64);
+    assert!(got.map(|q| q.raw() as i64) == fit_i32(v));
+}
+
+/// The reciprocal, every non-zero i32 raw value and every mode: one call of
+/// `div_round`, on the square of the scale (`2^48` for Fx32<24>, `10^4` for
+/// Dec32<2>) and the raw value; `None` exactly when its quotient leaves an
+/// i32.
+#[kani::proof]
+#[kani::stub(div_round, div_round_model)]
+fn recip_value() {
+    let raw: i32 = kani::any();
+    kani::assume(raw != 0);
+    let mode = any_mode();
+    let got = Fx32::<24>::from_raw(raw).checked_recip(mode);
+    let (n, d, v) = div_call(0, mode);
+    assert!(n == 1i64 << 48 && d == raw as i64);
+    assert!(got.map(|r| r.raw() as i64) == fit_i32(v));
+    let got = Dec32::<2>::from_raw(raw).checked_recip(mode);
+    let (n, d, v) = div_call(1, mode);
+    assert!(n == 10_000 && d == raw as i64);
+    assert!(got.map(|r| r.raw() as i64) == fit_i32(v));
 }
 
 /// The shift-based kernel is `div_round` by a power of two, for every i64
@@ -759,8 +1038,9 @@ fn fx_saturating_div_clamps() {
 }
 
 /// Dec32 division across formats, every pair of i32 operands: no panic on
-/// either scaling path, and `None` on a zero divisor. As for the binary
-/// quotient, the value is checked by the tests only.
+/// either scaling path, and `None` on a zero divisor. The value is the
+/// subject of `dec2_div_value` in the working format, and checked by the
+/// tests only in the others.
 #[kani::proof]
 fn dec_div_to_total() {
     let (a, b): (i32, i32) = (kani::any(), kani::any());
@@ -818,6 +1098,83 @@ fn dec_mul_to_0_0_2_exact() {
         Some(p) => assert!(p.raw() as i64 == wide),
         None => assert!(wide > i32::MAX as i64 || wide < i32::MIN as i64),
     }
+}
+
+/// Where a number goes in a field, every length, width, zero flag and
+/// alignment: no overflow; the fill, the zeros and the number make the
+/// width, or nothing is added to a number that is already as long. The
+/// zero flag puts everything between the sign and the digits and overrides
+/// the alignment; otherwise the fill is after the number on the left,
+/// before it on the right and when no alignment is asked, and split with
+/// the odd unit after the number in the centre.
+#[kani::proof]
+fn display_field_total() {
+    use core::fmt::Alignment::{Center, Left, Right};
+    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
+    let zero: bool = kani::any();
+    let align = match kani::any::<u8>() % 4 {
+        0 => None,
+        1 => Some(Left),
+        2 => Some(Center),
+        _ => Some(Right),
+    };
+    let (before, zeros, after) = field(len, width, zero, align);
+    let wanted = match width {
+        Some(width) if width > len => width,
+        _ => len,
+    };
+    let total = before as u128 + zeros as u128 + len as u128 + after as u128;
+    assert!(total == wanted as u128);
+    if zero {
+        assert!(before == 0 && after == 0);
+    } else {
+        assert!(zeros == 0);
+        match align {
+            Some(Left) => assert!(before == 0),
+            Some(Center) => assert!(before <= after && after - before <= 1),
+            Some(Right) | None => assert!(after == 0),
+        }
+    }
+}
+
+/// The number of decimal digits, every `u64`: between 1 and 20, and the
+/// value lies between the two powers of ten that the count names.
+#[kani::proof]
+#[kani::unwind(21)]
+fn decimal_len_total() {
+    let x: u64 = kani::any();
+    let len = decimal_len_64(x);
+    assert!(1 <= len && len <= 20);
+    // 10^len > x, read without overflow at len = 20.
+    match 10u64.checked_pow(len as u32) {
+        Some(above) => assert!(x < above),
+        None => assert!(len == 20),
+    }
+    assert!(len == 1 || x >= 10u64.pow(len as u32 - 1));
+}
+
+/// The name that `Debug` writes before a value, every `u64` parameter: no
+/// panic and no write outside the buffer; the text is the name, `<`, the
+/// decimal digits of the parameter and `>`, and nothing else. (The bytes
+/// are read before `core::str::from_utf8` checks them: they are ASCII.)
+#[kani::proof]
+#[kani::unwind(21)]
+fn type_name_total() {
+    let param: u64 = kani::any();
+    let name = TypeName::new("Fx32", &[param]);
+    let text = name.as_bytes();
+    let mut digits = 1;
+    let mut rest = param;
+    while rest >= 10 {
+        rest /= 10;
+        digits += 1;
+    }
+    assert!(text.len() == 6 + digits);
+    assert!(text[0] == b'F' && text[3] == b'2' && text[4] == b'<');
+    assert!(text[text.len() - 1] == b'>');
+    // The last digit, and the first one, which is never a zero padding.
+    assert!(text[text.len() - 2] == b'0' + (param % 10) as u8);
+    assert!(text[5] == b'0' + rest as u8);
 }
 
 /// Parsing never panics and never reads out of bounds, for every text of
@@ -1050,8 +1407,7 @@ fn interp_total() {
 /// Dec32<2> every non-zero value has a reciprocal that fits), and a result
 /// has the sign of its input or is zero. The same holds without the range
 /// statement at the largest scales, Fx32<30> and Dec32<9>, where the
-/// numerator is 2^60 and 10^18. As for the other divisions by a run-time
-/// value, the value of the quotient is checked by the tests only.
+/// numerator is 2^60 and 10^18. The value is the subject of `recip_value`.
 #[kani::proof]
 fn recip_total() {
     let raw: i32 = kani::any();
@@ -1275,6 +1631,8 @@ fn exp_total() {
     let mut i = 0;
     while i < 6 {
         let one = if i < 3 { 1 << 24 } else { 100 };
+        // What the model of the exponentials allows.
+        assert!(allows::exp(raw, one, mode, results[i]));
         match results[i] {
             Some(r) => {
                 assert!(r >= 0);
@@ -1584,41 +1942,36 @@ fn signal_decode_exact() {
     }
 }
 
-/// The fill around the word of a signal in a field, every length, width
-/// and alignment: no overflow; the fill and the text make the width, or
-/// nothing is added to a text that is already as long; the fill is after
-/// the text on the left, before it on the right and when no alignment is
-/// asked, and split with the odd unit after the text in the centre.
-#[kani::proof]
-fn signal_padding_total() {
-    use core::fmt::Alignment::{Center, Left, Right};
-    let (len, width): (usize, Option<usize>) = (kani::any(), kani::any());
-    let align = match kani::any::<u8>() % 4 {
-        0 => None,
-        1 => Some(Left),
-        2 => Some(Center),
-        _ => Some(Right),
-    };
-    let (before, after) = padding(len, width, align);
-    let field = match width {
-        Some(width) if width > len => width,
-        _ => len,
-    };
-    assert!(before as u128 + len as u128 + after as u128 == field as u128);
-    match align {
-        Some(Left) => assert!(before == 0),
-        Some(Center) => assert!(before <= after && after - before <= 1),
-        Some(Right) | None => assert!(after == 0),
-    }
-}
-
 /// Encoding a signal, every value with every coding: no panic, and a
-/// quotient below 2^32 in magnitude. Its value is checked by the tests
-/// and, on small domains, by the two harnesses that follow.
+/// quotient below 2^32 in magnitude. Its value is the subject of
+/// `signal_encode_value`.
 #[kani::proof]
 fn signal_encode_total() {
     let raw = any_linear::<2>().encode(Dec32::from_raw(kani::any()), any_mode());
     assert!(-(1i64 << 32) < raw && raw < (1i64 << 32));
+}
+
+/// Encoding, every i32 value, every coding of Dec32<2> and every mode: one
+/// call of `div_round_pos`, on `value - offset`, exact in an i64, and the
+/// factor, both with the opposite sign when the factor is negative (the same
+/// quotient, with a positive divisor); the result is its quotient. With
+/// `div_round_rounding` this is the exact quotient rounded per mode.
+#[kani::proof]
+#[kani::stub(div_round_pos, div_round_pos_model)]
+fn signal_encode_value() {
+    let coding = any_linear::<2>();
+    let value: i32 = kani::any();
+    let mode = any_mode();
+    let got = coding.encode(Dec32::from_raw(value), mode);
+    let (n, d, v) = div_call(0, mode);
+    let num = value as i64 - coding.offset().raw() as i64;
+    let factor = coding.factor().raw() as i64;
+    if factor > 0 {
+        assert!(n == num && d == factor);
+    } else {
+        assert!(n == -num && d == -factor);
+    }
+    assert!(got == v);
 }
 
 /// Encoding is the rounded division of `value - offset` by the factor,
@@ -2330,6 +2683,158 @@ fn dec64_parse_total() {
                 _ => unreachable!(),
             }
         }
+    }
+}
+
+/// The 64-bit interpolation kernel on 8-bit ends and weights with a
+/// denominator up to 8: the result is the exact value
+/// `y0 + (y1 - y0) * num / den` rounded per the definition of each mode,
+/// and lies between the ends. (Under the model checker the division of the
+/// product is the plain one; the reciprocal that replaces it is compared
+/// with the division by the unit tests of `src/convert.rs`.)
+#[kani::proof]
+fn wide_interp_round_spec_8() {
+    let (y0, y1) = (kani::any::<i8>() as i64, kani::any::<i8>() as i64);
+    let den = kani::any::<u8>() as u64;
+    let num = kani::any::<u8>() as u64;
+    kani::assume(0 < den && den <= 8 && num <= den);
+    let mode = any_mode();
+    let r = interp_round_run(y0, y1, num, den, mode);
+    let (lo, hi) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+    assert!(lo <= r && r <= hi);
+    // Exact value n / d, compared with r by cross-multiplication.
+    let d = den as i64;
+    let n = y0 * d + (y1 - y0) * num as i64;
+    match mode {
+        Rounding::Floor => assert!(r * d <= n && n < (r + 1) * d),
+        Rounding::Ceil => assert!((r - 1) * d < n && n <= r * d),
+        Rounding::Trunc => {
+            if n >= 0 {
+                assert!(r * d <= n && n < (r + 1) * d);
+            } else {
+                assert!((r - 1) * d < n && n <= r * d);
+            }
+        }
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            let twice = 2 * (n - r * d);
+            assert!(-d <= twice && twice <= d);
+            if twice == d {
+                // The value is r + 1/2 and r was kept: the tie went down.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n < 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => assert!(false),
+                }
+            }
+            if twice == -d {
+                // The value is r - 1/2: the tie went up.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n > 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// The same kernel at the ends of the range, where the slope does not fit
+/// an `i64`: from the smallest value to the largest and back, for every
+/// weight with a denominator up to 8, the result is between the ends and
+/// the weight one gives the far end.
+#[kani::proof]
+fn wide_interp_round_full_slope() {
+    let rising: bool = kani::any();
+    let (y0, y1) = if rising {
+        (i64::MIN, i64::MAX)
+    } else {
+        (i64::MAX, i64::MIN)
+    };
+    let den = kani::any::<u8>() as u64;
+    let num = kani::any::<u8>() as u64;
+    kani::assume(0 < den && den <= 8 && num <= den);
+    let r = interp_round_run(y0, y1, num, den, any_mode());
+    if num == 0 {
+        assert!(r == y0);
+    }
+    if num == den {
+        assert!(r == y1);
+    }
+}
+
+/// Interpolation with a weight in the 64-bit binary type never panics and
+/// stays between its ends, for every pair of `i64` ends and every `i64`
+/// weight: `None` exactly outside `[0, 1]`. `Fx64<32>` with a `Fx64<8>`
+/// weight.
+#[kani::proof]
+fn fx64_lerp_total() {
+    let (a, b, t): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let fx = Fx64::<32>::from_raw(a).checked_lerp(Fx64::from_raw(b), Fx64::<8>::from_raw(t), mode);
+    match fx {
+        Some(r) => assert!(0 <= t && t <= 256 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 256),
+    }
+}
+
+/// The same for the decimal type, `Dec64<4>` with a `Dec64<2>` weight, on
+/// 16-bit ends: the division by the scale is a chain of 64-bit products,
+/// which the solver does not finish on free 64-bit ends. `None` exactly
+/// outside `[0, 1]`, for every `i64` weight.
+#[kani::proof]
+fn dec64_lerp_small() {
+    let (a, b) = (kani::any::<i16>() as i64, kani::any::<i16>() as i64);
+    let t: i64 = kani::any();
+    let mode = any_mode();
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let dec =
+        Dec64::<4>::from_raw(a).checked_lerp(Dec64::from_raw(b), Dec64::<2>::from_raw(t), mode);
+    match dec {
+        Some(r) => assert!(0 <= t && t <= 100 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 100),
+    }
+}
+
+/// Table lookup on the 64-bit types never panics and never reads out of
+/// bounds, for every table of up to four entries with arbitrary 8-bit
+/// contents (sorted or not, lengths equal or not) and every 8-bit abscissa;
+/// a result is the value of an entry at that abscissa, or lies between the
+/// values of two adjacent entries whose points bracket it. The search and
+/// the bounds do not depend on the width of the values; 8 bits keep the
+/// division within the solver's reach.
+#[kani::proof]
+#[kani::unwind(6)]
+fn interp64_total() {
+    let xs: [i8; 4] = kani::any();
+    let ys: [i8; 4] = kani::any();
+    let (nx, ny): (usize, usize) = (kani::any(), kani::any());
+    kani::assume(nx <= 4 && ny <= 4);
+    let x = kani::any::<i8>() as i64;
+    let fx = xs.map(|v| Fx64::<8>::from_raw(v as i64));
+    let fy = ys.map(|v| Fx64::<40>::from_raw(v as i64));
+    let got = Fx64::<8>::from_raw(x).checked_interp(&fx[..nx], &fy[..ny], any_mode());
+    if nx == 0 || nx != ny {
+        assert!(got.is_none());
+    }
+    if let Some(r) = got {
+        let r = r.raw();
+        let mut inside = false;
+        let mut i = 0;
+        while i < ny {
+            if xs[i] as i64 == x && r == ys[i] as i64 {
+                inside = true;
+            }
+            if i + 1 < ny {
+                let (p, q) = (ys[i] as i64, ys[i + 1] as i64);
+                let brackets = xs[i] as i64 <= x && x <= xs[i + 1] as i64;
+                if brackets && ((p <= r && r <= q) || (q <= r && r <= p)) {
+                    inside = true;
+                }
+            }
+            i += 1;
+        }
+        assert!(inside);
     }
 }
 
@@ -3068,6 +3573,143 @@ mod serde_proofs {
         assert!(from_wire_quiet(&wire, false) == Ok(Dec64::<4>::from_raw(narrow as i64)));
     }
 }
+/// The reduction of the 64-bit sine and cosine never panics, for every
+/// 64-bit argument and every 192-bit constant: the rest is at most one
+/// half.
+#[kani::proof]
+fn trig64_reduce_total() {
+    let c: [u64; 3] = kani::any();
+    let (_, _, g) = trig64::reduce(kani::any(), c);
+    assert!(g.hi <= 1 << 63);
+    assert!(g.hi < 1 << 63 || g.lo == 0);
+}
+
+/// The two series of the 64-bit sine and cosine never underflow, for a
+/// squared argument of 8 significant bits at the top of the range (up to
+/// one) or at its bottom: each stays within its leading coefficient, so the
+/// cosine is at most one. The other arguments are tested only: 128
+/// symbolic bits through eight two-limb products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(10)]
+fn trig64_series_total() {
+    let k: u8 = kani::any();
+    let z = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    let cos = trig64::series(z, &trig64::COS_HEAD, &trig64::COS_TAIL, trig64::COS_SHIFT);
+    assert!(cos.hi <= 1 << 62);
+    assert!(cos.hi < 1 << 62 || cos.lo == 0);
+    let sin = trig64::series(z, &trig64::SIN_HEAD, &trig64::SIN_TAIL, trig64::SIN_SHIFT);
+    assert!(sin.hi <= 0x6487ed5110b4611a);
+}
+
+/// At zero the 64-bit sine is zero and the cosine one, in every format and
+/// every mode.
+#[kani::proof]
+fn trig64_zero() {
+    let f: u32 = kani::any();
+    kani::assume(f <= 62);
+    let d: u32 = kani::any();
+    kani::assume(d <= 18);
+    let mode = any_mode();
+    assert!(trig64::fx_sin_cos(0, f, false, mode) == 0);
+    assert!(trig64::fx_sin_cos(0, f, true, mode) == 1 << f);
+    assert!(trig64::dec_sin_cos(0, d, false, mode) == 0);
+    assert!(Some(trig64::dec_sin_cos(0, d, true, mode)) == 10i64.checked_pow(d));
+    assert!(Dec64::<2>::ZERO.cos(mode).raw() == 100);
+    assert!(Fx64::<32>::ZERO.cos(mode).raw() == 1 << 32);
+    assert!(Dec64::<2>::ZERO.sin(mode).raw() == 0);
+    assert!(Fx64::<32>::ZERO.sin(mode).raw() == 0);
+}
+
+/// The 64-bit sine and cosine never panic and stay within one, for every
+/// 8-bit raw argument at the scale one, in binary and in decimal.
+#[kani::proof]
+#[kani::unwind(10)]
+fn trig64_small_total() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    let r = if kani::any() {
+        trig64::fx_sin_cos(raw, 0, cosine, mode)
+    } else {
+        trig64::dec_sin_cos(raw, 0, cosine, mode)
+    };
+    assert!(r >= -1 && r <= 1);
+}
+
+/// The fixed cases of the 64-bit arctangent, in the working formats and
+/// every mode: `None` at the origin, and zero for every point of the
+/// positive `x` axis.
+#[kani::proof]
+fn atan64_fixed_cases() {
+    let mode = any_mode();
+    let x: i64 = kani::any();
+    kani::assume(x > 0);
+    let zero = Fx64::<32>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Fx64::from_raw(x), mode) == Some(zero));
+    let zero = Dec64::<2>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Dec64::from_raw(x), mode) == Some(zero));
+}
+
+/// The arctangent of the first octant never panics, for a quotient of 8
+/// significant bits at the top of the range (every table index, both signs
+/// of the rest) or at its bottom: the angle is at most `pi / 4`, rounded.
+/// The other quotients are tested only: 128 symbolic bits through fourteen
+/// two-limb products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(7)]
+fn atan64_first_octant_total() {
+    let k: u8 = kani::any();
+    let t = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    let a = atan64::first_octant(t);
+    assert!(a.hi <= 0xc90fdaa22168c234);
+}
+
+/// The kernel of the 64-bit arctangent never panics, for every pair of
+/// 4-bit coordinates in every octant, at the scales of the working
+/// formats: the interval is ordered and stays within `pi`.
+#[kani::proof]
+#[kani::unwind(7)]
+fn atan64_interval_small() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
+    // A step is 2^62 units, so the high word of pi steps is pi / 4 times
+    // the scale: 3373259426.2 for 2^32 and 78.5 for 100.
+    let (scale, top) = if kani::any() {
+        (1u64 << 32, 3_373_259_427)
+    } else {
+        (100, 79)
+    };
+    let Some(by) = Reciprocal::of(hi) else {
+        return;
+    };
+    let (low, best, high) = atan64::interval(lo, hi, kani::any(), kani::any(), scale, by);
+    assert!(!best.lt(low) && !high.lt(low));
+    assert!(high.hi < top);
+}
+
 /// What a decimal text written into a buffer must be, for the harnesses
 /// below: `Some` exactly when the buffer holds the text; then the sign first
 /// for a negative value and nowhere else, the point `digits` bytes from the
@@ -3168,4 +3810,403 @@ fn text_bytes_value() {
     assert!(read(write_decimal_32(&mut buf, false, mag as u32, digits)) == mag as u32);
     let mut buf = [0u8; 8];
     assert!(read(write_decimal_64(&mut buf, false, mag as u64, digits)) == mag as u32);
+}
+
+/// The `defmt` feature. A `Format` implementation itself hands its bytes
+/// to the logger of the program, which a proof does not have: these
+/// harnesses cover the step before it, the text a decimal type logs.
+#[cfg(feature = "defmt")]
+mod defmt_proofs {
+    use super::any_mode;
+    use crate::defmt::text;
+    use crate::{Dec32, Dec64, Fx32};
+
+    /// The text of every `Dec32<2>`, in the 12-byte buffer of its `Format`
+    /// implementation: the buffer is long enough and the bytes are a `str`,
+    /// so neither fallback of `text` is taken and the text logged is the one
+    /// `checked_text` wrote. The 21-byte buffer of `Dec64` and `FxDisplay`
+    /// has no such harness: validating 21 bytes as a `str` did not finish.
+    /// `text_bytes_wide_total` proves that 21 bytes suffice and that every
+    /// byte written is a digit, the sign or the point.
+    #[kani::proof]
+    #[kani::unwind(15)]
+    fn defmt_text_total() {
+        let x = Dec32::<2>::from_raw(kani::any());
+        let mut buf = [0u8; 12];
+        let mut copy = [0u8; 12];
+        let len = match x.checked_text(&mut copy) {
+            Some(written) => written.len(),
+            None => 0,
+        };
+        let logged = text(x.checked_text(&mut buf));
+        assert!(len >= 4 && logged.len() == len);
+        assert!(logged.as_bytes().first() != Some(&b'?'));
+    }
+}
+
+/// The quotients satisfy what their models allow: every pair of i32
+/// operands, every mode, in Fx32<24> (checked and saturating) and Dec32<2>.
+#[kani::proof]
+fn model_div_conforms() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Fx32::<24>::from_raw(a), Fx32::<24>::from_raw(b));
+    assert!(allows::div(a, b, x.checked_div(y, mode).map(|q| q.raw())));
+    assert!(allows::saturating_div(
+        a,
+        b,
+        x.saturating_div(y, mode).map(|q| q.raw())
+    ));
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+    assert!(allows::div(a, b, x.checked_div(y, mode).map(|q| q.raw())));
+}
+
+/// The quotients by an integer and the reciprocals satisfy what their
+/// models allow: every i32 operand, every mode, in Fx32<24> and Dec32<2>.
+#[kani::proof]
+fn model_div_int_recip_conform() {
+    let (a, k): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Fx32::<24>::from_raw(a), Dec32::<2>::from_raw(a));
+    assert!(allows::div_int(
+        a,
+        k,
+        x.checked_div_int(k, mode).map(|q| q.raw())
+    ));
+    assert!(allows::div_int(
+        a,
+        k,
+        y.checked_div_int(k, mode).map(|q| q.raw())
+    ));
+    let r = x.checked_recip(mode).map(|q| q.raw());
+    assert!(allows::recip(a, model::fx::recip_is_none(a), r));
+    let r = y.checked_recip(mode).map(|q| q.raw());
+    assert!(allows::recip(a, model::dec::recip_is_none(a), r));
+}
+
+/// The logarithms, the powers and the trigonometric functions satisfy what
+/// their models allow, in Fx32<24> and Dec32<2>. The predicates only bind
+/// fixed cases, so only these are run: an argument that is not positive for
+/// the logarithms; the exponent zero or the base zero for the powers; zero
+/// for the sine and the cosine; a zero ordinate for the arctangent.
+#[kani::proof]
+#[kani::unwind(34)]
+fn model_fixed_cases_conform() {
+    let mode = any_mode();
+    let raw: i32 = kani::any();
+    let (fx, dec) = (Fx32::<24>::from_raw(raw), Dec32::<2>::from_raw(raw));
+    if raw <= 0 {
+        assert!(allows::log(raw, fx.checked_ln(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, fx.checked_log2(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, fx.checked_log10(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_ln(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_log2(mode).map(|r| r.raw())));
+        assert!(allows::log(raw, dec.checked_log10(mode).map(|r| r.raw())));
+    }
+    // The exponent zero, every base; the base zero, every exponent.
+    assert!(allows::powi(
+        raw,
+        0,
+        1 << 24,
+        fx.checked_powi(0, mode).map(|r| r.raw())
+    ));
+    assert!(allows::powi(
+        raw,
+        0,
+        100,
+        dec.checked_powi(0, mode).map(|r| r.raw())
+    ));
+    let (fz, dz) = (Fx32::<24>::ZERO, Dec32::<2>::ZERO);
+    assert!(allows::powi(
+        0,
+        raw,
+        1 << 24,
+        fz.checked_powi(raw, mode).map(|r| r.raw())
+    ));
+    assert!(allows::powi(
+        0,
+        raw,
+        100,
+        dz.checked_powi(raw, mode).map(|r| r.raw())
+    ));
+    assert!(allows::pow(
+        0,
+        raw,
+        1 << 24,
+        fz.checked_pow(fx, mode).map(|r| r.raw())
+    ));
+    assert!(allows::sin(0, fz.sin(mode).raw()) && allows::sin(0, dz.sin(mode).raw()));
+    assert!(allows::cos(0, 1 << 24, fz.cos(mode).raw()));
+    assert!(allows::cos(0, 100, dz.cos(mode).raw()));
+    assert!(allows::atan2(
+        0,
+        raw,
+        fz.checked_atan2(fx, mode).map(|r| r.raw())
+    ));
+    assert!(allows::atan2(
+        0,
+        raw,
+        dz.checked_atan2(dec, mode).map(|r| r.raw())
+    ));
+}
+
+/// The binary quotient satisfies what the model of its value allows: the
+/// definition of each mode and the two consequences the model states, for
+/// every 8-bit raw dividend and every non-zero divisor from -8 to 7 in
+/// Fx32<24>. (So the model is not empty. On full operands it rests on what
+/// its documentation says.)
+#[kani::proof]
+fn model_div_exact_conforms_fx() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    kani::assume(b != 0 && -8 <= b && b < 8);
+    // -128 / -1 is 128, out of the range of Fx32<24>.
+    kani::assume(a != -128);
+    let mode = any_mode();
+    // 127 * 2^24 / 1 < 2^31: every quotient fits.
+    let q = Fx32::<24>::from_raw(a)
+        .checked_div(Fx32::from_raw(b), mode)
+        .unwrap();
+    assert!(allows::div_exact(a, b, 1 << 24, mode, q.raw() as i64));
+}
+
+/// The same for the decimal quotient: every 8-bit raw dividend and non-zero
+/// divisor in Dec32<2>.
+#[kani::proof]
+fn model_div_exact_conforms_dec() {
+    let (a, b) = (kani::any::<i8>() as i32, kani::any::<i8>() as i32);
+    kani::assume(b != 0);
+    let mode = any_mode();
+    let q = Dec32::<2>::from_raw(a)
+        .checked_div(Dec32::from_raw(b), mode)
+        .unwrap();
+    assert!(allows::div_exact(a, b, 100, mode, q.raw() as i64));
+}
+
+/// A caller with the models. A duty cycle, the ratio of a measurement to
+/// its full scale, is at most one and never refused when the measurement is
+/// within the scale. Without the model the solver does not answer in seven
+/// minutes: it has to bound a free 56-bit by 32-bit quotient.
+#[kani::proof]
+#[kani::stub(Fx32::checked_div, model::fx::checked_div_exact)]
+fn model_caller_ratio() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(0 <= a && a <= b && b > 0);
+    let q = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), any_mode());
+    assert!(matches!(q, Some(q) if 0 <= q.raw() && q.raw() <= 1 << 24));
+}
+
+/// A caller that only handles the result: a gain applied when the quotient
+/// exists. With the model that states the sign alone, the proof does not
+/// read the body of the quotient.
+#[kani::proof]
+#[kani::stub(Fx32::checked_div, model::fx::checked_div)]
+fn model_caller_sign() {
+    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(a > 0 && b > 0 && c > 0);
+    let mode = any_mode();
+    let x = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), mode);
+    if let Some(y) = x.and_then(|x| x.checked_mul(Fx32::from_raw(c), mode)) {
+        assert!(y.raw() >= 0);
+    }
+}
+
+/// The caller of the story, with no model: a 16-bit raw temperature decoded
+/// with the factor 0.25 and the offset -40.00, scaled by a gain between 0.50
+/// and 2.00, compared with a limit. The operations themselves are within
+/// reach of the solver here (a few seconds).
+#[kani::proof]
+fn model_caller_signal() {
+    let coding = Linear::<2>::new(Dec32::from_raw(25), Dec32::from_raw(-4000)).unwrap();
+    let raw: u16 = kani::any();
+    let gain: i32 = kani::any();
+    kani::assume(50 <= gain && gain <= 200);
+    let value = coding.checked_decode(raw as i64).unwrap();
+    let scaled = value
+        .checked_mul_to::<2, 2>(Dec32::from_raw(gain), any_mode())
+        .unwrap();
+    // 65535 * 0.25 - 40 = 16343.75, times 2.00; -40.00 times 2.00.
+    assert!(-8_000 <= scaled.raw() && scaled.raw() <= 3_268_750);
+}
+
+/// The exponent of the 64-bit powers never panics, for every multiplier,
+/// every 128-bit mantissa and every shift from 64 to 255, of either sign:
+/// the integer part is within 1001 of zero and has the sign of the
+/// exponent.
+#[kani::proof]
+fn pow64_exponent_total() {
+    let mant = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let shift: u32 = kani::any();
+    kani::assume(shift >= 64 && shift <= 255);
+    let neg: bool = kani::any();
+    let (k, _) = pow64::exponent(neg, kani::any(), mant, shift);
+    assert!(-1001 <= k && k <= 1000);
+    assert!(if neg { k < 0 } else { k >= 0 });
+}
+
+/// The logarithm behind the 64-bit powers never panics, for every
+/// magnitude of a raw value, at the scale of `Fx64<32>`: no index out of
+/// the tables, no overflow or borrow in the reductions, the series and the
+/// subtraction of the scale. The mantissa is normalised, or zero for the
+/// scale itself. (Its value is established by the tests.)
+#[kani::proof]
+#[kani::unwind(8)]
+fn pow64_log_total() {
+    let a: u64 = kani::any();
+    kani::assume(a >= 1 && a <= 1 << 63);
+    let (_, mant, shift) = pow64::log2_ratio(a, pow64::fx_scale(32));
+    if a == 1 << 32 {
+        assert!(mant.hi == 0 && mant.lo == 0);
+    } else {
+        assert!(mant.hi >= 1 << 63 && shift >= 121);
+    }
+}
+
+/// The same at the scale of `Dec64<18>`, the largest decimal one.
+#[kani::proof]
+#[kani::unwind(8)]
+fn pow64_log_total_dec() {
+    let a: u64 = kani::any();
+    kani::assume(a >= 1 && a <= 1 << 63);
+    let Some(scale) = pow64::dec_scale(18) else {
+        return;
+    };
+    let (_, mant, shift) = pow64::log2_ratio(a, scale);
+    if a == 1_000_000_000_000_000_000 {
+        assert!(mant.hi == 0 && mant.lo == 0);
+    } else {
+        assert!(mant.hi >= 1 << 63 && shift >= 121);
+    }
+}
+
+/// The 128-bit power agrees with repeated multiplication, for every 8-bit
+/// base, alone or times 2^36, and every exponent up to 5: the value when
+/// it is below 2^128, `None` when it is not.
+#[kani::proof]
+#[kani::unwind(7)]
+fn pow64_wide_power_small() {
+    let base = (kani::any::<u8>() as u64) << if kani::any() { 36 } else { 0 };
+    let e: u64 = kani::any();
+    kani::assume(e >= 1 && e <= 5);
+    let mut want = Some(1u128);
+    let mut i = 0;
+    while i < e {
+        want = match want {
+            Some(w) => w.checked_mul(base as u128),
+            None => None,
+        };
+        i += 1;
+    }
+    let got = pow64::power_wide(base, e).map(|x| ((x.hi as u128) << 64) | x.lo as u128);
+    assert!(got == want);
+}
+
+/// The product of a 128-bit value by a word, for limbs and a multiplier
+/// that are an 8-bit value at the bottom or at the top of 64 bits: the
+/// product when it is below 2^128, `None` when it is not. (A symbolic
+/// product of full limbs did not finish.)
+#[kani::proof]
+fn pow64_times_small_limbs() {
+    let limb = || (kani::any::<u8>() as u64) << if kani::any() { 56 } else { 0 };
+    let (hi, lo, m) = (limb(), limb(), limb());
+    let x = ((hi as u128) << 64) | lo as u128;
+    let got = pow64::times(U128 { hi, lo }, m).map(|x| ((x.hi as u128) << 64) | x.lo as u128);
+    assert!(got == x.checked_mul(m as u128));
+}
+
+/// The exact root of the 64-bit powers is a root, and `None` only when
+/// there is none, for every 8-bit radicand and the indices 2, 3 and 4,
+/// each as a constant. (With a symbolic index the solver ran out of
+/// memory.)
+#[kani::proof]
+#[kani::unwind(34)]
+fn pow64_root_small() {
+    let p = kani::any::<u8>() as u64;
+    kani::assume(p >= 1);
+    let t = (kani::any::<u8>() & 15) as u64;
+    match pow64::root(p, 2) {
+        Some(s) => assert!(s * s == p),
+        // No integer up to 15 is a root (16^2 is above every radicand).
+        None => assert!(t * t != p),
+    }
+    match pow64::root(p, 3) {
+        Some(s) => assert!(s * s * s == p),
+        None => assert!(t * t * t != p),
+    }
+    match pow64::root(p, 4) {
+        Some(s) => assert!(s * s * s * s == p),
+        None => assert!(t * t * t * t != p),
+    }
+}
+
+/// The fixed powers on 64 bits, for every mode: `x^0` is one for every raw
+/// value; zero to a positive power is zero and to a negative one `None`,
+/// for every exponent.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi64_trivial() {
+    let raw: i64 = kani::any();
+    let mode = any_mode();
+    let fx = Fx64::<32>::from_raw(raw);
+    let dec = Dec64::<2>::from_raw(raw);
+    assert!(fx.checked_powi(0, mode).unwrap().raw() == 1 << 32);
+    assert!(dec.checked_powi(0, mode).unwrap().raw() == 100);
+    let n: i32 = kani::any();
+    kani::assume(n != 0);
+    let zero = Dec64::<2>::from_raw(0).checked_powi(n, mode);
+    if n > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else {
+        assert!(zero.is_none());
+    }
+}
+
+/// A square on 64 bits is the product of the value by itself, rounded
+/// once, for every 8-bit raw value and every mode, in one binary and one
+/// decimal format.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi64_square_is_the_product() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let fx = Fx64::<4>::from_raw(raw);
+    assert!(fx.checked_powi(2, mode).map(Fx64::raw) == fx.checked_mul(fx, mode).map(Fx64::raw));
+    let dec = Dec64::<1>::from_raw(raw);
+    assert!(
+        dec.checked_powi(2, mode).map(Dec64::raw) == dec.checked_mul(dec, mode).map(Dec64::raw)
+    );
+}
+
+/// Zero to a power of the same 64-bit format, for every exponent and every
+/// mode: zero for a positive exponent, `None` for a negative one, one for
+/// zero.
+#[kani::proof]
+fn pow64_of_zero() {
+    let exp: i64 = kani::any();
+    let zero = Fx64::<32>::ZERO.checked_pow(Fx64::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 1 << 32);
+    }
+}
+
+/// The same in decimal, for 8-bit exponents: the reduction of the exponent
+/// against a decimal scale.
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow64_of_zero_dec() {
+    let exp = kani::any::<i8>() as i64;
+    let zero = Dec64::<2>::ZERO.checked_pow(Dec64::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 100);
+    }
 }

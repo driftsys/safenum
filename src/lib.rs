@@ -34,14 +34,17 @@
 //! ```
 //!
 //! Scope: `no_std`, no `unsafe`, no floating point, no allocation, no panic
-//! in the public API, no dependency (the optional `serde` feature adds
+//! in the public API, no dependency (the optional `defmt` feature adds
+//! `defmt::Format`, and defmt with it; the optional `serde` feature adds
 //! `Serialize` and `Deserialize`, and serde with them). Overflow is never
 //! silent wrapping:
 //! arithmetic and conversions are `checked_*` (return `None`) or
 //! `saturating_*` (clamp). There are no `+`/`-` operators on purpose.
 //!
-//! `Debug` prints the raw integer (`Dec32(1234)`); `Display` on [`Dec32`]
-//! prints the value (`12.34`). A binary value is printed through
+//! `Debug` names the format and is exact: `Dec32<2>(12.34)` for a decimal,
+//! `Fx32<24>(raw 8388608)` for a binary value. `Display` on [`Dec32`]
+//! prints the value (`12.34`) and honours width, fill, alignment, `0` and
+//! `+`; a precision never rounds. A binary value is printed through
 //! [`Fx32::display`], which takes the number of digits and the mode.
 
 #![no_std]
@@ -69,10 +72,14 @@
 )]
 
 mod atan;
+mod atan64;
 mod buffer;
 mod convert;
+mod debug;
 mod dec;
 mod dec64;
+#[cfg(feature = "defmt")]
+mod defmt;
 mod exp;
 mod exp64;
 mod filter;
@@ -87,12 +94,14 @@ mod log;
 mod log64;
 mod parse;
 mod pow;
+mod pow64;
 mod rounding;
 #[cfg(feature = "serde")]
 mod serde;
 mod signal;
 mod text;
 mod trig;
+mod trig64;
 mod wide;
 
 pub use convert::div_round;
@@ -104,6 +113,9 @@ pub use fx64::{Fx64, FxDisplay64};
 pub use rounding::Rounding;
 pub use signal::{Linear, Signal, SignalDef};
 pub use text::{FxDisplay, ParseDecError};
+
+#[cfg(kani)]
+pub mod model;
 
 #[cfg(kani)]
 #[path = "../proofs/mod.rs"]
