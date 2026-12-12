@@ -1,3 +1,4 @@
+src/atan64.rs | return ZERO; | 2
 src/convert.rs | return 0; | 1
 src/convert.rs | return None; | 2
 src/convert.rs | return y0; | 1
@@ -6,6 +7,7 @@ src/dec.rs | None => 0, | 1
 src/dec.rs | None => Self(0), | 1
 src/dec.rs | return None; | 3
 src/dec64.rs | None => None, | 1
+src/dec64.rs | None => Self(0), | 1
 src/exp.rs | None => None, | 1
 src/exp.rs | return 0; | 2
 src/exp.rs | return None; | 3
@@ -17,6 +19,7 @@ src/fx.rs | None => 0, | 1
 src/fx.rs | None => Self(0), | 1
 src/fx.rs | return None; | 3
 src/fx64.rs | None => None, | 1
+src/fx64.rs | None => Self(0), | 1
 src/int128.rs | return 0; | 1
 src/log.rs | return 0; | 2
 src/log.rs | return None; | 1
@@ -29,3 +32,4 @@ src/pow64.rs | return (false, ZERO, 128); | 2
 src/pow64.rs | return None; | 1
 src/pow64.rs | return ZERO; | 2
 src/trig.rs | return 0; | 1
+src/trig64.rs | return ZERO; | 1

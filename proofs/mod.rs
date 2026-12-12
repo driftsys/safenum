@@ -8,6 +8,7 @@
 use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 
 use crate::atan::angle;
+use crate::atan64;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
     Divisor, Reciprocal, div_nz, div_round_by_mul, div_round_pos, div_round_wide_by_mul,
@@ -27,6 +28,7 @@ use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::pow64;
 use crate::text::field;
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
+use crate::trig64;
 use crate::wide::U128;
 use crate::{
     Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
@@ -3395,6 +3397,143 @@ mod serde_proofs {
         assert!(from_wire_quiet(&wire, false) == Ok(Dec64::<4>::from_raw(narrow as i64)));
     }
 }
+/// The reduction of the 64-bit sine and cosine never panics, for every
+/// 64-bit argument and every 192-bit constant: the rest is at most one
+/// half.
+#[kani::proof]
+fn trig64_reduce_total() {
+    let c: [u64; 3] = kani::any();
+    let (_, _, g) = trig64::reduce(kani::any(), c);
+    assert!(g.hi <= 1 << 63);
+    assert!(g.hi < 1 << 63 || g.lo == 0);
+}
+
+/// The two series of the 64-bit sine and cosine never underflow, for a
+/// squared argument of 8 significant bits at the top of the range (up to
+/// one) or at its bottom: each stays within its leading coefficient, so the
+/// cosine is at most one. The other arguments are tested only: 128
+/// symbolic bits through eight two-limb products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(10)]
+fn trig64_series_total() {
+    let k: u8 = kani::any();
+    let z = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    let cos = trig64::series(z, &trig64::COS_HEAD, &trig64::COS_TAIL, trig64::COS_SHIFT);
+    assert!(cos.hi <= 1 << 62);
+    assert!(cos.hi < 1 << 62 || cos.lo == 0);
+    let sin = trig64::series(z, &trig64::SIN_HEAD, &trig64::SIN_TAIL, trig64::SIN_SHIFT);
+    assert!(sin.hi <= 0x6487ed5110b4611a);
+}
+
+/// At zero the 64-bit sine is zero and the cosine one, in every format and
+/// every mode.
+#[kani::proof]
+fn trig64_zero() {
+    let f: u32 = kani::any();
+    kani::assume(f <= 62);
+    let d: u32 = kani::any();
+    kani::assume(d <= 18);
+    let mode = any_mode();
+    assert!(trig64::fx_sin_cos(0, f, false, mode) == 0);
+    assert!(trig64::fx_sin_cos(0, f, true, mode) == 1 << f);
+    assert!(trig64::dec_sin_cos(0, d, false, mode) == 0);
+    assert!(Some(trig64::dec_sin_cos(0, d, true, mode)) == 10i64.checked_pow(d));
+    assert!(Dec64::<2>::ZERO.cos(mode).raw() == 100);
+    assert!(Fx64::<32>::ZERO.cos(mode).raw() == 1 << 32);
+    assert!(Dec64::<2>::ZERO.sin(mode).raw() == 0);
+    assert!(Fx64::<32>::ZERO.sin(mode).raw() == 0);
+}
+
+/// The 64-bit sine and cosine never panic and stay within one, for every
+/// 8-bit raw argument at the scale one, in binary and in decimal.
+#[kani::proof]
+#[kani::unwind(10)]
+fn trig64_small_total() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    let r = if kani::any() {
+        trig64::fx_sin_cos(raw, 0, cosine, mode)
+    } else {
+        trig64::dec_sin_cos(raw, 0, cosine, mode)
+    };
+    assert!(r >= -1 && r <= 1);
+}
+
+/// The fixed cases of the 64-bit arctangent, in the working formats and
+/// every mode: `None` at the origin, and zero for every point of the
+/// positive `x` axis.
+#[kani::proof]
+fn atan64_fixed_cases() {
+    let mode = any_mode();
+    let x: i64 = kani::any();
+    kani::assume(x > 0);
+    let zero = Fx64::<32>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Fx64::from_raw(x), mode) == Some(zero));
+    let zero = Dec64::<2>::ZERO;
+    assert!(zero.checked_atan2(zero, mode).is_none());
+    assert!(zero.checked_atan2(Dec64::from_raw(x), mode) == Some(zero));
+}
+
+/// The arctangent of the first octant never panics, for a quotient of 8
+/// significant bits at the top of the range (every table index, both signs
+/// of the rest) or at its bottom: the angle is at most `pi / 4`, rounded.
+/// The other quotients are tested only: 128 symbolic bits through fourteen
+/// two-limb products are beyond the solver.
+#[kani::proof]
+#[kani::unwind(7)]
+fn atan64_first_octant_total() {
+    let k: u8 = kani::any();
+    let t = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    let a = atan64::first_octant(t);
+    assert!(a.hi <= 0xc90fdaa22168c234);
+}
+
+/// The kernel of the 64-bit arctangent never panics, for every pair of
+/// 4-bit coordinates in every octant, at the scales of the working
+/// formats: the interval is ordered and stays within `pi`.
+#[kani::proof]
+#[kani::unwind(7)]
+fn atan64_interval_small() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
+    // A step is 2^62 units, so the high word of pi steps is pi / 4 times
+    // the scale: 3373259426.2 for 2^32 and 78.5 for 100.
+    let (scale, top) = if kani::any() {
+        (1u64 << 32, 3_373_259_427)
+    } else {
+        (100, 79)
+    };
+    let Some(by) = Reciprocal::of(hi) else {
+        return;
+    };
+    let (low, best, high) = atan64::interval(lo, hi, kani::any(), kani::any(), scale, by);
+    assert!(!best.lt(low) && !high.lt(low));
+    assert!(high.hi < top);
+}
+
 /// What a decimal text written into a buffer must be, for the harnesses
 /// below: `Some` exactly when the buffer holds the text; then the sign first
 /// for a negative value and nowhere else, the point `digits` bytes from the

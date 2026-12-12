@@ -72,6 +72,7 @@
 )]
 
 mod atan;
+mod atan64;
 mod buffer;
 mod convert;
 mod debug;
@@ -100,6 +101,7 @@ mod serde;
 mod signal;
 mod text;
 mod trig;
+mod trig64;
 mod wide;
 
 pub use convert::div_round;

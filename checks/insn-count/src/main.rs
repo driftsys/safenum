@@ -166,6 +166,9 @@ operations! {
     fx64_mul: |a, b| F64::from_raw(wide(a, b)).checked_mul(F64::from_raw(wide(b, a)), MODE);
     fx64_div: |a, b| F64::from_raw(wide(a, b)).checked_div(F64::from_raw(wide(b, a)), MODE);
     fx64_to_dec: |a, b| F64::from_raw(wide(a, b)).checked_to_dec::<4>(MODE);
+    fx64_sin: |a, b| (F64::from_raw(wide(a, b)).sin(MODE), b);
+    fx64_cos: |a, b| (F64::from_raw(wide(a, b)).cos(MODE), b);
+    fx64_atan2: |a, b| F64::from_raw(wide(a, b)).checked_atan2(F64::from_raw(wide(b, a)), MODE);
     fx64_exp: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp(MODE);
     fx64_exp2: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp2(MODE);
     fx64_exp10: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp10(MODE);
@@ -181,6 +184,8 @@ operations! {
     dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
     dec64_round_to_int: |a, b| D64::from_raw(wide(a, b)).round_to_int(MODE);
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
+    dec64_sin: |a, b| (D64::from_raw(wide(a, b)).sin(MODE), b);
+    dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
     dec64_exp: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp(MODE), b);
     dec64_exp10: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp10(MODE), b);
     dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);

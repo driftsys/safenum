@@ -4,9 +4,9 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_trig, exp_window, exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide,
-    powi_spec, powi_spec_wide,
+    check_atan2, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
+    check_faithful_wide, check_trig, check_trig_wide, exp_window, exp_window_wide, log_eta,
+    log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use common::{
     MODES, display_ref, exact_round, fit, fx32_parse_ref, fx64_parse_ref, is_rounded_quotient,
@@ -1349,6 +1349,82 @@ fn dec64_parses_as_dec32() {
             }
         }
     }
+}
+
+/// The 64-bit sine and cosine of every 13-bit raw value of either sign, in
+/// small formats (several turns in the coarse ones) and in the finest.
+#[test]
+fn trig64_small_arguments() {
+    fn fx<const F: u32>() {
+        for raw in -(1 << 12)..=1 << 12 {
+            for mode in MODES {
+                let x = Fx64::<F>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig_wide(got.raw(), raw, 1 << F, cosine, mode) {
+                        panic!("Fx64<{F}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for raw in -(1 << 12)..=1 << 12 {
+            for mode in MODES {
+                let x = Dec64::<D>::from_raw(raw);
+                for (cosine, got) in [(false, x.sin(mode)), (true, x.cos(mode))] {
+                    if let Err(e) = check_trig_wide(got.raw(), raw, 10u64.pow(D), cosine, mode) {
+                        panic!("Dec64<{D}> {raw} cosine {cosine} {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<6>();
+    fx::<12>();
+    fx::<62>();
+    dec::<0>();
+    dec::<2>();
+    dec::<3>();
+    dec::<18>();
+}
+
+/// Every pair of small coordinates through the 64-bit arctangent, in small
+/// and in the finest formats: every quotient of two integers up to 32 in
+/// magnitude, in every octant.
+#[test]
+fn atan2_64_small_arguments() {
+    fn fx<const F: u32>() {
+        for y in -32..=32 {
+            for x in -32..=32 {
+                for mode in MODES {
+                    let got = Fx64::<F>::from_raw(y).checked_atan2(Fx64::from_raw(x), mode);
+                    if let Err(e) = check_atan2_wide(got.map(|v| v.raw()), y, x, 1 << F, mode) {
+                        panic!("Fx64<{F}> atan2({y}, {x}) {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fn dec<const D: u32>() {
+        for y in -32..=32 {
+            for x in -32..=32 {
+                for mode in MODES {
+                    let got = Dec64::<D>::from_raw(y).checked_atan2(Dec64::from_raw(x), mode);
+                    if let Err(e) = check_atan2_wide(got.map(|v| v.raw()), y, x, 10u64.pow(D), mode)
+                    {
+                        panic!("Dec64<{D}> atan2({y}, {x}) {mode:?}: {e}");
+                    }
+                }
+            }
+        }
+    }
+    fx::<0>();
+    fx::<6>();
+    fx::<62>();
+    dec::<0>();
+    dec::<3>();
+    dec::<18>();
 }
 
 /// The three 64-bit exponentials on every argument for which the result is

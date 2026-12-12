@@ -35,7 +35,10 @@ dec32_atan2                10     1348     1829
 add64                       6       11       11
 fx64_mul                   11       62       67
 fx64_div                   10      355      368
-fx64_to_dec                11       33       38
+fx64_to_dec                 9       33       38
+fx64_sin                    9     1083     1129
+fx64_cos                   11     1071     1125
+fx64_atan2                 11     1345     1956
 fx64_exp                   11      944      993
 fx64_exp2                  11      833      863
 fx64_exp10                 13      956     1000
@@ -49,7 +52,9 @@ dec64_div                  10      371      383
 dec64_div_int              11      130      309
 dec64_to_fx                11      159      162
 dec64_round_to_int          9       65       66
-dec64_rescale              10       65       66
+dec64_rescale               9       65       66
+dec64_sin                  10     1025     1072
+dec64_atan2                10     1349     1959
 dec64_exp                  10      660      986
 dec64_exp10                12      750     1061
 dec64_ln                   12      694      716

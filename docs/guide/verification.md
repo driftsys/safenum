@@ -95,7 +95,9 @@ Proved for all inputs:
   of each mode on small operands; the absence of panic of the binary root and of
   the mixed-format binary product for every 64-bit value. Their exponentials and
   logarithms: the exact points; the absence of panic of both kernels and of the
-  logarithms as a whole.
+  logarithms as a whole. Their sine, cosine and arctangent: the fixed cases; the
+  absence of panic of the reduction for every argument, and of the kernels on
+  arguments of 8 significant bits.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -165,14 +167,15 @@ Not proved, tested only:
   nineteen 64-bit products, or four 64-bit divisions for the arctangent. The
   bound is derived in the text; the tests recompute every constant, assert the
   measured error against the derived bound, and check results against a 256-bit
-  reference. The same holds for the exponentials and logarithms of the 64-bit
-  types, whose kernels chain forty to fifty 64-bit products; the rounding of a
-  64-bit exponential is proved free of panic for an integer argument only. And
-  for the powers of the 64-bit types on both paths: the exact one ends in a
-  128-bit division, and the approximate one chains the logarithm, the exponent
-  and that same rounding. Their fixed cases, the square on 8-bit values, and the
-  absence of panic of the logarithm (at two scales) and of the exponent are
-  proved.
+  reference. The same holds for the exponentials, the logarithms, the sine, the
+  cosine and the arctangent of the 64-bit types, whose kernels chain forty to
+  fifty 64-bit products; the rounding of a 64-bit exponential is proved free of
+  panic for an integer argument only, and the trigonometric functions as a whole
+  for small arguments only. And for the powers of the 64-bit types on both
+  paths: the exact one ends in a 128-bit division, and the approximate one
+  chains the logarithm, the exponent and that same rounding. Their fixed cases,
+  the square on 8-bit values, and the absence of panic of the logarithm (at two
+  scales) and of the exponent are proved.
 
 ## Other targets
 

@@ -486,3 +486,44 @@ pub fn atan2_ref(y: i64, x: i64, scale: u64) -> (bool, Big) {
     let angle = if x < 0 { pi().sub(&first) } else { first };
     (y < 0, angle.mul_u64(scale))
 }
+
+/// `atan(n / d)` for `n <= d` and any `d` above zero: as [`atan_ratio`],
+/// with the tangent of the rest taken by a reciprocal instead of a
+/// division by a 64-bit integer, which a large `d` does not allow.
+pub fn atan_ratio_wide(n: u64, d: u64) -> Big {
+    assert!(n <= d && d != 0);
+    let i = (n as u128 * 16 / d as u128).div_ceil(2) as u64;
+    let (a, b) = (8 * n as u128, i as u128 * d as u128);
+    let den = 8 * d as u128 + i as u128 * n as u128;
+    let wide = |v: u128| {
+        Big::from_u64((v >> 64) as u64)
+            .shl(64)
+            .add(&Big::from_u64(v as u64))
+    };
+    // Both terms of the quotient divided by 2^k, which brings the divisor
+    // into [1/2, 1).
+    let k = 128 - den.leading_zeros();
+    let scaled = |v: u128| wide(v).shl(FRAC - k);
+    let rest = atan_series(&scaled(a.abs_diff(b)).mul_real(&recip_real(&scaled(den))));
+    let table = atan_eighths();
+    if a < b {
+        table[i as usize].sub(&rest)
+    } else {
+        table[i as usize].add(&rest)
+    }
+}
+
+/// `atan2(y, x) * scale` for any two `i64` that are not both zero: whether
+/// it is negative, and its magnitude as a fixed-point real.
+pub fn atan2_ref_wide(y: i64, x: i64, scale: u64) -> (bool, Big) {
+    let (ay, ax) = (y.unsigned_abs(), x.unsigned_abs());
+    assert!(ay != 0 || ax != 0);
+    // The angle of (|x|, |y|), in [0, pi / 2].
+    let first = if ay <= ax {
+        atan_ratio_wide(ay, ax)
+    } else {
+        pi().shr(1).sub(&atan_ratio_wide(ax, ay))
+    };
+    let angle = if x < 0 { pi().sub(&first) } else { first };
+    (y < 0, angle.mul_u64(scale))
+}

@@ -53,6 +53,43 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
   64 iterations on 128-bit integers. `checked_div_int` and `round_to_int` stay
   in 64 bits. See [What an operation costs](../guide/cost.md).
 
+## Trigonometry
+
+On both types, with `S` the scale of the format and angles in radians:
+
+| Function                 | Result                                                                                                         | Fails                                                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `sin(mode)`, `cos(mode)` | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                        | never                                                                          |
+| `checked_atan2(x, mode)` | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step) | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians) |
+| `atan(mode)`             | the angle of the point `(1, x)`, faithful, same bound                                                          | never                                                                          |
+
+- **The sine and the cosine** are faithful, as on 32 bits: a nearest mode is
+  within `1/2 + 2^-45` of a step of the true value; `Floor` is never above it
+  and `Ceil` never below it, within `1 + 2^-44` of a step; `Trunc` is `Floor`
+  for a positive result and `Ceil` for a negative one. The precise bound is
+  `2^-108 * S + 2^-61` of a step in place of `2^-45`. `sin 0` and `cos 0` are
+  exact, the result is never above one in magnitude nor of the wrong sign, and
+  the sine is never above its argument in magnitude. The argument is reduced
+  with `2 / pi` on 192 bits: the bound holds over the whole range.
+  [The 64-bit sine and cosine](../math/wide-trig.md) derives the bound.
+
+- **The arctangent** is faithful: a nearest mode is within `1/2 + 2^-59` of a
+  step, a directed mode on its side within `1 + 2^-58`. The precise bound is
+  `2^-122 * S + 2^-61`. The angle of a point of the positive `x` axis is zero in
+  every mode; the result has the sign of `y`, depends on the quotient and the
+  quadrant only, and `atan` is never above its argument in magnitude.
+  [The 64-bit arctangent](../math/wide-atan.md) derives the bound and gives the
+  one known case where a nearest mode takes the further neighbour.
+
+- **A value that fits 32 bits** gives, through the 64-bit type of the same
+  format, the result of the 32-bit function or its neighbour: both are faithful
+  and each kernel has its own bound, so the two may differ by one step where the
+  true result is beside a representable value or a half step.
+
+- **Cost**: about forty 64-bit multiplications for a sine or a cosine and no
+  division; about fifty and four divisions of 128 bits through one reciprocal
+  for an arctangent, at the instruction counts of [Cost](../guide/cost.md).
+
 ## Dec64 only
 
 | Function                                | Result                                                                                                                                                               |
@@ -162,8 +199,8 @@ On both types:
 
 ## Not provided
 
-The decimal text of a binary value (`display`), the other faithful functions
-(sine, cosine, arctangent) and interpolation exist for the 32-bit types only.
+The decimal text of a binary value (`display`) and interpolation exist for the
+32-bit types only.
 
 ## Checked by
 
@@ -200,6 +237,20 @@ The decimal text of a binary value (`display`), the other faithful functions
   `dec64_mul_to_two_divisions_small` (a step of 10^19: the two divisions against
   the definition), `fx64_div_to_range` (the widest factor, every `i64` dividend:
   where the numerator leaves 128 bits).
+- `sin`, `cos`: harnesses `trig64_reduce_total`, `trig64_series_total`,
+  `trig64_zero`, `trig64_small_total`; unit tests `trig_known_values` and those
+  of `src/trig64.rs` (the constants recomputed by the reference, the closest
+  approach to a multiple of `pi / 2` in every format, the measured error of the
+  kernel asserted against its bound, the rounding table with one column per
+  mode); oracle tests `trig64_*` and `trig64_narrow_*`; grid test `grid_trig64`;
+  exhaustive test `trig64_small_arguments`.
+- `checked_atan2`, `atan`: harnesses `atan64_fixed_cases`,
+  `atan64_first_octant_total`, `atan64_interval_small`; unit tests
+  `atan_known_values` and those of `src/atan64.rs` (the tables recomputed by the
+  reference, the measured error of the kernel asserted against its derived
+  bound, the rounding table with one column per mode); oracle tests `atan64_*`
+  and `trig64_narrow_*`; grid test `grid_atan64`; exhaustive test
+  `atan2_64_small_arguments`.
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit
