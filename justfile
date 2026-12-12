@@ -54,15 +54,20 @@ test:
     cargo test --all --locked --all-features
 
 # The test suite on a 32-bit target, run natively: a `usize` of 32 bits and
-# 64-bit arithmetic in software (needs gcc-multilib).
+# 64-bit arithmetic in software (needs gcc-multilib). Built with optimisation,
+# as `test-arm` is; overflow checks and debug assertions stay on.
 test-32:
     rustup target add i686-unknown-linux-gnu
-    cargo test --all --locked --target i686-unknown-linux-gnu
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
+        cargo test --all --locked --target i686-unknown-linux-gnu
 
 # The test suite on a big-endian target, s390x, under qemu-s390x (needs
-# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user).
+# gcc-s390x-linux-gnu, libc6-dev-s390x-cross and qemu-user). Built with
+# optimisation, as `test-arm` is: the run under emulation is several times
+# shorter; overflow checks and debug assertions stay on.
 test-be:
     rustup target add s390x-unknown-linux-gnu
+    CARGO_PROFILE_DEV_OPT_LEVEL=2 \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER="qemu-s390x -L /usr/s390x-linux-gnu" \
         cargo test --all --locked --target s390x-unknown-linux-gnu

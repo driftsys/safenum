@@ -24,6 +24,7 @@ use crate::log64;
 use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::pow64;
 use crate::signal::padding;
 use crate::text::{decimal_len, field};
 use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
@@ -3739,4 +3740,187 @@ fn model_caller_signal() {
         .unwrap();
     // 65535 * 0.25 - 40 = 16343.75, times 2.00; -40.00 times 2.00.
     assert!(-8_000 <= scaled.raw() && scaled.raw() <= 3_268_750);
+}
+
+/// The exponent of the 64-bit powers never panics, for every multiplier,
+/// every 128-bit mantissa and every shift from 64 to 255, of either sign:
+/// the integer part is within 1001 of zero and has the sign of the
+/// exponent.
+#[kani::proof]
+fn pow64_exponent_total() {
+    let mant = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let shift: u32 = kani::any();
+    kani::assume(shift >= 64 && shift <= 255);
+    let neg: bool = kani::any();
+    let (k, _) = pow64::exponent(neg, kani::any(), mant, shift);
+    assert!(-1001 <= k && k <= 1000);
+    assert!(if neg { k < 0 } else { k >= 0 });
+}
+
+/// The logarithm behind the 64-bit powers never panics, for every
+/// magnitude of a raw value, at the scale of `Fx64<32>`: no index out of
+/// the tables, no overflow or borrow in the reductions, the series and the
+/// subtraction of the scale. The mantissa is normalised, or zero for the
+/// scale itself. (Its value is established by the tests.)
+#[kani::proof]
+#[kani::unwind(8)]
+fn pow64_log_total() {
+    let a: u64 = kani::any();
+    kani::assume(a >= 1 && a <= 1 << 63);
+    let (_, mant, shift) = pow64::log2_ratio(a, pow64::fx_scale(32));
+    if a == 1 << 32 {
+        assert!(mant.hi == 0 && mant.lo == 0);
+    } else {
+        assert!(mant.hi >= 1 << 63 && shift >= 121);
+    }
+}
+
+/// The same at the scale of `Dec64<18>`, the largest decimal one.
+#[kani::proof]
+#[kani::unwind(8)]
+fn pow64_log_total_dec() {
+    let a: u64 = kani::any();
+    kani::assume(a >= 1 && a <= 1 << 63);
+    let Some(scale) = pow64::dec_scale(18) else {
+        return;
+    };
+    let (_, mant, shift) = pow64::log2_ratio(a, scale);
+    if a == 1_000_000_000_000_000_000 {
+        assert!(mant.hi == 0 && mant.lo == 0);
+    } else {
+        assert!(mant.hi >= 1 << 63 && shift >= 121);
+    }
+}
+
+/// The 128-bit power agrees with repeated multiplication, for every 8-bit
+/// base, alone or times 2^36, and every exponent up to 5: the value when
+/// it is below 2^128, `None` when it is not.
+#[kani::proof]
+#[kani::unwind(7)]
+fn pow64_wide_power_small() {
+    let base = (kani::any::<u8>() as u64) << if kani::any() { 36 } else { 0 };
+    let e: u64 = kani::any();
+    kani::assume(e >= 1 && e <= 5);
+    let mut want = Some(1u128);
+    let mut i = 0;
+    while i < e {
+        want = match want {
+            Some(w) => w.checked_mul(base as u128),
+            None => None,
+        };
+        i += 1;
+    }
+    let got = pow64::power_wide(base, e).map(|x| ((x.hi as u128) << 64) | x.lo as u128);
+    assert!(got == want);
+}
+
+/// The product of a 128-bit value by a word, for limbs and a multiplier
+/// that are an 8-bit value at the bottom or at the top of 64 bits: the
+/// product when it is below 2^128, `None` when it is not. (A symbolic
+/// product of full limbs did not finish.)
+#[kani::proof]
+fn pow64_times_small_limbs() {
+    let limb = || (kani::any::<u8>() as u64) << if kani::any() { 56 } else { 0 };
+    let (hi, lo, m) = (limb(), limb(), limb());
+    let x = ((hi as u128) << 64) | lo as u128;
+    let got = pow64::times(U128 { hi, lo }, m).map(|x| ((x.hi as u128) << 64) | x.lo as u128);
+    assert!(got == x.checked_mul(m as u128));
+}
+
+/// The exact root of the 64-bit powers is a root, and `None` only when
+/// there is none, for every 8-bit radicand and the indices 2, 3 and 4,
+/// each as a constant. (With a symbolic index the solver ran out of
+/// memory.)
+#[kani::proof]
+#[kani::unwind(34)]
+fn pow64_root_small() {
+    let p = kani::any::<u8>() as u64;
+    kani::assume(p >= 1);
+    let t = (kani::any::<u8>() & 15) as u64;
+    match pow64::root(p, 2) {
+        Some(s) => assert!(s * s == p),
+        // No integer up to 15 is a root (16^2 is above every radicand).
+        None => assert!(t * t != p),
+    }
+    match pow64::root(p, 3) {
+        Some(s) => assert!(s * s * s == p),
+        None => assert!(t * t * t != p),
+    }
+    match pow64::root(p, 4) {
+        Some(s) => assert!(s * s * s * s == p),
+        None => assert!(t * t * t * t != p),
+    }
+}
+
+/// The fixed powers on 64 bits, for every mode: `x^0` is one for every raw
+/// value; zero to a positive power is zero and to a negative one `None`,
+/// for every exponent.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi64_trivial() {
+    let raw: i64 = kani::any();
+    let mode = any_mode();
+    let fx = Fx64::<32>::from_raw(raw);
+    let dec = Dec64::<2>::from_raw(raw);
+    assert!(fx.checked_powi(0, mode).unwrap().raw() == 1 << 32);
+    assert!(dec.checked_powi(0, mode).unwrap().raw() == 100);
+    let n: i32 = kani::any();
+    kani::assume(n != 0);
+    let zero = Dec64::<2>::from_raw(0).checked_powi(n, mode);
+    if n > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else {
+        assert!(zero.is_none());
+    }
+}
+
+/// A square on 64 bits is the product of the value by itself, rounded
+/// once, for every 8-bit raw value and every mode, in one binary and one
+/// decimal format.
+#[kani::proof]
+#[kani::unwind(34)]
+fn powi64_square_is_the_product() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let fx = Fx64::<4>::from_raw(raw);
+    assert!(fx.checked_powi(2, mode).map(Fx64::raw) == fx.checked_mul(fx, mode).map(Fx64::raw));
+    let dec = Dec64::<1>::from_raw(raw);
+    assert!(
+        dec.checked_powi(2, mode).map(Dec64::raw) == dec.checked_mul(dec, mode).map(Dec64::raw)
+    );
+}
+
+/// Zero to a power of the same 64-bit format, for every exponent and every
+/// mode: zero for a positive exponent, `None` for a negative one, one for
+/// zero.
+#[kani::proof]
+fn pow64_of_zero() {
+    let exp: i64 = kani::any();
+    let zero = Fx64::<32>::ZERO.checked_pow(Fx64::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 1 << 32);
+    }
+}
+
+/// The same in decimal, for 8-bit exponents: the reduction of the exponent
+/// against a decimal scale.
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow64_of_zero_dec() {
+    let exp = kani::any::<i8>() as i64;
+    let zero = Dec64::<2>::ZERO.checked_pow(Dec64::from_raw(exp), any_mode());
+    if exp > 0 {
+        assert!(zero.unwrap().raw() == 0);
+    } else if exp < 0 {
+        assert!(zero.is_none());
+    } else {
+        assert!(zero.unwrap().raw() == 100);
+    }
 }
