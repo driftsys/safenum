@@ -211,12 +211,13 @@ more digits are exact: there is no rounding inside them.
   tests), `dec2_parse_total` (no panic on any text of up to four bytes),
   `display_field_total` (the fill, the zeros and the number make the width
   exactly, for every length, width, zero flag and alignment) and
-  `decimal_len_total` (the number of digits of every `u64`).
+  `decimal_len_total` (the number of digits of every `u64`, counted by the
+  function of `src/buffer.rs` that the byte buffer uses too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
-  `parse_reads_display_back`; for the flags, `decimal_len_counts_digits`,
-  `field_places_the_number`, `dec32_flags`, `precision_never_rounds`,
+  `parse_reads_display_back`; for the flags, `field_places_the_number`,
+  `dec32_flags`, `precision_never_rounds`,
   `without_digits_the_flags_are_those_of_an_integer`, `flags_keep_the_value`).
 - `Debug`: harness `type_name_total` (the name written before the value, for
   every `u64` parameter: the name, `<`, the digits, `>`, inside its buffer);

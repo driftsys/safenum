@@ -80,8 +80,10 @@ A range with `raw_min > raw_max` accepts nothing.
   `signal_def_total` (any range and codes, every raw integer: the answer of
   `decode` case by case), `signal_def_encode_8` (any range and codes, every
   8-bit value, factor and offset: a value is sent exactly when the raw integer
-  reads back as a value), `signal_padding_total` (the fill around a word, every
-  length, width and alignment: it makes the width exactly, on the side asked).
+  reads back as a value). The fill around a word is placed by the function that
+  places a number, proved by `display_field_total` (every length, width and
+  alignment: it makes the width exactly, on the side asked; the characters
+  written are not proved).
 - Limit: the value of `encode` for 32-bit operands is a 64-bit division with a
   run-time divisor, established by the tests.
 - Unit tests in `src/signal.rs`: `decode_is_exact`, `decode_range`,
@@ -89,8 +91,8 @@ A range with `raw_min > raw_max` accepts nothing.
   `encode_extremes`, `encode_inverts_decode`, `def_decodes_codes_then_range`,
   `def_with_an_empty_or_single_range`, `def_with_a_negative_factor`,
   `def_never_sends_what_it_cannot_read`, `def_encodes_values_only`; for the
-  text, `padding_splits_the_field`, `display_of_each_state` and
-  `display_passes_the_flags_to_the_value`.
+  text, `display_of_each_state` and `display_passes_the_flags_to_the_value`,
+  with `field_places_the_number` in `src/text.rs` for the fill.
 - Oracle tests `signal_0`, `signal_2`, `signal_9` (`decode`, `encode`, `def`,
   `def_wide`; `display` against the text of the value and the placing of a
   string by the standard library).
