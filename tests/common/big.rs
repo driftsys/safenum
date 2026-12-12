@@ -274,6 +274,10 @@ pub fn exp_signed(neg: bool, y: &Big, scale: u64) -> Big {
 pub fn ln_int(a: u64) -> Big {
     assert!(a >= 1);
     let e = a.ilog2();
+    if a.is_power_of_two() {
+        // Exact, and 2^63 is beyond the series below.
+        return ln2().mul_u64(e as u64);
+    }
     let p = a as u128 - (1u128 << e);
     let q = a as u128 + (1u128 << e);
     assert!(q < 1 << 64, "argument too large for the reference");

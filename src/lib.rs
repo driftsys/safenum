@@ -93,6 +93,7 @@ mod log;
 mod log64;
 mod parse;
 mod pow;
+mod pow64;
 mod rounding;
 #[cfg(feature = "serde")]
 mod serde;

@@ -4,9 +4,9 @@
 mod common;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_exp_wide, check_faithful, check_faithful_signed, check_faithful_wide,
-    check_pow, check_powi, check_trig, exp_ref_wide, exp_window, exp_window_wide, log_eta,
-    log_eta_wide,
+    PowiSpec, check_atan2, check_exp_wide, check_faithful, check_faithful_signed,
+    check_faithful_wide, check_pow, check_powi, check_trig, exp_ref_wide, exp_window,
+    exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
@@ -2359,6 +2359,248 @@ log64!(log64_dec18_fx62, 18, 62);
 log64!(log64_dec9_fx32, 9, 32);
 log64!(log64_dec1_fx1, 1, 1);
 log64!(log64_dec15_fx56, 15, 56);
+
+/// A base and an exponent for a 64-bit integer power: any pair, small
+/// pairs (where the result is often exact), bases beside one with an
+/// exponent large enough to move the result across the whole range, and
+/// values of the 32-bit types.
+fn powi_arg64(den: u64) -> impl Strategy<Value = (i64, i32)> {
+    let one = den as i128;
+    let beside_one = (
+        -3000i128..=3000,
+        any::<u32>(),
+        any::<bool>(),
+        any::<bool>(),
+        0u32..40,
+    )
+        .prop_map(move |(k, u, neg, minus, far)| {
+            let k = if k == 0 { 1 } else { k } << (far.min(one.ilog2().saturating_sub(12)));
+            // |n ln x| up to about 46: n up to 46 * den / |k|.
+            let span = (46 * one / k.abs()).clamp(1, i32::MAX as i128);
+            let n = (u as i128 % (span + 1)) as i32;
+            let raw = (one + k).clamp(1, i64::MAX as i128) as i64;
+            // Beside minus one as well: the directed modes are mirrored.
+            (if minus { -raw } else { raw }, if neg { -n } else { n })
+        });
+    prop_oneof![
+        2 => (raw64(), -12i32..=12),
+        2 => (-300i64..=300, -130i32..=130),
+        4 => beside_one,
+        1 => (raw64(), any::<i32>()),
+        1 => (raw64(), -2000i32..=2000),
+        1 => (raw().prop_map(i64::from), -70i32..=70),
+    ]
+}
+
+macro_rules! powi64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_powi((r, n) in powi_arg64(FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(powi_spec_wide(r, n as i64, FX).check(got, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_powi((r, n) in powi_arg64(DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(powi_spec_wide(r, n as i64, DEC).check(got, m), Ok(()));
+                }
+
+                /// A square is the product of the value by itself, rounded
+                /// once, over the whole range.
+                #[test]
+                fn square_is_the_product(r in raw64(), (b, _) in powi_arg64(FX), m in mode()) {
+                    for r in [r, b] {
+                        let x = Fx64::<$f>::from_raw(r);
+                        prop_assert_eq!(x.checked_powi(2, m), x.checked_mul(x, m));
+                        let x = Dec64::<$d>::from_raw(r);
+                        prop_assert_eq!(x.checked_powi(2, m), x.checked_mul(x, m));
+                    }
+                }
+
+                /// A negative base gives the result of its opposite, with
+                /// the sign of an odd power and the mode mirrored.
+                #[test]
+                fn odd_symmetry((r, n) in powi_arg64(FX), m in mode()) {
+                    prop_assume!(r != i64::MIN);
+                    let mirror = match m {
+                        Rounding::Floor => Rounding::Ceil,
+                        Rounding::Ceil => Rounding::Floor,
+                        other => other,
+                    };
+                    let pos = Fx64::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let neg = Fx64::<$f>::from_raw(-r).checked_powi(n, mirror).map(|x| x.raw());
+                    if n % 2 == 0 {
+                        let same = Fx64::<$f>::from_raw(-r).checked_powi(n, m).map(|x| x.raw());
+                        prop_assert_eq!(pos, same);
+                    } else if !matches!(m, Rounding::NearestTiesUp) {
+                        // An odd power is an odd function. (-2^63 is a
+                        // value and 2^63 is not: compare where both fit.)
+                        if let (Some(p), Some(q)) = (pos, neg) {
+                            prop_assert_eq!(p, -q);
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+powi64!(powi64_dec2_fx24, 2, 24);
+powi64!(powi64_dec0_fx0, 0, 0);
+powi64!(powi64_dec18_fx62, 18, 62);
+powi64!(powi64_dec9_fx32, 9, 32);
+powi64!(powi64_dec1_fx1, 1, 1);
+powi64!(powi64_dec15_fx56, 15, 56);
+
+/// Arguments for the 64-bit power with an exponent of the same format: any
+/// positive base with a moderate exponent, any pair, bases beside one with
+/// exponents that reach the whole range, and exact powers (a base
+/// `(s / t)^b` with an exponent `n / b`).
+fn pow_arg64(den: u64) -> impl Strategy<Value = (i64, i64)> {
+    let one = den as i128;
+    let fit = |x: i128| x.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    let beside_one = (-3000i128..=3000, any::<u64>(), any::<bool>(), 0u32..40).prop_map(
+        move |(k, u, neg, far)| {
+            let k = if k == 0 { 1 } else { k } << (far.min(one.ilog2().saturating_sub(12)));
+            // |y ln x| up to about 46: y up to 46 * den / |k|.
+            let span = (46 * one / k.abs())
+                .saturating_mul(one)
+                .clamp(1, i64::MAX as i128);
+            let exp = (u as i128 % (span + 1)) as i64;
+            (fit((one + k).max(1)), if neg { -exp } else { exp })
+        },
+    );
+    let exact = (1u64..=30, 1u64..=12, 0usize..6, -12i128..=12).prop_map(move |(s, t, b, n)| {
+        let b = [2u32, 2, 4, 5, 8, 10][b];
+        // (s / t)^b * den and n / b * den, truncated when they are not
+        // exact: any pair is a valid argument.
+        let raw = (s as u128).pow(b).saturating_mul(den as u128) / (t as u128).pow(b).max(1);
+        (
+            fit(raw.min(i64::MAX as u128) as i128),
+            fit(n * one / b as i128),
+        )
+    });
+    prop_oneof![
+        3 => ((1i64..=i64::MAX), (-4 * one..=4 * one).prop_map(fit)),
+        2 => (0i64..=300, (-3 * one..=3 * one).prop_map(fit)),
+        3 => beside_one,
+        2 => exact,
+        1 => (raw64(), any::<i64>()),
+        1 => (raw64(), -200i64..=200),
+        1 => ((1i64..=i32::MAX as i64), (-4 * one..=4 * one).prop_map(fit)),
+    ]
+}
+
+macro_rules! pow64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_pow((r, e) in pow_arg64(FX), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(r).checked_pow(Fx64::from_raw(e), m);
+                    prop_assert_eq!(pow_spec_wide(r, e, FX).check(got.map(|x| x.raw()), m), Ok(()));
+                }
+
+                #[test]
+                fn dec_pow((r, e) in pow_arg64(DEC), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(r).checked_pow(Dec64::from_raw(e), m);
+                    prop_assert_eq!(pow_spec_wide(r, e, DEC).check(got.map(|x| x.raw()), m), Ok(()));
+                }
+
+                /// An integer exponent gives the integer power.
+                #[test]
+                fn integer_exponent(r in raw64(), n in -70i32..=70, m in mode()) {
+                    if let Some(e) = (n as i64).checked_mul(FX as i64) {
+                        let x = Fx64::<$f>::from_raw(r);
+                        prop_assert_eq!(x.checked_pow(Fx64::from_raw(e), m), x.checked_powi(n, m));
+                    }
+                    if let Some(e) = (n as i64).checked_mul(DEC as i64) {
+                        let x = Dec64::<$d>::from_raw(r);
+                        prop_assert_eq!(x.checked_pow(Dec64::from_raw(e), m), x.checked_powi(n, m));
+                    }
+                }
+            }
+        }
+    };
+}
+pow64!(pow64_dec2_fx24, 2, 24);
+pow64!(pow64_dec0_fx0, 0, 0);
+pow64!(pow64_dec18_fx62, 18, 62);
+pow64!(pow64_dec9_fx32, 9, 32);
+pow64!(pow64_dec1_fx1, 1, 1);
+pow64!(pow64_dec15_fx56, 15, 56);
+
+/// The 64-bit powers against the 32-bit ones, on arguments of 32 bits: the
+/// same result where the contract of the 32-bit power is a correct rounding
+/// or a fixed case, and at most one step apart elsewhere (neither is
+/// correctly rounded there, and the 64-bit one has the smaller allowance).
+/// Where the 32-bit result leaves its range, the 64-bit one is at an end of
+/// that range or beyond.
+macro_rules! pow64_narrow {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            fn same(spec: PowiSpec, n: Option<i32>, w: Option<i64>) -> Result<(), String> {
+                let exact = !matches!(spec, PowiSpec::Faithful(..));
+                match (n, w) {
+                    (Some(n), Some(w)) if w == n as i64 => Ok(()),
+                    (Some(n), Some(w)) if !exact && (w - n as i64).abs() <= 1 => Ok(()),
+                    (None, Some(w)) if exact && (w > i32::MAX as i64 || w < i32::MIN as i64) => Ok(()),
+                    (None, Some(w)) if !exact && (w >= i32::MAX as i64 || w <= i32::MIN as i64) => Ok(()),
+                    (None, None) => Ok(()),
+                    _ => Err(format!("32 bits: {n:?}, 64 bits: {w:?}, exact: {exact}")),
+                }
+            }
+            proptest! {
+                #[test]
+                fn fx_powi((r, n) in powi_arg(FX), m in mode()) {
+                    let narrow = Fx32::<$f>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let wide = Fx64::<$f>::from_raw(r as i64).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(same(powi_spec(r, n, FX), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn dec_powi((r, n) in powi_arg(DEC), m in mode()) {
+                    let narrow = Dec32::<$d>::from_raw(r).checked_powi(n, m).map(|x| x.raw());
+                    let wide = Dec64::<$d>::from_raw(r as i64).checked_powi(n, m).map(|x| x.raw());
+                    prop_assert_eq!(same(powi_spec(r, n, DEC), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn fx_pow((r, e) in pow_arg(FX), m in mode()) {
+                    let narrow = Fx32::<$f>::from_raw(r).checked_pow(Fx32::from_raw(e), m).map(|x| x.raw());
+                    let wide = Fx64::<$f>::from_raw(r as i64)
+                        .checked_pow(Fx64::from_raw(e as i64), m)
+                        .map(|x| x.raw());
+                    prop_assert_eq!(same(pow_spec(r, e, FX), narrow, wide), Ok(()));
+                }
+
+                #[test]
+                fn dec_pow((r, e) in pow_arg(DEC), m in mode()) {
+                    let narrow = Dec32::<$d>::from_raw(r).checked_pow(Dec32::from_raw(e), m).map(|x| x.raw());
+                    let wide = Dec64::<$d>::from_raw(r as i64)
+                        .checked_pow(Dec64::from_raw(e as i64), m)
+                        .map(|x| x.raw());
+                    prop_assert_eq!(same(pow_spec(r, e, DEC), narrow, wide), Ok(()));
+                }
+            }
+        }
+    };
+}
+pow64_narrow!(pow64_narrow_dec2_fx24, 2, 24);
+pow64_narrow!(pow64_narrow_dec0_fx0, 0, 0);
+pow64_narrow!(pow64_narrow_dec9_fx30, 9, 30);
+pow64_narrow!(pow64_narrow_dec4_fx16, 4, 16);
 
 /// Where both widths hold the argument and the result, the 64-bit function
 /// returns a value the 32-bit one could have returned: they agree whenever
