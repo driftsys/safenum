@@ -10,28 +10,17 @@ use core::fmt;
 
 use core::fmt::Write as _;
 
-use crate::{Dec32, Dec64, Fx32, Rounding, convert::shr_round, int128::fit_i64};
-
-/// The number of decimal digits of `x`: 1 for zero, at most 20. It
-/// compares `x` with the powers of ten, so the loop ends when they do.
-pub(crate) const fn decimal_len(x: u64) -> usize {
-    let mut len: usize = 1;
-    let mut power: u64 = 10;
-    while x >= power {
-        len = len.saturating_add(1);
-        power = match power.checked_mul(10) {
-            Some(next) => next,
-            // `power` is 10^19, the largest power of ten of a `u64`.
-            None => break,
-        };
-    }
-    len
-}
+use crate::{
+    Dec32, Dec64, Fx32, Rounding, buffer::decimal_len_64, convert::shr_round, int128::fit_i64,
+};
 
 /// Where a number of `len` characters goes in a field of `width`: the fill
 /// before it, the zeros between its sign and its digits, and the fill after
 /// it, in that order. The three and the number make `width` characters, or
 /// nothing is added when the number is already that long.
+///
+/// The word of a [`Signal`](crate::Signal) is placed by the same rule,
+/// without the `0` flag.
 ///
 /// This is the rule of `core::fmt` for an integer: the `0` flag puts zeros
 /// after the sign and overrides the fill and the alignment; otherwise the
@@ -99,7 +88,7 @@ fn write_decimal(
     // At most 1 + 20 + 1 + 18 characters before the added zeros.
     let len = sign
         .len()
-        .saturating_add(decimal_len(int))
+        .saturating_add(decimal_len_64(int))
         .saturating_add(usize::from(point))
         .saturating_add(digits)
         .saturating_add(more);
@@ -116,7 +105,7 @@ fn write_decimal(
         // The zeros that bring the fraction to its `digits` digits, written
         // here: a width passed to `core::fmt` at run time is converted
         // there with a panic path.
-        repeat(f, '0', digits.saturating_sub(decimal_len(frac)))?;
+        repeat(f, '0', digits.saturating_sub(decimal_len_64(frac)))?;
         write!(f, "{frac}")?;
     }
     repeat(f, '0', more)?;
@@ -493,26 +482,6 @@ mod flag_tests {
 
     use super::*;
     use fmt::Alignment::{Center, Left, Right};
-
-    #[test]
-    fn decimal_len_counts_digits() {
-        assert_eq!(decimal_len(0), 1);
-        assert_eq!(decimal_len(1), 1);
-        assert_eq!(decimal_len(9), 1);
-        assert_eq!(decimal_len(10), 2);
-        assert_eq!(decimal_len(99), 2);
-        assert_eq!(decimal_len(100), 3);
-        assert_eq!(decimal_len(u32::MAX as u64), 10);
-        assert_eq!(decimal_len(i64::MAX as u64), 19);
-        assert_eq!(decimal_len(u64::MAX), 20);
-        // Both sides of every power of ten.
-        let mut p: u64 = 10;
-        for len in 2..=20 {
-            assert_eq!(decimal_len(p - 1), len - 1, "{p} - 1");
-            assert_eq!(decimal_len(p), len, "{p}");
-            p = p.saturating_mul(10);
-        }
-    }
 
     #[test]
     fn field_places_the_number() {
