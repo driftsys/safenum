@@ -173,7 +173,7 @@ that takes a mode.
 | `wide_matches_u128`           | two-limb helper                                                     | all pairs of 128-bit values, every shift count                                                                                                              | addition, subtraction, comparison and both shifts equal native 128-bit arithmetic                                                                                                                                                          |
 | `wide_shr_round_spec`         | two-limb helper                                                     | all 128-bit values, shifts 1 to 130                                                                                                                         | the rounded shift meets the definition of every mode                                                                                                                                                                                       |
 | `exp_exact_points`            | `Fx32<24>`, `Dec32<2>`                                              | every integer argument from -128 to 127                                                                                                                     | no panic; `2^n` and decimal `10^n` exact when representable, `None` above the range; `e^0` and `10^0` one.                                                                                                                                 |
-| `exp_total`                   | `Fx32<24>`, `Dec32<2>`                                              | all `i32`, the three functions                                                                                                                              | no panic anywhere in the reduction, the kernel and the rounding; never negative; zero gives one; `MIN` gives zero or one step; `MAX` gives `None`. **Value not proved**                                                                    |
+| `exp_total`                   | `Fx32<24>`, `Dec32<2>`                                              | all `i32`, the three functions                                                                                                                              | no panic anywhere in the reduction, the kernel and the rounding; never negative; zero gives one; `MIN` gives zero or one step; `MAX` gives `None`. This is what the model of the exponentials allows. **Value not proved**                 |
 | `log_exact_points`            | `Fx32<16>`, `Dec32<2>`                                              | every power of two and of ten of the formats                                                                                                                | `log2` of a power of two and `log10` of a power of ten are the exact integer, `ln 1` is zero, in every mode                                                                                                                                |
 | `log_of_non_positive_is_none` | `Fx32<30>`, `Dec32<9>`                                              | all `i32` up to zero, the three functions                                                                                                                   | `None`                                                                                                                                                                                                                                     |
 | `log_kernel_total`            | the kernel shared by every format                                   | all positive `i32`                                                                                                                                          | no panic in the reduction, the table lookups and the polynomial; the result is below 31. **Value not proved.**                                                                                                                             |
@@ -334,6 +334,103 @@ that formats nothing.
 | --------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `serde_raw_round_trip`      | `Fx32<16>` in both kinds of data format, `Dec32<2>` in one that is not human-readable | all `i32` raw values; all `i64` for the integer read back | the format receives the raw integer; it is read back as the same value; an `i64` is accepted exactly when it fits an `i32`; `Dec32` refuses an integer where text is expected |
 | `serde_raw_round_trip_wide` | `Fx64<32>`, `Dec64<4>`                                                                | all `i64` raw values; all `i32` for the integer read back | the same on 64 bits; an `i32` is read as the same integer                                                                                                                     |
+
+## Models for callers
+
+A Kani harness in code that calls this crate analyses the body of every
+operation it reaches. For most operations that is fine: on a decoded signal
+scaled and compared with a limit, a product chain, a conversion, a square root
+or a sign, the solver answers in a few seconds. It does not when the property
+depends on the value of a quotient of two free operands, or on a function
+computed through many wide products. The ratio below, with the real quotient,
+got no answer in seven minutes.
+
+For those operations the crate publishes, under `cfg(kani)` only, a model: a
+function with the signature of the operation that returns any value a predicate
+accepts. The caller replaces the operation by its model:
+
+```rust,ignore
+#[kani::proof]
+#[kani::stub(safenum::Fx32::checked_div, safenum::model::fx::checked_div_exact)]
+fn duty_is_at_most_one() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(0 <= a && a <= b && b > 0);
+    let q = Fx32::<24>::from_raw(a).checked_div(Fx32::from_raw(b), Rounding::Floor);
+    assert!(matches!(q, Some(q) if q <= Fx32::ONE));
+}
+```
+
+`kani::stub` is an unstable feature of Kani: the calling crate turns it on with
+`cargo kani -Z stubbing`, or in its `Cargo.toml`:
+
+```toml
+[package.metadata.kani.unstable]
+stubbing = true
+```
+
+The predicates are in `safenum::model::allows`, the models in
+`safenum::model::fx` and `safenum::model::dec`. They are proved for `Fx32<24>`
+and `Dec32<2>`; a model called in another format fails an assertion, so a proof
+cannot rest on a format nothing was shown for.
+
+| Model                               | Replaces                                       | What it allows                                                                                                             | Shown of the real operation by                                                                                                                                                                                                              |
+| ----------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checked_div`, `fx::saturating_div` | the quotients                                  | `None` for a zero divisor (only then, saturating); zero for a zero dividend; otherwise zero or of the sign of the quotient | `model_div_conforms`, all `i32` pairs                                                                                                                                                                                                       |
+| `checked_div_exact`                 | `checked_div`                                  | the exact quotient rounded per mode, `None` exactly for a zero divisor or a result out of range                            | no single harness: `fx24_div_value` or `dec2_div_value`, `div_round_rounding`, the division of the language, and the algebra that joins them; `model_div_exact_conforms_fx` and `model_div_exact_conforms_dec` on 8-bit operands; the tests |
+| `checked_div_int`                   | the quotient by an integer                     | `None` exactly for zero and `MIN / -1`; not larger than the dividend                                                       | `model_div_int_recip_conform`, all `i32` pairs                                                                                                                                                                                              |
+| `checked_recip`                     | the reciprocal                                 | `None` exactly for zero or a result out of range; the sign of the argument                                                 | the same harness, all `i32`                                                                                                                                                                                                                 |
+| `checked_exp`                       | `checked_exp`, `checked_exp2`, `checked_exp10` | never negative; `None` only for a positive argument and always for `MAX`; one at zero; zero or one step at `MIN`           | `exp_total`, all `i32`                                                                                                                                                                                                                      |
+| `checked_log`                       | `checked_ln`, `checked_log2`, `checked_log10`  | `None` for an argument that is not positive                                                                                | `model_fixed_cases_conform`                                                                                                                                                                                                                 |
+| `checked_powi`                      | the integer power                              | one for the exponent zero; zero or `None` for the base zero                                                                | the same harness                                                                                                                                                                                                                            |
+| `fx::checked_pow`                   | the power                                      | the base zero only                                                                                                         | the same harness                                                                                                                                                                                                                            |
+| `sin`, `cos`                        | the sine and the cosine                        | zero and one at zero                                                                                                       | the same harness                                                                                                                                                                                                                            |
+| `checked_atan2`                     | the arctangent                                 | `None` at the origin; zero on the positive `x` axis                                                                        | the same harness                                                                                                                                                                                                                            |
+
+Where a model says "nothing else on the value", the caller's proof holds for
+every value the type can carry: it shows that the caller handles the result, not
+that the result is right. That is the trust boundary:
+
+- A proof that passes with a model holds for the real operation as far as the
+  harness in the last column reaches. For every model but `checked_div_exact`
+  that is one harness over every input.
+- `checked_div_exact` states the value of the quotient, which is proved in two
+  parts and joined by hand (see "What it rests on"). A proof that uses it
+  inherits that.
+- The absence of panic of the real operation is not restated by a model. It is
+  what the tables above show, operation by operation; for the powers, the sine,
+  the cosine and the arctangent it is proved on the pieces and on small
+  arguments only.
+- Kani trusts a stub: nothing in the caller's run compares the model with the
+  operation. The comparison is made here, by the harnesses named above.
+
+Operations without a model, and why:
+
+- **Addition, subtraction, negation, the products, the product and quotient by
+  an integer where the value matters, rescaling, the conversions,
+  `round_to_int`, the square root, the interpolations, decoding and encoding a
+  signal, the filters.** The solver handles the operation itself: the callers
+  measured took 3 to 25 seconds with free 32-bit operands.
+- **The hypotenuse.** Nothing is proved of it on two free legs that a model
+  could state.
+- **`Dec32::checked_pow`.** Its fixed cases are proved for 8-bit exponents only.
+- **Other formats, and the 64-bit types.** No harness shows the predicates
+  there.
+
+Three callers are kept as harnesses: `model_caller_ratio` (the ratio above, 5
+seconds with `checked_div_exact`), `model_caller_sign` (a quotient then a
+product, with the model that states the sign alone) and `model_caller_signal` (a
+signal decoded, scaled and compared with a limit, with no model: 3 seconds).
+
+The harnesses of this section:
+
+| Harness                                                          | Inputs                                                               | Property                                                                                                           |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `model_div_conforms`                                             | all `i32` pairs, `Fx32<24>` (checked and saturating) and `Dec32<2>`  | the quotient is allowed by its model                                                                               |
+| `model_div_int_recip_conform`                                    | all `i32` pairs                                                      | the quotient by an integer and the reciprocal are allowed by their models                                          |
+| `model_fixed_cases_conform`                                      | all `i32`                                                            | the fixed cases of the logarithms, the powers, the sine, the cosine and the arctangent are allowed by their models |
+| `model_div_exact_conforms_fx`                                    | 8-bit dividend above -128, non-zero divisor from -8 to 7, `Fx32<24>` | the quotient is allowed by the model of its value                                                                  |
+| `model_div_exact_conforms_dec`                                   | 8-bit dividend, non-zero 8-bit divisor, `Dec32<2>`                   | the same                                                                                                           |
+| `model_caller_ratio`, `model_caller_sign`, `model_caller_signal` | see above                                                            | the three callers                                                                                                  |
 
 ## Where the proofs stop
 
