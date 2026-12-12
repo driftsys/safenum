@@ -339,11 +339,11 @@ and not to the step. The search of `checked_interp` is the same code.
 
 ## Limits
 
-- The exponentials and the logarithms exist on 64 bits, with their own kernels
-  and bounds: [The 64-bit exponentials](wide-exp.md) and
-  [The 64-bit logarithms](wide-log.md). The other faithful functions (powers,
-  sine, cosine and arctangent) exist for the 32-bit types only. Narrow a value,
-  compute, and widen the result, when its range allows.
+- The exponentials, the logarithms, the powers, the sine, the cosine and the
+  arctangent exist on 64 bits, with their own kernels and bounds:
+  [The 64-bit exponentials](wide-exp.md), [The 64-bit logarithms](wide-log.md),
+  [The 64-bit powers](wide-pow.md), [The 64-bit sine and cosine](wide-trig.md)
+  and [The 64-bit arctangent](wide-atan.md).
 - There is no decimal text of a binary value (`display`): convert to a `Dec64`
   and print that.
 - The square root and the hypotenuse run 64 iterations on 128-bit integers. On a

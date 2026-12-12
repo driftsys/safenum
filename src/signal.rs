@@ -3,7 +3,7 @@
 
 use core::fmt::{self, Write as _};
 
-use crate::{Dec32, Rounding, convert::div_round_pos};
+use crate::{Dec32, Rounding, convert::div_round_pos, text::field};
 
 /// A linear coding between a raw integer and a decimal value:
 /// `value = raw * factor + offset`.
@@ -127,30 +127,6 @@ impl<T: Copy> Signal<T> {
     }
 }
 
-/// The fill written before and after a text of `len` characters in a field
-/// of `width`, in that order: together with the text they make `width`
-/// characters, or none is written when the text is already that long. A
-/// field without an alignment is aligned to the right, as a number is.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "half of pad is at most pad: the difference does not wrap"
-)]
-pub(crate) const fn padding(
-    len: usize,
-    width: Option<usize>,
-    align: Option<fmt::Alignment>,
-) -> (usize, usize) {
-    let pad = match width {
-        Some(width) => width.saturating_sub(len),
-        None => 0,
-    };
-    match align {
-        Some(fmt::Alignment::Left) => (0, pad),
-        Some(fmt::Alignment::Center) => (pad / 2, pad - pad / 2),
-        Some(fmt::Alignment::Right) | None => (pad, 0),
-    }
-}
-
 /// The value itself when there is one, written by its own `Display` with
 /// the flags of the formatter; otherwise a fixed text: `not available`,
 /// `error` or `out of range`.
@@ -178,7 +154,8 @@ impl<T: fmt::Display> fmt::Display for Signal<T> {
             Signal::Error => "error",
             Signal::OutOfRange => "out of range",
         };
-        let (before, after) = padding(word.len(), f.width(), f.align());
+        // A word has no sign for zeros to follow: the `0` flag is not passed.
+        let (before, _, after) = field(word.len(), f.width(), false, f.align());
         let fill = f.fill();
         for _ in 0..before {
             f.write_char(fill)?;
@@ -627,33 +604,6 @@ mod tests {
             Some(102)
         );
         assert_eq!(inside.checked_encode(Dec32::from_raw(495), Floor), Some(99));
-    }
-
-    #[test]
-    fn padding_splits_the_field() {
-        use fmt::Alignment::{Center, Left, Right};
-        // No width, or a text that fills the field: nothing is added.
-        for align in [None, Some(Left), Some(Center), Some(Right)] {
-            assert_eq!(padding(5, None, align), (0, 0));
-            assert_eq!(padding(5, Some(0), align), (0, 0));
-            assert_eq!(padding(5, Some(5), align), (0, 0));
-            assert_eq!(padding(5, Some(4), align), (0, 0));
-            assert_eq!(padding(usize::MAX, Some(3), align), (0, 0));
-        }
-        // To the right when nothing is asked.
-        assert_eq!(padding(5, Some(8), None), (3, 0));
-        assert_eq!(padding(5, Some(8), Some(Right)), (3, 0));
-        assert_eq!(padding(5, Some(8), Some(Left)), (0, 3));
-        // An odd remainder puts the extra fill after the text.
-        assert_eq!(padding(5, Some(8), Some(Center)), (1, 2));
-        assert_eq!(padding(5, Some(9), Some(Center)), (2, 2));
-        assert_eq!(padding(5, Some(6), Some(Center)), (0, 1));
-        assert_eq!(padding(0, Some(7), Some(Center)), (3, 4));
-        assert_eq!(
-            padding(0, Some(usize::MAX), Some(Center)),
-            (usize::MAX / 2, usize::MAX / 2 + 1)
-        );
-        assert_eq!(padding(1, Some(usize::MAX), None), (usize::MAX - 1, 0));
     }
 
     #[test]
