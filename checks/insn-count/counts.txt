@@ -48,8 +48,8 @@ fx64_exp10                 13      956     1000
 fx64_ln                    13      691      719
 fx64_log2                  13      672      704
 fx64_log10                 11      685      715
-fx64_powi                  12     1271     1968
-fx64_pow                   10     1112     2155
+fx64_powi                  12     1194     1864
+fx64_pow                   10      954     1878
 dec64_mul                  10      180      184
 dec64_div                  10      371      383
 dec64_div_int              11      130      309
@@ -63,8 +63,8 @@ dec64_exp                  10      660      986
 dec64_exp10                12      750     1061
 dec64_ln                   12      694      716
 dec64_log10                10      997     1131
-dec64_powi                 10      813     2312
-dec64_pow                   8     1238     4504
+dec64_powi                 10      713     2111
+dec64_pow                   8     1091     4315
 signal_decode               0        5        9
 signal_encode               4       67      104
 low_pass_update             9       12       14
