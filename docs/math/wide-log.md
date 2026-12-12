@@ -44,6 +44,16 @@ mode, or as `None` when the format does not hold the integer: \\( \ln 1 = 0 \\),
 \\( \log_2 2^k = k \\) and \\( \log_{10} 10^k = k \\) for every power of the
 format.
 
+The exact points of a decimal format are found without a division, which a
+32-bit processor does in software. Since \\( 10^k = 2^k 5^k \\) with \\( 5^k \\)
+odd, a power of ten has exactly \\( k \\) trailing zero bits: the count of
+trailing zeros of the raw value gives the only possible \\( k \\), and one entry
+of the table of powers confirms it. In the same way \\( a = 2^k 10^D \\) has \\(
+D + k \\) trailing zeros, for \\( k \\) of either sign: the count less \\( D \\)
+gives the only possible \\( k \\), and \\( a \\) shifted right by \\( k \\), or
+\\( 10^D \\) shifted right by \\( -k \\), is compared with the other. Both
+shifts are exact when the answer is yes, and the comparison fails otherwise.
+
 ## The method
 
 As on 32 bits, \\( y = (\log_2 a - \log_2 S) \cdot C \\) with \\( C = S / \log_2
@@ -176,6 +186,8 @@ Monotonicity is not claimed for these functions.
   column per mode, both signs), `directed_modes_round_the_interval` and
   `results_outside_i64_are_none` check the final rounding one unit either side
   of every decision; `exact_points` covers every exact point of every format;
+  `power_of_ten_is_the_logarithm` and `power_of_two_times_is_the_exact_division`
+  compare the two tests of an exact point with the divisions they replace;
   `ln_beside_one_steps_outward_in_the_finest_formats` pins the behaviour beside
   one.
 - Unit tests `log_known_values` and `log_exact_points_and_ends` (`src/fx64.rs`,

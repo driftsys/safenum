@@ -60,9 +60,11 @@ dec64_sin                  10     1025     1072
 dec64_atan2                10     1349     1959
 dec64_lerp                 10       94      106
 dec64_exp                  10      660      986
-dec64_exp10                12      750     1061
+dec64_exp2                 10      934     1060
+dec64_exp10                12      713     1015
+dec64_log2                 12      729      750
 dec64_ln                   12      694      716
-dec64_log10                10      997     1131
+dec64_log10                10      703      731
 dec64_powi                 10      813     2312
 dec64_pow                   8     1238     4504
 signal_decode               0        5        9

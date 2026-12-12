@@ -195,7 +195,9 @@ operations! {
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
     dec64_lerp: |a, b| D64::from_raw(wide(a, b)).checked_lerp(D64::from_raw(wide(b, a)), Dec64::<4>::from_raw((a & 0x1fff) as i64), MODE);
     dec64_exp: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp(MODE), b);
+    dec64_exp2: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp2(MODE), b);
     dec64_exp10: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp10(MODE), b);
+    dec64_log2: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_log2(MODE);
     dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
     dec64_log10: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
     dec64_powi: |a, b| D64::from_raw((a >> 14) as i64).checked_powi(b & 7, MODE);
