@@ -18,7 +18,8 @@ use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
-    div_round_wide, fit_i64, isqrt_rem_wide, round_magnitude_wide, sat_i64, shr_round_wide,
+    div_round_wide, fit_i64, interp_round_run, isqrt_rem_wide, round_magnitude_wide, sat_i64,
+    shr_round_wide,
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
@@ -2659,6 +2660,158 @@ fn dec64_parse_total() {
                 _ => unreachable!(),
             }
         }
+    }
+}
+
+/// The 64-bit interpolation kernel on 8-bit ends and weights with a
+/// denominator up to 8: the result is the exact value
+/// `y0 + (y1 - y0) * num / den` rounded per the definition of each mode,
+/// and lies between the ends. (Under the model checker the division of the
+/// product is the plain one; the reciprocal that replaces it is compared
+/// with the division by the unit tests of `src/convert.rs`.)
+#[kani::proof]
+fn wide_interp_round_spec_8() {
+    let (y0, y1) = (kani::any::<i8>() as i64, kani::any::<i8>() as i64);
+    let den = kani::any::<u8>() as u64;
+    let num = kani::any::<u8>() as u64;
+    kani::assume(0 < den && den <= 8 && num <= den);
+    let mode = any_mode();
+    let r = interp_round_run(y0, y1, num, den, mode);
+    let (lo, hi) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+    assert!(lo <= r && r <= hi);
+    // Exact value n / d, compared with r by cross-multiplication.
+    let d = den as i64;
+    let n = y0 * d + (y1 - y0) * num as i64;
+    match mode {
+        Rounding::Floor => assert!(r * d <= n && n < (r + 1) * d),
+        Rounding::Ceil => assert!((r - 1) * d < n && n <= r * d),
+        Rounding::Trunc => {
+            if n >= 0 {
+                assert!(r * d <= n && n < (r + 1) * d);
+            } else {
+                assert!((r - 1) * d < n && n <= r * d);
+            }
+        }
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
+            let twice = 2 * (n - r * d);
+            assert!(-d <= twice && twice <= d);
+            if twice == d {
+                // The value is r + 1/2 and r was kept: the tie went down.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n < 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => assert!(false),
+                }
+            }
+            if twice == -d {
+                // The value is r - 1/2: the tie went up.
+                match mode {
+                    Rounding::NearestTiesAway => assert!(n > 0),
+                    Rounding::NearestTiesEven => assert!(r % 2 == 0),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// The same kernel at the ends of the range, where the slope does not fit
+/// an `i64`: from the smallest value to the largest and back, for every
+/// weight with a denominator up to 8, the result is between the ends and
+/// the weight one gives the far end.
+#[kani::proof]
+fn wide_interp_round_full_slope() {
+    let rising: bool = kani::any();
+    let (y0, y1) = if rising {
+        (i64::MIN, i64::MAX)
+    } else {
+        (i64::MAX, i64::MIN)
+    };
+    let den = kani::any::<u8>() as u64;
+    let num = kani::any::<u8>() as u64;
+    kani::assume(0 < den && den <= 8 && num <= den);
+    let r = interp_round_run(y0, y1, num, den, any_mode());
+    if num == 0 {
+        assert!(r == y0);
+    }
+    if num == den {
+        assert!(r == y1);
+    }
+}
+
+/// Interpolation with a weight in the 64-bit binary type never panics and
+/// stays between its ends, for every pair of `i64` ends and every `i64`
+/// weight: `None` exactly outside `[0, 1]`. `Fx64<32>` with a `Fx64<8>`
+/// weight.
+#[kani::proof]
+fn fx64_lerp_total() {
+    let (a, b, t): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let fx = Fx64::<32>::from_raw(a).checked_lerp(Fx64::from_raw(b), Fx64::<8>::from_raw(t), mode);
+    match fx {
+        Some(r) => assert!(0 <= t && t <= 256 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 256),
+    }
+}
+
+/// The same for the decimal type, `Dec64<4>` with a `Dec64<2>` weight, on
+/// 16-bit ends: the division by the scale is a chain of 64-bit products,
+/// which the solver does not finish on free 64-bit ends. `None` exactly
+/// outside `[0, 1]`, for every `i64` weight.
+#[kani::proof]
+fn dec64_lerp_small() {
+    let (a, b) = (kani::any::<i16>() as i64, kani::any::<i16>() as i64);
+    let t: i64 = kani::any();
+    let mode = any_mode();
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let dec =
+        Dec64::<4>::from_raw(a).checked_lerp(Dec64::from_raw(b), Dec64::<2>::from_raw(t), mode);
+    match dec {
+        Some(r) => assert!(0 <= t && t <= 100 && lo <= r.raw() && r.raw() <= hi),
+        None => assert!(t < 0 || t > 100),
+    }
+}
+
+/// Table lookup on the 64-bit types never panics and never reads out of
+/// bounds, for every table of up to four entries with arbitrary 8-bit
+/// contents (sorted or not, lengths equal or not) and every 8-bit abscissa;
+/// a result is the value of an entry at that abscissa, or lies between the
+/// values of two adjacent entries whose points bracket it. The search and
+/// the bounds do not depend on the width of the values; 8 bits keep the
+/// division within the solver's reach.
+#[kani::proof]
+#[kani::unwind(6)]
+fn interp64_total() {
+    let xs: [i8; 4] = kani::any();
+    let ys: [i8; 4] = kani::any();
+    let (nx, ny): (usize, usize) = (kani::any(), kani::any());
+    kani::assume(nx <= 4 && ny <= 4);
+    let x = kani::any::<i8>() as i64;
+    let fx = xs.map(|v| Fx64::<8>::from_raw(v as i64));
+    let fy = ys.map(|v| Fx64::<40>::from_raw(v as i64));
+    let got = Fx64::<8>::from_raw(x).checked_interp(&fx[..nx], &fy[..ny], any_mode());
+    if nx == 0 || nx != ny {
+        assert!(got.is_none());
+    }
+    if let Some(r) = got {
+        let r = r.raw();
+        let mut inside = false;
+        let mut i = 0;
+        while i < ny {
+            if xs[i] as i64 == x && r == ys[i] as i64 {
+                inside = true;
+            }
+            if i + 1 < ny {
+                let (p, q) = (ys[i] as i64, ys[i + 1] as i64);
+                let brackets = xs[i] as i64 <= x && x <= xs[i + 1] as i64;
+                if brackets && ((p <= r && r <= q) || (q <= r && r <= p)) {
+                    inside = true;
+                }
+            }
+            i += 1;
+        }
+        assert!(inside);
     }
 }
 

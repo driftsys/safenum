@@ -2863,6 +2863,241 @@ fn grid_conv64() {
     );
 }
 
+// ---- Interpolation on the 64-bit types ----
+
+/// The interpolated value by a second route: the step `|y1 - y0| * num /
+/// den` is divided natively on 128 bits, and the fraction left is rounded
+/// by [`rnd`] on a stand-in for the integer part that keeps its sign and
+/// its parity (the two things a rounding mode reads).
+fn lerp_ref64(y0: i64, y1: i64, num: u64, den: u64, m: Rounding) -> i128 {
+    let prod = y1.abs_diff(y0) as u128 * num as u128;
+    let (q, r) = ((prod / den as u128) as i128, (prod % den as u128) as i128);
+    let s = if y1 >= y0 { 1 } else { -1 };
+    let base = y0 as i128 + s * q;
+    let stand_in = if (-1..=1).contains(&base) {
+        base
+    } else {
+        base.signum() * (2 + (base & 1))
+    };
+    base - stand_in + rnd(stand_in * den as i128 + s * r, den as i128, m)
+}
+
+/// The weights of a lerp check: 0, 1, the middle, a third, and their
+/// neighbours, for the scale `one`.
+fn lerp_weights(one: i64) -> Vec<i64> {
+    let mut ts: Vec<i64> = vec![
+        0,
+        1,
+        2,
+        one / 3,
+        one / 2 - 1,
+        one / 2,
+        one / 2 + 1,
+        one - 2,
+        one - 1,
+        one,
+    ];
+    ts.retain(|t| (0..=one).contains(t));
+    ts.sort_unstable();
+    ts.dedup();
+    ts
+}
+
+/// Interpolation with a weight in `Fx64<T>`: end pairs over the whole
+/// range, weights at 0, 1, the middle and around them; the result against
+/// the reference, between the ends, and monotonic in the weight.
+fn fx64_lerp_chk<const F: u32, const T: u32>() {
+    let one = 1i64 << T;
+    let ts = lerp_weights(one);
+    let g: Vec<i64> = grid64(T as u64 * 31 + F as u64)
+        .into_iter()
+        .step_by(5)
+        .collect();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i64> = None;
+                for &t in &ts {
+                    let got = Fx64::<F>::from_raw(a)
+                        .checked_lerp(Fx64::from_raw(b), Fx64::<T>::from_raw(t), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = lerp_ref64(a, b, t as u64, one as u64, m);
+                    assert_eq!(got as i128, want, "F={F} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Fx64::<F>::from_raw(1), Fx64::<F>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(-1), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(one + 1), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(i64::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Fx64::<T>::from_raw(i64::MIN), m), None);
+    }
+}
+
+fn dec64_lerp_chk<const D: u32, const T: u32>() {
+    let one = p10(T) as i64;
+    let ts = lerp_weights(one);
+    let g: Vec<i64> = grid64(T as u64 * 37 + D as u64)
+        .into_iter()
+        .step_by(5)
+        .collect();
+    for &a in &g {
+        for &b in &g {
+            for m in MODES {
+                let mut prev: Option<i64> = None;
+                for &t in &ts {
+                    let got = Dec64::<D>::from_raw(a)
+                        .checked_lerp(Dec64::from_raw(b), Dec64::<T>::from_raw(t), m)
+                        .expect("weight in range")
+                        .raw();
+                    let want = lerp_ref64(a, b, t as u64, one as u64, m);
+                    assert_eq!(got as i128, want, "D={D} T={T} {a}->{b} t={t} {m:?}");
+                    assert!(a.min(b) <= got && got <= a.max(b));
+                    if let Some(p) = prev {
+                        assert!(if a <= b { p <= got } else { p >= got }, "not monotonic");
+                    }
+                    prev = Some(got);
+                }
+                assert_eq!(prev, Some(b), "t = 1 gives the far end");
+            }
+        }
+    }
+    for m in MODES {
+        let (a, b) = (Dec64::<D>::from_raw(1), Dec64::<D>::from_raw(2));
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(-1), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(one + 1), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(i64::MAX), m), None);
+        assert_eq!(a.checked_lerp(b, Dec64::<T>::from_raw(i64::MIN), m), None);
+    }
+}
+
+/// Every weight format of both types, with the end formats at both ends of
+/// their range and in the middle.
+#[test]
+fn grid_lerp64() {
+    macro_rules! weights {
+        ($f:ident, $a:literal, [$($t:literal),*]) => { $( $f::<$a, $t>(); )* };
+    }
+    weights!(
+        fx64_lerp_chk,
+        32,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    cross2!(fx64_lerp_chk, [0, 62], [0, 1, 31, 32, 33, 62]);
+    weights!(
+        dec64_lerp_chk,
+        4,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+    cross2!(dec64_lerp_chk, [0, 18], [0, 1, 9, 10, 18]);
+}
+
+/// [`interp_chk`] for the 64-bit types: the points and the values span the
+/// whole `i64` range, so that a segment and a slope can exceed 2^63.
+fn interp64_chk<const F: u32, const G: u32, const D: u32, const D2: u32>(seed: u64) {
+    let mut r = Rng(seed | 1);
+    for n in [1usize, 2, 3, 4, 5, 7, 8, 9, 16, 17, 31, 64, 300] {
+        for variant in 0..6 {
+            let (narrow, small_y, dups) =
+                (variant & 1 == 1, (2..4).contains(&variant), variant >= 4);
+            let mut px: Vec<i64> = (0..n)
+                .map(|_| if narrow { r.i64() >> 52 } else { r.i64() })
+                .collect();
+            px.sort_unstable();
+            if dups {
+                // Repeat some points: a non-decreasing table.
+                for k in 1..n {
+                    if r.next().is_multiple_of(3) {
+                        px[k] = px[k - 1];
+                    }
+                }
+                px.sort_unstable();
+            } else {
+                px.dedup();
+            }
+            let n = px.len();
+            let py: Vec<i64> = (0..n)
+                .map(|_| {
+                    if small_y {
+                        (r.next() % 7) as i64 - 3
+                    } else {
+                        r.i64()
+                    }
+                })
+                .collect();
+            let fx: Vec<Fx64<F>> = px.iter().map(|&v| Fx64::from_raw(v)).collect();
+            let fy: Vec<Fx64<G>> = py.iter().map(|&v| Fx64::from_raw(v)).collect();
+            let dx: Vec<Dec64<D>> = px.iter().map(|&v| Dec64::from_raw(v)).collect();
+            let dy: Vec<Dec64<D2>> = py.iter().map(|&v| Dec64::from_raw(v)).collect();
+            let mut probes = vec![i64::MIN, i64::MAX, 0];
+            for &p in &px {
+                probes.extend([p.saturating_sub(1), p, p.saturating_add(1)]);
+            }
+            for w in px.windows(2) {
+                probes.push(((w[0] as i128 + w[1] as i128) / 2) as i64);
+                probes.push(((w[0] as i128 + w[1] as i128 + 1) / 2) as i64);
+            }
+            for &x in &probes {
+                for m in MODES {
+                    let want = if x < px[0] || x > px[n - 1] {
+                        None
+                    } else {
+                        let i = px.iter().rposition(|&p| p <= x).unwrap();
+                        if px[i] == x {
+                            Some(py[i] as i128)
+                        } else {
+                            let (num, den) = (x.abs_diff(px[i]), px[i + 1].abs_diff(px[i]));
+                            Some(lerp_ref64(py[i], py[i + 1], num, den, m))
+                        }
+                    };
+                    let got = Fx64::<F>::from_raw(x).checked_interp(&fx, &fy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                    let got = Dec64::<D>::from_raw(x).checked_interp(&dx, &dy, m);
+                    assert_eq!(
+                        got.map(|v| v.raw() as i128),
+                        want,
+                        "{px:?} {py:?} x={x} {m:?}"
+                    );
+                }
+            }
+            // Mismatched lengths and the empty table.
+            assert_eq!(fx[0].checked_interp(&fx, &fy[..n - 1], Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..n - 1], &fy, Floor), None);
+            assert_eq!(fx[0].checked_interp(&fx[..0], &fy[..0], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx, &dy[..n - 1], Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..n - 1], &dy, Floor), None);
+            assert_eq!(dx[0].checked_interp(&dx[..0], &dy[..0], Floor), None);
+        }
+    }
+}
+
+#[test]
+fn grid_interp64() {
+    interp64_chk::<0, 0, 0, 0>(1);
+    interp64_chk::<32, 48, 4, 12>(0x9E37_79B9);
+    interp64_chk::<62, 0, 18, 0>(0xDEAD_BEEF_0001);
+    interp64_chk::<8, 62, 1, 18>(77_777);
+}
+
 /// Arguments for the 64-bit exponentials of a format with scale `den`:
 /// small values, every integer and its neighbours, and a sample of the
 /// window in which the result is neither zero nor out of range.

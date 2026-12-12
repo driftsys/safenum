@@ -228,6 +228,8 @@ macro_rules! dec64 {
         bb(a.checked_log10(m));
         bb(a.checked_powi(bb(3), m));
         bb(a.checked_pow(b, m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
     })*};
 }
 
@@ -259,6 +261,8 @@ macro_rules! fx64 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
+        bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_exp(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));

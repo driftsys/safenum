@@ -169,6 +169,12 @@ operations! {
     fx64_sin: |a, b| (F64::from_raw(wide(a, b)).sin(MODE), b);
     fx64_cos: |a, b| (F64::from_raw(wide(a, b)).cos(MODE), b);
     fx64_atan2: |a, b| F64::from_raw(wide(a, b)).checked_atan2(F64::from_raw(wide(b, a)), MODE);
+    fx64_lerp: |a, b| F64::from_raw(wide(a, b)).checked_lerp(F64::from_raw(wide(b, a)), Fx64::<16>::from_raw((a & 0xffff) as i64), MODE);
+    fx64_interp: |a, b| {
+        let xs = [F64::from_raw(i64::MIN), F64::from_raw(wide(b, a) | 1), F64::from_raw(i64::MAX)];
+        let ys = [F64::from_raw(wide(a, b)), F64::from_raw(wide(b, b)), F64::from_raw(wide(a, a))];
+        F64::from_raw(wide(a, a)).checked_interp(&xs, &ys, MODE)
+    };
     fx64_exp: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp(MODE);
     fx64_exp2: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp2(MODE);
     fx64_exp10: |a, b| F64::from_raw(wide(a >> 16, b)).checked_exp10(MODE);
@@ -186,6 +192,7 @@ operations! {
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
     dec64_sin: |a, b| (D64::from_raw(wide(a, b)).sin(MODE), b);
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
+    dec64_lerp: |a, b| D64::from_raw(wide(a, b)).checked_lerp(D64::from_raw(wide(b, a)), Dec64::<4>::from_raw((a & 0x1fff) as i64), MODE);
     dec64_exp: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp(MODE), b);
     dec64_exp10: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp10(MODE), b);
     dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);

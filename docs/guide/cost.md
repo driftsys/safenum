@@ -65,6 +65,7 @@ instruction pays more for every division.
 | Wide products and divisions     | arctangent (four software divisions), powers                                                                                   | 1,300 to 3,100       |
 | Four 64-bit multiplications     | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280           |
 | A reciprocal, then the same     | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400           |
+| A 128-bit product, divided      | the 64-bit interpolation: shifted (binary weight), by a constant (decimal weight), by a run-time reciprocal (table)            | 50, 100, 420         |
 | A loop of 64 steps on 128 bits  | the 64-bit square root and hypotenuse                                                                                          | 2,800 to 3,300       |
 | Two-limb products               | the exponentials, logarithms, sine and cosine of the 64-bit types                                                              | 650 to 1,150         |
 | The same, or a 128-bit division | the powers of the 64-bit types (the most is a decimal fractional exponent)                                                     | 800 to 4,500         |

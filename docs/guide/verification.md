@@ -97,7 +97,10 @@ Proved for all inputs:
   logarithms: the exact points; the absence of panic of both kernels and of the
   logarithms as a whole. Their sine, cosine and arctangent: the fixed cases; the
   absence of panic of the reduction for every argument, and of the kernels on
-  arguments of 8 significant bits.
+  arguments of 8 significant bits. Their interpolation: the kernel against the
+  definition of each mode on 8-bit ends; the absence of panic of the binary
+  `checked_lerp` for every 64-bit input, and of a table lookup for every table
+  of up to four 8-bit entries.
 - Filters: from any state it can be in, the low-pass filter keeps its output and
   its state between its inputs, and approaches a constant input without passing
   it; the integrator keeps its sum and its value within the limits.
@@ -216,7 +219,7 @@ a possible panic.
 | Text of the line                                                                                       | What it is                                                                                                           |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction |
-| `None => 0,`, `None => None,`, `None => Self(0),`                                                      | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
+| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`                                | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail               |
 | `}` in `src/filter.rs`                                                                                 | the end of `if let Some(slot)` in the moving average: the index is always inside the window                          |
 
 These branches exist so that the compiled code holds no panic
