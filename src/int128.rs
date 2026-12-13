@@ -151,7 +151,7 @@ pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
 /// its dividend fits one word.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "u is a u64, so the left side of the test is below 2^97, and q * q is the product of two u64; s1 is a u64 that is not zero, so s1 * 2^32 + q fits a u128 and exceeds the one that may be taken off"
+    reason = "twice the remainder is even, so the low bit of a1 is added without a carry; u is a u64, so the left side of the test is below 2^97, and q * q is the product of two u64; s1 is a u64 that is not zero, so s1 * 2^32 + q fits a u128 and exceeds the one that may be taken off"
 )]
 pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
     #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
@@ -164,7 +164,7 @@ pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
     // s1, so twice it fits. None of the three wraps.
     let half = (r1 << 31).wrapping_add(a1 >> 1);
     let q = div_nz(half, s1);
-    let u = (half.wrapping_sub(q.wrapping_mul(s1)) << 1) | (a1 & 1);
+    let u = (half.wrapping_sub(q.wrapping_mul(s1)) << 1) + (a1 & 1);
     let over = (((u as u128) << 32) + a0 as u128) < (q as u128) * (q as u128);
     let root = ((s1 as u128) << 32) + q as u128 - over as u128;
     #[expect(
@@ -182,7 +182,7 @@ pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
 /// bits.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "u is a u32, so the left side of the test is below 2^49, and q * q is the product of two u32; s0 is at least 2^15, so s0 * 2^16 + q fits a u64 and exceeds the one that may be taken off"
+    reason = "twice the remainder is even, so the low bit of b1 is added without a carry; u is a u32, so the left side of the test is below 2^49, and q * q is the product of two u32; s0 is at least 2^15, so s0 * 2^16 + q fits a u64 and exceeds the one that may be taken off"
 )]
 pub(crate) const fn isqrt_rem_word(n: u64) -> (u64, u64) {
     #[expect(clippy::cast_possible_truncation, reason = "the two halves of a u64")]
@@ -195,7 +195,7 @@ pub(crate) const fn isqrt_rem_word(n: u64) -> (u64, u64) {
         Some(q) => q,
         None => 0,
     };
-    let u = (half.wrapping_sub(q.wrapping_mul(s0)) << 1) | (b1 & 1);
+    let u = (half.wrapping_sub(q.wrapping_mul(s0)) << 1) + (b1 & 1);
     let over = (((u as u64) << 16) + b0 as u64) < (q as u64) * (q as u64);
     let s1 = ((s0 as u64) << 16) + q as u64 - over as u64;
     // s1 is the root of n: s1 * s1 <= n.
