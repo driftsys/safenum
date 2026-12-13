@@ -99,15 +99,15 @@ more digits are exact: there is no rounding inside them.
 
   The text written without flags is unchanged, and is the one `parse` reads
   back. No allocation: the characters go to the formatter one part at a time.
-- **`checked_text`** writes the same text as `Display` into a byte buffer the
-  caller supplies, and returns the written part, in ASCII. It uses integer
-  arithmetic only: a program that calls it and not `Display` does not link
-  `core::fmt`, and it is a `const fn`, so the text of a constant can be written
-  by the compiler. `None` when the buffer is shorter than this value's text;
-  nothing is then written, and nothing is ever written after the text. The
-  constant `TEXT_LEN` is the length of the longest text of the type, 11 bytes
-  for `D = 0` and 12 otherwise: a buffer of that length is never refused. Cost:
-  one 32-bit division by ten per character.
+- **`checked_text`** writes the text of `Display` without flags (`{}`: no width,
+  fill, sign or precision) into a byte buffer the caller supplies, and returns
+  the written part, in ASCII. It uses integer arithmetic only: a program that
+  calls it and not `Display` does not link `core::fmt`, and it is a `const fn`,
+  so the text of a constant can be written by the compiler. `None` when the
+  buffer is shorter than this value's text; nothing is then written, and nothing
+  is ever written after the text. The constant `TEXT_LEN` is the length of the
+  longest text of the type, 11 bytes for `D = 0` and 12 otherwise: a buffer of
+  that length is never refused. Cost: one 32-bit division by ten per character.
 - **`parse`** reads `-?digits(.digits)?` with one to `D` fractional digits (none
   for `D = 0`), padding missing digits with zeros. It never rounds: `Invalid`
   for any other syntax (`+`, spaces, exponent, empty parts), `TooManyDigits` for
