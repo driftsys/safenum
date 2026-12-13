@@ -9,7 +9,7 @@
 //! root is rounded by [`sqrt_round_wide`].
 
 use crate::Rounding;
-use crate::convert::{Reciprocal, isqrt_rem, sqrt_start};
+use crate::convert::{Reciprocal, div_nz, isqrt_rem};
 
 /// Rounds a quotient given by its floor `q` and its remainder `0 <= r < d`,
 /// for a dividend whose sign is `negative`.
@@ -120,40 +120,100 @@ pub(crate) const fn round_magnitude_wide(
 /// Integer square root with remainder of a 128-bit value: the largest `q`
 /// with `q * q <= n`, and `n - q * q` (which is at most `2 * q`).
 ///
-/// The digit-by-digit method of [`isqrt_rem`] on twice the width, no
-/// division and no multiplication. The steps whose bit is in the high word
-/// are the root of that word, taken with [`isqrt_rem`]; the others run on
-/// the whole value, from the highest power of four in `n`
-/// ([`sqrt_start`]). One step per bit of the root: half the bit length of
-/// `n`, rounded up, so 64 at most and none for zero.
+/// A value of one word is the root of that word ([`isqrt_rem`]). A larger
+/// one is shifted left by an even count until its high word is at least
+/// `2^62`; the root of that word, one division by it and one correction
+/// give the root of the shifted value ([`isqrt_normalized`]), and the
+/// root of `n` is that root shifted right by half the count. The
+/// remainder is `n` less the square of the root. No step on the whole
+/// width: see `docs/math/sqrt.md`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "q is below 2^127 and has no bit at or below `bit`, so both sums fit; rem >= t is tested before the subtraction; the two words of the remainder are joined by a sum of disjoint bits"
+    reason = "the count is below 64, since the high word is not zero; q is the root of n, so q * q <= n"
 )]
 pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
-    // Zero has no step. Leaving here, the loop below is entered with a bit
-    // to decide.
-    if n == 0 {
-        return (0, 0);
-    }
-    // The steps whose bit is in the high word. The root so far has no bit
-    // below that one, so its low word is zero, t is a multiple of 2^64 and
-    // the low word of the remainder takes no part: these steps are the
-    // root of the high word, with its remainder.
     #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
     let (hi, lo) = ((n >> 64) as u64, n as u64);
-    let (q_hi, rem_hi) = isqrt_rem(hi);
-    // The steps whose bit is in the low word: from 2^62 after the high
-    // word, or from the highest power of four in the low word.
-    let mut rem = ((rem_hi as u128) << 64) + lo as u128;
-    let mut q = (q_hi as u128) << 64;
-    let mut bit = if hi != 0 { 1u64 << 62 } else { sqrt_start(lo) };
+    if hi == 0 {
+        let (q, rem) = isqrt_rem(lo);
+        return (q as u128, rem as u128);
+    }
+    let shift = hi.leading_zeros() & !1;
+    let q = (isqrt_normalized(n << shift) >> (shift / 2)) as u128;
+    (q, n - q * q)
+}
+
+/// The integer square root of a 128-bit value whose high word is at least
+/// `2^62`.
+///
+/// With the value written `hi * 2^64 + a1 * 2^32 + a0`, the root `s1` of
+/// `hi` and its remainder `r1`: the quotient `q` of `r1 * 2^32 + a1` by
+/// `2 * s1`, with remainder `u`, gives the candidate `s1 * 2^32 + q`,
+/// which is the root or one more. It is one more exactly when
+/// `u * 2^32 + a0 < q * q`. The division is taken on the halves, so that
+/// its dividend fits one word.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "s1 is in [2^31, 2^32) and r1 <= 2 * s1, so half is below 2^64 and q is at most 2^32; q * s1 <= half; u is below 2 * s1 < 2^33, so the left side of the test is below 2^66; s1 * 2^32 + q is at most 2^64, and it is 2^64 only with q = 2^32, when u is a1, below 2^32, so the test holds and one is taken off"
+)]
+const fn isqrt_normalized(n: u128) -> u64 {
+    #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
+    let (hi, lo) = ((n >> 64) as u64, n as u64);
+    let (s1, r1) = isqrt_rem_word(hi);
+    let (a1, a0) = (lo >> 32, lo & 0xffff_ffff);
+    // floor((r1 * 2^32 + a1) / (2 * s1)), from the halves.
+    let half = (r1 << 31) + (a1 >> 1);
+    let q = div_nz(half, s1);
+    let u = ((half - q * s1) << 1) + (a1 & 1);
+    let over = (((u as u128) << 32) + a0 as u128) < (q as u128) * (q as u128);
+    let root = ((s1 as u128) << 32) + q as u128 - over as u128;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the root of a u128, below 2^64"
+    )]
+    {
+        root as u64
+    }
+}
+
+/// The integer square root with remainder of a word that is at least
+/// `2^62`: the step of [`isqrt_normalized`] on half the width, from the
+/// root of the high half ([`isqrt_rem_half`]). Its division is one of 32
+/// bits.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "s0 is in [2^15, 2^16) and r0 <= 2 * s0, so half is below 2^32 and q is at most 2^16; q * s0 <= half; u is below 2 * s0 < 2^17; s0 * 2^16 + q is at most 2^32, and it is 2^32 only with q = 2^16, when the test holds and one is taken off; s1 is the root of n, so s1 * s1 <= n"
+)]
+const fn isqrt_rem_word(n: u64) -> (u64, u64) {
+    #[expect(clippy::cast_possible_truncation, reason = "the two halves of a u64")]
+    let (hi, lo) = ((n >> 32) as u32, n as u32);
+    let (s0, r0) = isqrt_rem_half(hi);
+    let (b1, b0) = (lo >> 16, lo & 0xffff);
+    let half = (r0 << 15) + (b1 >> 1);
+    let q = match half.checked_div(s0) {
+        Some(q) => q,
+        None => 0,
+    };
+    let u = ((half - q * s0) << 1) + (b1 & 1);
+    let over = (((u as u64) << 16) + b0 as u64) < (q as u64) * (q as u64);
+    let s1 = ((s0 as u64) << 16) + q as u64 - over as u64;
+    (s1, n - s1 * s1)
+}
+
+/// The integer square root with remainder of a half word that is at least
+/// `2^30`: the sixteen steps of [`isqrt_rem`], on 32 bits.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q is below 2^31 and has no bit at or below the current one, so the sums fit; the remainder is tested against t before the subtraction"
+)]
+const fn isqrt_rem_half(n: u32) -> (u32, u32) {
+    let (mut rem, mut q, mut bit) = (n, 0u32, 1u32 << 30);
     while bit != 0 {
-        let t = q + bit as u128;
+        let t = q + bit;
         q >>= 1;
         if rem >= t {
             rem -= t;
-            q += bit as u128;
+            q += bit;
         }
         bit >>= 2;
     }
@@ -502,9 +562,9 @@ mod tests {
         );
     }
 
-    /// One step per bit of the root, on either side of the two words: at
-    /// every bit length of the radicand the root has half as many bits,
-    /// rounded up, and is the root.
+    /// On either side of the two words: at every bit length of the
+    /// radicand the root has half as many bits, rounded up, and is the
+    /// root.
     #[test]
     fn isqrt_rem_wide_at_every_bit_length() {
         assert_eq!(isqrt_rem_wide(0), (0, 0));
@@ -516,6 +576,91 @@ mod tests {
                 assert_eq!(q * q + rem, n, "{n}");
                 assert!(rem <= 2 * q, "{n}");
             }
+        }
+    }
+
+    #[test]
+    fn isqrt_rem_half_table() {
+        for (n, want) in [
+            (1u32 << 30, (1u32 << 15, 0u32)),
+            ((1 << 30) + 1, (1 << 15, 1)),
+            // 32769^2 = 2^30 + 2^16 + 1.
+            ((1 << 30) + (1 << 16), (1 << 15, 1 << 16)),
+            ((1 << 30) + (1 << 16) + 1, ((1 << 15) + 1, 0)),
+            // 46340^2 = 2147395600, 46341^2 = 2147488281.
+            (0x7fff_ffff, (46_340, 88_047)),
+            (1 << 31, (46_340, 88_048)),
+            // 65535^2 = 2^32 - 2^17 + 1.
+            (u32::MAX - (1 << 17) + 2, (65_535, 0)),
+            (u32::MAX - (1 << 17) + 1, (65_534, 131_068)),
+            (u32::MAX - (1 << 17) + 3, (65_535, 1)),
+            (u32::MAX, (65_535, 131_070)),
+        ] {
+            assert_eq!(isqrt_rem_half(n), want, "{n}");
+        }
+    }
+
+    #[test]
+    fn isqrt_rem_word_table() {
+        for (n, want) in [
+            (1u64 << 62, (1u64 << 31, 0u64)),
+            ((1 << 62) + 1, (1 << 31, 1)),
+            // (2^31 + 1)^2 = 2^62 + 2^32 + 1: the candidate is one more
+            // than the root just below it.
+            ((1 << 62) + (1 << 32), (1 << 31, 1 << 32)),
+            ((1 << 62) + (1 << 32) + 1, ((1 << 31) + 1, 0)),
+            // 3037000499^2 = 9223372030926249001, the root of 2^63.
+            (1 << 63, (3_037_000_499, 5_928_526_807)),
+            (9_223_372_030_926_249_001, (3_037_000_499, 0)),
+            (9_223_372_030_926_249_000, (3_037_000_498, 6_074_000_996)),
+            // The root of the high half is 65535 with the largest
+            // remainder: the quotient is 2^16 and one is taken off.
+            (0xffff_ffff_0000_0000, (u32::MAX as u64, u32::MAX as u64)),
+            // (2^32 - 1)^2 = 2^64 - 2^33 + 1.
+            (u64::MAX - (1 << 33) + 2, (u32::MAX as u64, 0)),
+            (u64::MAX - (1 << 33) + 1, ((1 << 32) - 2, (1 << 33) - 4)),
+            (u64::MAX, (u32::MAX as u64, (1 << 33) - 2)),
+        ] {
+            assert_eq!(isqrt_rem_word(n), want, "{n}");
+        }
+    }
+
+    /// The root of a word from the root of its high half is the root the
+    /// loop on the whole word finds, and the root of two words is the
+    /// root: around squares, and on values without structure.
+    #[test]
+    fn isqrt_by_division_is_the_root() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            x
+        };
+        for _ in 0..20_000 {
+            let word = next() | (1 << 62);
+            assert_eq!(
+                isqrt_rem_word(word),
+                crate::convert::isqrt_rem(word),
+                "{word}"
+            );
+            let root = next() | (1 << 63);
+            for s in [root, root & !0xffff_ffff, root | 0xffff_ffff] {
+                let square = s as u128 * s as u128;
+                assert_eq!(isqrt_normalized(square), s, "{s}");
+                assert_eq!(isqrt_normalized(square - 1), s - 1, "{s}");
+                assert_eq!(
+                    isqrt_normalized(square + next() as u128 % (2 * s as u128)),
+                    s
+                );
+            }
+            let n = ((word as u128) << 64) | next() as u128;
+            let q = isqrt_normalized(n) as u128;
+            assert!(q * q <= n, "{n}");
+            assert!(
+                (q + 1).checked_mul(q + 1).is_none_or(|above| n < above),
+                "{n}"
+            );
         }
     }
 

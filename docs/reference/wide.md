@@ -315,11 +315,12 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
   (one column per mode, both signs), `isqrt_rem_wide_at_every_bit_length`,
-  `isqrt_rem_wide_table`, `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table`
-  (one column per mode); in `src/fx64.rs` and `src/dec64.rs`,
-  `sqrt_known_values`, `recip_known_values`, `hypot_known_values`,
-  `mul_to_formats`, `mul_to_range`, `div_to_formats`, `div_to_range`, and
-  `mul_to_two_divisions` for the decimal.
+  `isqrt_rem_wide_table`, `isqrt_rem_wide_is_the_root`, `isqrt_rem_half_table`,
+  `isqrt_rem_word_table`, `isqrt_by_division_is_the_root`,
+  `sqrt_round_wide_table` (one column per mode); in `src/fx64.rs` and
+  `src/dec64.rs`, `sqrt_known_values`, `recip_known_values`,
+  `hypot_known_values`, `mul_to_formats`, `mul_to_range`, `div_to_formats`,
+  `div_to_range`, and `mul_to_two_divisions` for the decimal.
 - `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
   `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
   `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests
