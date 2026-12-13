@@ -212,6 +212,8 @@ impl<const F: u32> Fx32<F> {
     /// assert_eq!(Fx32::<8>::from_raw(-90_00).checked_rem_euclid(turn), Some(Fx32::<8>::from_raw(270_00)));
     /// assert_eq!(Fx32::<8>::from_raw(450_00).checked_rem_euclid(turn), Some(Fx32::<8>::from_raw(90_00)));
     /// assert_eq!(Fx32::<8>::MIN.checked_rem_euclid(Fx32::<8>::from_raw(-1)), Some(Fx32::<8>::ZERO));
+    /// // By zero there is no remainder.
+    /// assert_eq!(turn.checked_rem_euclid(Fx32::<8>::ZERO), None);
     /// ```
     #[inline]
     pub const fn checked_rem_euclid(self, rhs: Self) -> Option<Self> {

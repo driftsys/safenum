@@ -535,6 +535,8 @@ impl<const F: u32> Fx64<F> {
     /// assert_eq!(Fx64::<8>::from_raw(-90_00).checked_rem_euclid(turn), Some(Fx64::<8>::from_raw(270_00)));
     /// assert_eq!(Fx64::<8>::from_raw(450_00).checked_rem_euclid(turn), Some(Fx64::<8>::from_raw(90_00)));
     /// assert_eq!(Fx64::<8>::MIN.checked_rem_euclid(Fx64::<8>::from_raw(-1)), Some(Fx64::<8>::ZERO));
+    /// // By zero there is no remainder.
+    /// assert_eq!(turn.checked_rem_euclid(Fx64::<8>::ZERO), None);
     /// ```
     #[inline]
     pub const fn checked_rem_euclid(self, rhs: Self) -> Option<Self> {
