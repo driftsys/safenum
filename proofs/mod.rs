@@ -364,6 +364,40 @@ fn fx_display_bound() {
     assert!(shown == (raw as i64) * 1_000_000_000);
 }
 
+/// The fractional part is the remainder of the division towards zero: below
+/// one unit in magnitude, of the sign of the value or zero, and the value
+/// less it is a whole number of units. No other value has the three
+/// properties, so this fixes the result for every raw value.
+macro_rules! fract_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let raw: $raw = kani::any();
+            let one = <$ty>::ONE.raw() as i128;
+            let f = <$ty>::from_raw(raw).fract().raw() as i128;
+            assert!(-one < f && f < one);
+            assert!(f == 0 || (f < 0) == (raw < 0));
+            assert!((raw as i128 - f) % one == 0);
+        }
+    };
+}
+fract_proof!(dec32_fract_exact, Dec32<2>, i32);
+fract_proof!(fx32_fract_exact, Fx32<24>, i32);
+fract_proof!(fx64_fract_exact, Fx64<40>, i64);
+
+/// The same three properties for the 64-bit decimal, whose fractional part
+/// goes through the multiplication by a reciprocal of `10^D`: the solver
+/// follows it for every value that fits 32 bits, not for every `i64`. The
+/// oracle tests compare the whole range with the 128-bit remainder.
+#[kani::proof]
+fn dec64_fract_exact() {
+    let raw = kani::any::<i32>() as i64;
+    let f = Dec64::<4>::from_raw(raw).fract().raw();
+    assert!(-10_000 < f && f < 10_000);
+    assert!(f == 0 || (f < 0) == (raw < 0));
+    assert!((raw - f) % 10_000 == 0);
+}
+
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
 #[kani::proof]
 fn dec2_round_to_int_bounded() {

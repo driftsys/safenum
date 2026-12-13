@@ -506,6 +506,32 @@ impl<const F: u32> Fx64<F> {
         shr_round(self.0, F, mode)
     }
 
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// let x = Fx64::<8>::from_raw(0x0c80);
+    /// assert_eq!(x.fract(), Fx64::<8>::from_raw(0x80));
+    /// assert_eq!(Fx64::<8>::ONE.fract(), Fx64::<8>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Fx64::<8>::from_raw(-0x0c80);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Fx64::<8>::from_raw(-0x80));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the divisor is ONE = 2^F >= 1: never zero, never -1"
+    )]
+    pub const fn fract(self) -> Self {
+        Self(self.0 % Self::ONE.0)
+    }
+
     /// The same value with `F2` fractional bits: exact towards more bits,
     /// rounded per `mode` towards fewer. `None` if it does not fit.
     #[expect(
