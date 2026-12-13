@@ -19,6 +19,8 @@ derived form was `Dec32(1234)`.)
 | `saturating_add`, `saturating_sub`      | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
 | `checked_neg`, `checked_abs`            | exact                                                                                                                                              | `None` for `Dec32::MIN`                                                                                            |
 | `==`, `<`, `cmp`                        | order of the values (same `D` only, by the type)                                                                                                   | never                                                                                                              |
+| `checked_mul_add(b, c, mode)`           | `fit(round((a * b + c * 10^D) / 10^D, mode))`: product and sum exact, one rounding, of the sum                                                     | `None` if the rounded sum does not fit                                                                             |
+| `saturating_mul_add(b, c, mode)`        | the same with `sat`                                                                                                                                | never                                                                                                              |
 | `checked_mul_int(k)`                    | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`              | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
 | `checked_mul_to::<D2, OUT>(b, m)`       | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
@@ -49,6 +51,13 @@ derived form was `Dec32(1234)`.)
 Addition, subtraction, comparison, `checked_mul_int`, and `checked_rescale` to
 more digits are exact: there is no rounding inside them.
 
+- **`checked_mul_add`** computes `a * b + c` with one rounding: the product
+  keeps all its digits, `c` is added exactly, and the sum is rounded. Its error
+  is that of `checked_mul`. Against `checked_mul` then `checked_add` it differs
+  in two ways: the mode applies to the sum (`Trunc` goes towards zero of the
+  result, and a tie is a tie of the result), and a product outside the range is
+  not refused when the sum is inside. `saturating_mul_add` clamps the rounded
+  sum.
 - **`checked_div_int`** errs by less than one raw step for the directed modes,
   and by at most half a raw step for the nearest modes.
 - **`checked_div_to`** computes `fit(round(a * 10^(OUT + D2 - D) / b, mode))`:
@@ -204,13 +213,13 @@ more digits are exact: there is no rounding inside them.
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
-  `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
-  `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
-  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
-  `None` on a zero divisor; the value of the quotient is established by the
-  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
-  `display_field_total` (the fill, the zeros and the number make the width
-  exactly, for every length, width, zero flag and alignment) and
+  `dec2_mul_add_value`, `dec2_from_int_exact`, `dec2_mul_int_exact`,
+  `dec2_div_int_total`, `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per
+  mode), `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either
+  scaling path, `None` on a zero divisor; the value of the quotient is
+  established by the tests), `dec2_parse_total` (no panic on any text of up to
+  four bytes), `display_field_total` (the fill, the zeros and the number make
+  the width exactly, for every length, width, zero flag and alignment) and
   `decimal_len_total` (the number of digits of every `u64`, counted by the
   function of `src/buffer.rs` that the byte buffer uses too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;

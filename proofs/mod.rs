@@ -307,6 +307,89 @@ fn fx24_mul_total() {
     assert!(sat_i32(floor) <= p.raw() && p.raw() <= sat_i32(floor + 1));
 }
 
+/// `a * b + c` on the 32-bit types, every triple of `i32` and every mode:
+/// no panic; the checked value is the saturating one; and a result inside
+/// the range is the exact sum `a * b + c * ONE` over `ONE`, rounded as the
+/// mode defines: one rounding, of the sum.
+macro_rules! mul_add_value_proof {
+    ($name:ident, $ty:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+            let mode = any_mode();
+            let (x, y, z) = (<$ty>::from_raw(a), <$ty>::from_raw(b), <$ty>::from_raw(c));
+            let one = <$ty>::ONE.raw() as i64;
+            let sum = (a as i64) * (b as i64) + (c as i64) * one;
+            let clamped = x.saturating_mul_add(y, z, mode).raw();
+            match x.checked_mul_add(y, z, mode) {
+                Some(v) => {
+                    assert!(v.raw() == clamped);
+                    assert!(is_rounded_wide(
+                        sum as i128,
+                        one as i128,
+                        mode,
+                        v.raw() as i128
+                    ));
+                }
+                None => assert!(clamped == if sum < 0 { i32::MIN } else { i32::MAX }),
+            }
+        }
+    };
+}
+mul_add_value_proof!(fx24_mul_add_value, Fx32<24>);
+mul_add_value_proof!(dec2_mul_add_value, Dec32<2>);
+
+/// `a * b + c` on the 64-bit types, every triple of `i64`: no panic, and
+/// the two forms agree. The value is the subject of `wide_mul_add_small`
+/// and of the oracle tests.
+#[kani::proof]
+fn wide_mul_add_total() {
+    let (a, b, c): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y, z) = (
+        Fx64::<32>::from_raw(a),
+        Fx64::<32>::from_raw(b),
+        Fx64::<32>::from_raw(c),
+    );
+    let clamped = x.saturating_mul_add(y, z, mode).raw();
+    match x.checked_mul_add(y, z, mode) {
+        Some(v) => assert!(v.raw() == clamped),
+        None => assert!(clamped == i64::MIN || clamped == i64::MAX),
+    }
+}
+
+/// `a * b + c` on 8-bit raw values, in eighths (`Fx64<3>`) and in tenths
+/// (`Dec64<1>`): the exact sum rounded as the mode defines.
+#[kani::proof]
+fn wide_mul_add_small() {
+    let (a, b, c): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let (wa, wb, wc) = (a as i128, b as i128, c as i128);
+    let mode = any_mode();
+    let (x, y, z) = (
+        Fx64::<3>::from_raw(a as i64),
+        Fx64::<3>::from_raw(b as i64),
+        Fx64::<3>::from_raw(c as i64),
+    );
+    let Some(p) = x.checked_mul_add(y, z, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(wa * wb + wc * 8, 8, mode, p.raw() as i128));
+    let (u, v, w) = (
+        Dec64::<1>::from_raw(a as i64),
+        Dec64::<1>::from_raw(b as i64),
+        Dec64::<1>::from_raw(c as i64),
+    );
+    let Some(p) = u.checked_mul_add(v, w, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(
+        wa * wb + wc * 10,
+        10,
+        mode,
+        p.raw() as i128
+    ));
+}
+
 /// Fx32<24> divide, every pair of i32 operands: no panic, and `None` on a
 /// zero divisor. The value of the quotient is the subject of
 /// `fx24_div_value`.

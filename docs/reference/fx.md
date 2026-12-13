@@ -18,6 +18,8 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `saturating_add`, `saturating_sub`    | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
 | `checked_neg`, `checked_abs`          | exact                                                                                                                                              | `None` for `Fx32::MIN`                                                                                             |
 | `==`, `<`, `cmp`                      | order of the values (same `F` only)                                                                                                                | never                                                                                                              |
+| `checked_mul_add(b, c, mode)`         | `fit(round((a * b + c * 2^F) / 2^F, mode))`: product and sum exact, one rounding, of the sum                                                       | `None` if the rounded sum does not fit                                                                             |
+| `saturating_mul_add(b, c, mode)`      | the same with `sat`                                                                                                                                | never                                                                                                              |
 | `checked_mul_int(k)`                  | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`            | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
 | `saturating_mul(rhs, mode)`           | `sat(round(a * b / 2^F, mode))`                                                                                                                    | clamps to `MIN` or `MAX` by the sign of the product                                                                |
@@ -53,6 +55,13 @@ converting to `Dec32`, with an explicit rounding mode either way.
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
   `2^-(F+1)`.
+- **`checked_mul_add`** computes `a * b + c` with one rounding: the product
+  keeps all its digits, `c` is added exactly, and the sum is rounded. Its error
+  is that of `checked_mul`. Against `checked_mul` then `checked_add` it differs
+  in two ways: the mode applies to the sum (`Trunc` goes towards zero of the
+  result, and a tie is a tie of the result), and a product outside the range is
+  not refused when the sum is inside. `saturating_mul_add` clamps the rounded
+  sum.
 - **`saturating_mul_to`** computes `sat(round(a * b * 2^(OUT - F - G), mode))`.
   When `OUT >= F + G` the product is exact and `mode` is unused. The result
   format is given by the binding (`let c: Fx32<24> = a.saturating_mul_to(b, m)`)
@@ -204,8 +213,9 @@ converting to `Dec32`, with an explicit rounding mode either way.
 
 ## Checked by
 
-- Harnesses `fx_add_sub_total`, `fx24_mul_total` (result between the floor of
-  the exact product and the next value, clamped), `fx24_checked_mul_consistent`,
+- Harnesses `fx_add_sub_total`, `fx24_mul_add_value` (one rounding, of the exact
+  sum: every triple of `i32`), `fx24_mul_total` (result between the floor of the
+  exact product and the next value, clamped), `fx24_checked_mul_consistent`,
   `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
   `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both
   forms, widening path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
