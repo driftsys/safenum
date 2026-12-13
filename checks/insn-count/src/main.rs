@@ -148,6 +148,7 @@ operations! {
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
     fx32_lerp: |a, b| F::from_raw(a).checked_lerp(F::from_raw(b), Fx32::<16>::from_raw(a & 0xffff), MODE);
 
+    dec32_mul: |a, b| D::from_raw(a).checked_mul(D::from_raw(b), MODE);
     dec32_mul_to: |a, b| D::from_raw(a).checked_mul_to::<4, 4>(D::from_raw(b), MODE);
     dec32_div: |a, b| D::from_raw(a).checked_div(D::from_raw(b), MODE);
     dec32_div_int: |a, b| D::from_raw(a).checked_div_int(b, MODE);

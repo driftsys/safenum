@@ -455,6 +455,12 @@ fn dec_mul_to_chk<const D: u32, const D2: u32, const OUT: u32>() {
                 fits(exact).then_some(exact as i32),
                 "dec mul_to D={D} D2={D2} OUT={OUT} a={a} b={b} {m:?}"
             );
+            if D == D2 && D2 == OUT {
+                let (x, y) = (Dec32::<D>::from_raw(a), Dec32::<D>::from_raw(b));
+                assert_eq!(got, x.checked_mul(y, m).map(|v| v.raw()));
+                let clamped = exact.clamp(i32::MIN as i128, i32::MAX as i128);
+                assert_eq!(x.saturating_mul(y, m).raw() as i128, clamped);
+            }
         }
     }
 }

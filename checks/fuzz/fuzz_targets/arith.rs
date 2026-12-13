@@ -54,6 +54,9 @@ fn pair<const D: u32, const F: u32>(a: i32, b: i32, m: Rounding) {
         quotient(n * ten, k, m).and_then(fit)
     );
     assert_eq!(p.checked_mul_int(b).map(raw), fit(n * k));
+    let product = exact_round(n * k, ten, m);
+    assert_eq!(p.checked_mul(q, m).map(raw), fit(product));
+    assert_eq!(raw(p.saturating_mul(q, m)), sat(product));
     assert_eq!(
         p.checked_div_int(b, m).map(raw),
         quotient(n, k, m).and_then(fit)
