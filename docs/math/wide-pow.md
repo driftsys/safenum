@@ -84,9 +84,16 @@ value and \\( e = \lvert n \rvert \\). The sign of the result is that of \\( x
 
 **Exact path.** \\( a / S \\) is reduced to \\( p / q \\) as on 32 bits: the
 common divisor of \\( a \\) and \\( S \\) is a power of two in binary, and a
-power of two times a power of five in decimal. Let \\( u / v \\) be \\( p / q
-\\) for \\( n > 0 \\) and \\( q / p \\) for \\( n < 0 \\). The magnitude of the
-result is
+power of two times a power of five in decimal. The reduction has no division,
+which a 32-bit processor does in software for 64-bit words: the twos are a shift
+by the trailing zeros of \\( a \\), capped at those of \\( S \\); a value \\( x
+\\) is a multiple of five exactly when its product by the inverse of five modulo
+\\( 2^{64} \\) is at most \\( \lfloor (2^{64} - 1) / 5 \rfloor \\), and that
+product is then \\( x / 5 \\) (the multiplication by an odd number is a
+bijection of the residues, and it sends the multiples \\( 5 t \\) to \\( t \\));
+\\( q \\) is the product of the factors of \\( S \\) that \\( a \\) did not
+take. Let \\( u / v \\) be \\( p / q \\) for \\( n > 0 \\) and \\( q / p \\) for
+\\( n < 0 \\). The magnitude of the result is
 
 \\[ \lvert y \rvert = \frac{S u^e}{v^e}. \\]
 
@@ -287,9 +294,9 @@ Monotonicity is not claimed for these functions.
   the exact path with one column per mode (`exact_path_rounds_once`,
   `squares_beside_one_round_once`) and at its limits (`exact_path_limits`,
   `wide_powers_fit_or_not`, `product_by_a_word`, `exact_powers_fit_or_not`,
-  `exact_roots`, `common_divisor_with_the_scale`); `trivial_cases`,
-  `lowest_value`, and `directed_modes_beside_one`, which pins the table above at
-  \\( k = 1 \\) with one column per mode.
+  `exact_roots`, `lowest_terms_with_the_scale`, `fifth_is_the_exact_division`);
+  `trivial_cases`, `lowest_value`, and `directed_modes_beside_one`, which pins
+  the table above at \\( k = 1 \\) with one column per mode.
 - Unit test `magnitude_of_the_lowest_value` in `src/exp64.rs`: the kernel at the
   magnitude \\( 2^{63} \\).
 - Unit tests `powi_known_values` and `pow_known_values` (`src/fx64.rs`,
