@@ -78,6 +78,22 @@ macro_rules! conversions {
                 }
 
                 #[test]
+                fn fx_euclid(a in raw(), b in raw()) {
+                    let (x, y) = (Fx32::<$f>::from_raw(a), Fx32::<$f>::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        // The definition, in 128 bits: the one pair with
+                        // a = q * b + r and 0 <= r < |b|.
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), (wq == sat(wq)).then_some(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
+                }
+
+                #[test]
                 fn fx_div_int(r in raw(), k in raw(), m in mode()) {
                     let got = Fx32::<$f>::from_raw(r).checked_div_int(k, m).map(|v| v.raw() as i128);
                     if k == 0 {
@@ -195,6 +211,22 @@ macro_rules! conversions {
                     let want = (r as i128) * (k as i128);
                     let got = Dec32::<$d>::from_raw(r).checked_mul_int(k).map(|v| v.raw() as i128);
                     prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn euclid(a in raw(), b in raw()) {
+                    let (x, y) = (Dec32::<$d>::from_raw(a), Dec32::<$d>::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        // The definition, in 128 bits: the one pair with
+                        // a = q * b + r and 0 <= r < |b|.
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), (wq == sat(wq)).then_some(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
                 }
 
                 #[test]
@@ -1873,6 +1905,20 @@ macro_rules! fx64 {
                 }
 
                 #[test]
+                fn euclid(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), fit64(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
+                }
+
+                #[test]
                 fn integers(a in raw64(), k in raw64(), m in mode()) {
                     let x = T::from_raw(a);
                     prop_assert_eq!(T::checked_from_int(a).map(|v| v.raw() as i128), fit64(a as i128 * ONE));
@@ -1957,6 +2003,20 @@ macro_rules! dec64 {
                     prop_assert_eq!(x.checked_neg().map(|v| v.raw() as i128), fit64(-(a as i128)));
                     prop_assert_eq!(x.checked_abs().map(|v| v.raw() as i128), fit64((a as i128).abs()));
                     prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+                }
+
+                #[test]
+                fn euclid(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), fit64(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
                 }
 
                 #[test]

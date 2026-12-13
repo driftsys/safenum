@@ -364,6 +364,51 @@ fn fx_display_bound() {
     assert!(shown == (raw as i64) * 1_000_000_000);
 }
 
+/// The Euclidean quotient and remainder, for every pair of raw values: no
+/// panic; the remainder is `None` only for a zero divisor and lies in
+/// `[0, |b|)`; the quotient is `None` also for `MIN` by `-1`, where the
+/// remainder is 0. The operations work on the raw integers, so one format
+/// stands for all.
+macro_rules! euclid_range_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b): ($raw, $raw) = (kani::any(), kani::any());
+            let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+            let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+            assert!(r.is_none() == (b == 0));
+            assert!(q.is_none() == (b == 0 || (a == <$raw>::MIN && b == -1)));
+            if let Some(r) = r {
+                assert!(0 <= r.raw() && r.raw().unsigned_abs() < b.unsigned_abs());
+                assert!(q.is_some() || r.raw() == 0);
+            }
+        }
+    };
+}
+euclid_range_proof!(dec32_euclid_range, Dec32<2>, i32);
+euclid_range_proof!(dec64_euclid_range, Dec64<4>, i64);
+
+/// The definition itself, `a = q * b + r`, for every pair of 8-bit values.
+/// A product checked against a division is beyond the solver on wider
+/// operands; the oracle tests compare the whole range with 128-bit
+/// integers.
+macro_rules! euclid_identity_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b) = (kani::any::<i8>() as $raw, kani::any::<i8>() as $raw);
+            kani::assume(b != 0);
+            let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+            let (Some(q), Some(r)) = (x.checked_div_euclid(y), x.checked_rem_euclid(y)) else {
+                unreachable!()
+            };
+            assert!(q * b + r.raw() == a);
+        }
+    };
+}
+euclid_identity_proof!(dec32_euclid_identity, Dec32<2>, i32);
+euclid_identity_proof!(dec64_euclid_identity, Dec64<4>, i64);
+
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
 #[kani::proof]
 fn dec2_round_to_int_bounded() {

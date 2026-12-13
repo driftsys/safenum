@@ -21,6 +21,8 @@ derived form was `Dec32(1234)`.)
 | `==`, `<`, `cmp`                        | order of the values (same `D` only, by the type)                                                                                                   | never                                                                                                              |
 | `checked_mul_int(k)`                    | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`              | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
+| `checked_div_euclid(b)`                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i32`                                                                                 | `None` for `b == 0` and for `MIN` by the value of raw `-1`                                                         |
+| `checked_rem_euclid(b)`                 | that `r`, exact, at the scale of the operands                                                                                                      | `None` for `b == 0`                                                                                                |
 | `checked_mul_to::<D2, OUT>(b, m)`       | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
 | `checked_div_to::<D2, OUT>(b, m)`       | quotient of `Dec32<D>` by `Dec32<D2>` in `OUT`                                                                                                     | `None` if `b == 0` or the quotient does not fit                                                                    |
 | `checked_div(rhs, mode)`                | `round(a * 10^D / b, mode)`                                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
@@ -68,6 +70,13 @@ more digits are exact: there is no rounding inside them.
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
+- **`checked_div_euclid`** and **`checked_rem_euclid`** are the Euclidean
+  division of the integer types: `a = q * b + r` with `0 <= r < |b|`, whatever
+  the signs. Both are exact and take no mode. The quotient is a count of whole
+  `b`, so it is returned as an integer, not at the scale of the operands; the
+  remainder brings a value into `[0, b)`, an angle into one turn for example.
+  The remainder exists for every `b != 0`; the quotient is also `None` for `MIN`
+  by the value of raw `-1`, the one that does not fit.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
@@ -204,15 +213,16 @@ more digits are exact: there is no rounding inside them.
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
-  `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
-  `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
-  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
-  `None` on a zero divisor; the value of the quotient is established by the
-  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
-  `display_field_total` (the fill, the zeros and the number make the width
-  exactly, for every length, width, zero flag and alignment) and
-  `decimal_len_total` (the number of digits of every `u64`, counted by the
-  function of `src/buffer.rs` that the byte buffer uses too).
+  `dec32_euclid_range`, `dec32_euclid_identity`, `dec2_from_int_exact`,
+  `dec2_mul_int_exact`, `dec2_div_int_total`, `dec_rescale_2_4`,
+  `dec2_mul_to_bound` (error bound per mode), `dec_mul_to_0_0_2_exact`,
+  `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
+  the value of the quotient is established by the tests), `dec2_parse_total` (no
+  panic on any text of up to four bytes), `display_field_total` (the fill, the
+  zeros and the number make the width exactly, for every length, width, zero
+  flag and alignment) and `decimal_len_total` (the number of digits of every
+  `u64`, counted by the function of `src/buffer.rs` that the byte buffer uses
+  too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
@@ -231,7 +241,7 @@ more digits are exact: there is no rounding inside them.
   `{:#?}` of every type. Limit: the harness proves the name, not the text of the
   value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
+  `div_int`, `euclid`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
   against an independent reader), `display_flags` (64 format specifications with
   any width and precision, against an independent writing with strings).
