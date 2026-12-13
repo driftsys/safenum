@@ -2,8 +2,8 @@ use crate::{
     Fx32, Rounding,
     atan::dec_atan2,
     convert::{
-        Divisor, at, div_round, div_round_by, div_round_pos, fits_i32, interp_round, sat_i32,
-        sqrt_round, to_i32,
+        Divisor, at, div_round, div_round_by, div_round_pos, fits_i32, interp_round, midpoint_i32,
+        sat_i32, sqrt_round, to_i32,
     },
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
@@ -134,6 +134,98 @@ impl<const D: u32> Dec32<D> {
             Some(v) => Some(Self(v)),
             None => None,
         }
+    }
+
+    /// The sign of the value: `-1`, `0` or `1`.
+    ///
+    /// It is an integer, so that [`Self::checked_mul_int`] applies it
+    /// exactly.
+    ///
+    /// ```
+    /// use safenum::Dec32;
+    /// let x = Dec32::<2>::from_raw(-250);
+    /// assert_eq!(x.signum(), -1);
+    /// assert_eq!(Dec32::<2>::ZERO.signum(), 0);
+    /// assert_eq!(x.checked_mul_int(x.signum()), x.checked_abs());
+    /// ```
+    #[inline]
+    pub const fn signum(self) -> i32 {
+        self.0.signum()
+    }
+
+    /// Whether the value is zero.
+    #[inline]
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the value is below zero.
+    #[inline]
+    pub const fn is_negative(self) -> bool {
+        self.0 < 0
+    }
+
+    /// Exact negation, clamped: [`Self::MAX`] for [`Self::MIN`].
+    #[inline]
+    pub const fn saturating_neg(self) -> Self {
+        Self(self.0.saturating_neg())
+    }
+
+    /// Exact absolute value, clamped: [`Self::MAX`] for [`Self::MIN`].
+    #[inline]
+    pub const fn saturating_abs(self) -> Self {
+        Self(self.0.saturating_abs())
+    }
+
+    /// The exact distance `|self - rhs|`, or `None` if it does not fit.
+    ///
+    /// The distance between two values of opposite signs can exceed
+    /// [`Self::MAX`]; the difference itself is never formed.
+    ///
+    /// ```
+    /// use safenum::Dec32;
+    /// let (a, b) = (Dec32::<2>::from_raw(-300), Dec32::<2>::from_raw(200));
+    /// assert_eq!(a.checked_abs_diff(b), Some(Dec32::from_raw(500)));
+    /// assert_eq!(b.checked_abs_diff(a), a.checked_abs_diff(b));
+    /// assert_eq!(Dec32::<2>::MIN.checked_abs_diff(Dec32::MAX), None);
+    /// ```
+    #[inline]
+    pub const fn checked_abs_diff(self, rhs: Self) -> Option<Self> {
+        let diff = self.0.abs_diff(rhs.0);
+        if diff <= i32::MAX.unsigned_abs() {
+            Some(Self(diff.cast_signed()))
+        } else {
+            None
+        }
+    }
+
+    /// The exact distance `|self - rhs|`, clamped to [`Self::MAX`].
+    #[inline]
+    pub const fn saturating_abs_diff(self, rhs: Self) -> Self {
+        match self.checked_abs_diff(rhs) {
+            Some(diff) => diff,
+            None => Self::MAX,
+        }
+    }
+
+    /// The mean of two values, `(self + rhs) / 2`, rounded once per `mode`.
+    ///
+    /// The sum is never formed, so nothing overflows, and the result lies
+    /// between the operands. The mean is exact unless the raw sum is odd;
+    /// it is then half a step from two values, a tie, which `mode` settles.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let (a, b) = (Dec32::<2>::from_raw(10), Dec32::<2>::from_raw(13));
+    /// assert_eq!(a.midpoint(b, Rounding::Floor).raw(), 11);
+    /// assert_eq!(a.midpoint(b, Rounding::NearestTiesEven).raw(), 12);
+    /// let (lo, hi) = (Dec32::<2>::MIN, Dec32::<2>::MAX);
+    /// assert_eq!(hi.midpoint(hi, Rounding::Ceil), hi);
+    /// assert_eq!(lo.midpoint(hi, Rounding::Floor).raw(), -1);
+    /// ```
+    #[inline]
+    pub const fn midpoint(self, rhs: Self, mode: Rounding) -> Self {
+        Self(midpoint_i32(self.0, rhs.0, mode))
     }
 
     /// Sum clamped to `[MIN, MAX]`.

@@ -4,7 +4,7 @@ use crate::pow64::{fx_pow, fx_powi};
 use crate::{
     Dec64, Fx32, Rounding,
     atan64::fx_atan2,
-    convert::{Reciprocal, at, div_nz, div_round, div_round_wide_run, shr_round},
+    convert::{Reciprocal, at, div_nz, div_round, div_round_wide_run, midpoint_i64, shr_round},
     int128::{
         fit_i64, interp_product, interp_round_run, interp_round_wide, round_magnitude_wide,
         sat_i64, shr_round_wide, sqrt_round_wide,
@@ -115,6 +115,98 @@ impl<const F: u32> Fx64<F> {
             Some(v) => Some(Self(v)),
             None => None,
         }
+    }
+
+    /// The sign of the value: `-1`, `0` or `1`.
+    ///
+    /// It is an integer, so that [`Self::checked_mul_int`] applies it
+    /// exactly.
+    ///
+    /// ```
+    /// use safenum::Fx64;
+    /// let x = Fx64::<16>::from_raw(-250);
+    /// assert_eq!(x.signum(), -1);
+    /// assert_eq!(Fx64::<16>::ZERO.signum(), 0);
+    /// assert_eq!(x.checked_mul_int(x.signum()), x.checked_abs());
+    /// ```
+    #[inline]
+    pub const fn signum(self) -> i64 {
+        self.0.signum()
+    }
+
+    /// Whether the value is zero.
+    #[inline]
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the value is below zero.
+    #[inline]
+    pub const fn is_negative(self) -> bool {
+        self.0 < 0
+    }
+
+    /// Exact negation, clamped: [`Self::MAX`] for [`Self::MIN`].
+    #[inline]
+    pub const fn saturating_neg(self) -> Self {
+        Self(self.0.saturating_neg())
+    }
+
+    /// Exact absolute value, clamped: [`Self::MAX`] for [`Self::MIN`].
+    #[inline]
+    pub const fn saturating_abs(self) -> Self {
+        Self(self.0.saturating_abs())
+    }
+
+    /// The exact distance `|self - rhs|`, or `None` if it does not fit.
+    ///
+    /// The distance between two values of opposite signs can exceed
+    /// [`Self::MAX`]; the difference itself is never formed.
+    ///
+    /// ```
+    /// use safenum::Fx64;
+    /// let (a, b) = (Fx64::<16>::from_raw(-300), Fx64::<16>::from_raw(200));
+    /// assert_eq!(a.checked_abs_diff(b), Some(Fx64::from_raw(500)));
+    /// assert_eq!(b.checked_abs_diff(a), a.checked_abs_diff(b));
+    /// assert_eq!(Fx64::<16>::MIN.checked_abs_diff(Fx64::MAX), None);
+    /// ```
+    #[inline]
+    pub const fn checked_abs_diff(self, rhs: Self) -> Option<Self> {
+        let diff = self.0.abs_diff(rhs.0);
+        if diff <= i64::MAX.unsigned_abs() {
+            Some(Self(diff.cast_signed()))
+        } else {
+            None
+        }
+    }
+
+    /// The exact distance `|self - rhs|`, clamped to [`Self::MAX`].
+    #[inline]
+    pub const fn saturating_abs_diff(self, rhs: Self) -> Self {
+        match self.checked_abs_diff(rhs) {
+            Some(diff) => diff,
+            None => Self::MAX,
+        }
+    }
+
+    /// The mean of two values, `(self + rhs) / 2`, rounded once per `mode`.
+    ///
+    /// The sum is never formed, so nothing overflows, and the result lies
+    /// between the operands. The mean is exact unless the raw sum is odd;
+    /// it is then half a step from two values, a tie, which `mode` settles.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    /// let (a, b) = (Fx64::<16>::from_raw(10), Fx64::<16>::from_raw(13));
+    /// assert_eq!(a.midpoint(b, Rounding::Floor).raw(), 11);
+    /// assert_eq!(a.midpoint(b, Rounding::NearestTiesEven).raw(), 12);
+    /// let (lo, hi) = (Fx64::<16>::MIN, Fx64::<16>::MAX);
+    /// assert_eq!(hi.midpoint(hi, Rounding::Ceil), hi);
+    /// assert_eq!(lo.midpoint(hi, Rounding::Floor).raw(), -1);
+    /// ```
+    #[inline]
+    pub const fn midpoint(self, rhs: Self, mode: Rounding) -> Self {
+        Self(midpoint_i64(self.0, rhs.0, mode))
     }
 
     /// Sum clamped to `[MIN, MAX]`.
