@@ -82,6 +82,11 @@ the reduction is exact. The exact points are detected before the reduction and
 take a path with \\( E = 0 \\), on which \\( m = 2^{126} \\) and \\( w \\) is
 exact.
 
+In a decimal format an integer argument is a multiple of \\( 10^D \\), which has
+at least \\( D \\) trailing zero bits. A raw value with fewer is refused without
+a division, which a 32-bit processor does in software; for the others one
+division gives the quotient and its product with \\( 10^D \\) confirms it.
+
 ## The derivation
 
 Errors are counted in units \\( u = 2^{-126} \\) of the mantissa \\( m \\).
@@ -190,6 +195,8 @@ Monotonicity is not claimed for these functions.
 - Unit tests `exp_known_values` and `exp_exact_points_and_ends` (`src/fx64.rs`,
   `src/dec64.rs`): values from an independent high-precision computation, the
   exact points, both ends of the range, the behaviour beside zero.
+- Unit test `whole_is_the_exact_division` (`src/exp64.rs`): the test for an
+  integer argument against the remainder and the quotient it replaces.
 - Oracle tests `exp64_*`: random arguments and modes in six formats of each
   type, checked against the table of the stated bound.
 - Grid test `grid_exp64`: every `F` and every `D`, the three bases, every mode;
