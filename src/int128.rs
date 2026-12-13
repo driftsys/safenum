@@ -127,10 +127,6 @@ pub(crate) const fn round_magnitude_wide(
 /// root of `n` is that root shifted right by half the count. The
 /// remainder is `n` less the square of the root. No step on the whole
 /// width: see `docs/math/sqrt.md`.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "the count is below 64, since the high word is not zero; q is the root of n, so q * q <= n"
-)]
 pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
     #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
     let (hi, lo) = ((n >> 64) as u64, n as u64);
@@ -140,7 +136,8 @@ pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
     }
     let shift = hi.leading_zeros() & !1;
     let q = (isqrt_normalized(n << shift) >> (shift / 2)) as u128;
-    (q, n - q * q)
+    // q is the root of n: q * q <= n, and the product is exact.
+    (q, n.wrapping_sub(q.wrapping_mul(q)))
 }
 
 /// The integer square root of a 128-bit value whose high word is at least
@@ -154,7 +151,7 @@ pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
 /// its dividend fits one word.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "s1 is in [2^31, 2^32) and r1 <= 2 * s1, so half is below 2^64 and q is at most 2^32; q * s1 <= half; u is below 2 * s1 < 2^33, so the left side of the test is below 2^66; s1 * 2^32 + q is at most 2^64, and it is 2^64 only with q = 2^32, when u is a1, below 2^32, so the test holds and one is taken off"
+    reason = "u is a u64, so the left side of the test is below 2^97, and q * q is the product of two u64; s1 is a u64 that is not zero, so s1 * 2^32 + q fits a u128 and exceeds the one that may be taken off"
 )]
 pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
     #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
@@ -162,9 +159,12 @@ pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
     let (s1, r1) = isqrt_rem_word(hi);
     let (a1, a0) = (lo >> 32, lo & 0xffff_ffff);
     // floor((r1 * 2^32 + a1) / (2 * s1)), from the halves.
-    let half = (r1 << 31) + (a1 >> 1);
+    // r1 <= 2 * s1 < 2^33 and a1 < 2^32: the sum is below 2^64. The
+    // product q * s1 is at most the dividend, and the remainder below
+    // s1, so twice it fits. None of the three wraps.
+    let half = (r1 << 31).wrapping_add(a1 >> 1);
     let q = div_nz(half, s1);
-    let u = ((half - q * s1) << 1) + (a1 & 1);
+    let u = (half.wrapping_sub(q.wrapping_mul(s1)) << 1) | (a1 & 1);
     let over = (((u as u128) << 32) + a0 as u128) < (q as u128) * (q as u128);
     let root = ((s1 as u128) << 32) + q as u128 - over as u128;
     #[expect(
@@ -182,22 +182,24 @@ pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
 /// bits.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "s0 is in [2^15, 2^16) and r0 <= 2 * s0, so half is below 2^32 and q is at most 2^16; q * s0 <= half; u is below 2 * s0 < 2^17; s0 * 2^16 + q is at most 2^32, and it is 2^32 only with q = 2^16, when the test holds and one is taken off; s1 is the root of n, so s1 * s1 <= n"
+    reason = "u is a u32, so the left side of the test is below 2^49, and q * q is the product of two u32; s0 is at least 2^15, so s0 * 2^16 + q fits a u64 and exceeds the one that may be taken off"
 )]
 pub(crate) const fn isqrt_rem_word(n: u64) -> (u64, u64) {
     #[expect(clippy::cast_possible_truncation, reason = "the two halves of a u64")]
     let (hi, lo) = ((n >> 32) as u32, n as u32);
     let (s0, r0) = isqrt_rem_half(hi);
     let (b1, b0) = (lo >> 16, lo & 0xffff);
-    let half = (r0 << 15) + (b1 >> 1);
+    // As in `isqrt_normalized`, on half the width: none of these wraps.
+    let half = (r0 << 15).wrapping_add(b1 >> 1);
     let q = match half.checked_div(s0) {
         Some(q) => q,
         None => 0,
     };
-    let u = ((half - q * s0) << 1) + (b1 & 1);
+    let u = (half.wrapping_sub(q.wrapping_mul(s0)) << 1) | (b1 & 1);
     let over = (((u as u64) << 16) + b0 as u64) < (q as u64) * (q as u64);
     let s1 = ((s0 as u64) << 16) + q as u64 - over as u64;
-    (s1, n - s1 * s1)
+    // s1 is the root of n: s1 * s1 <= n.
+    (s1, n.wrapping_sub(s1.wrapping_mul(s1)))
 }
 
 /// The integer square root with remainder of a half word that is at least
