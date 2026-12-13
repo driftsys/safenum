@@ -387,13 +387,21 @@ pub(crate) const fn fx_exp10(raw: i64, f: u32, mode: Rounding) -> Option<i64> {
     exp2_scaled(raw, mant, shift + f, 1 << f, mode)
 }
 
-/// `raw / scale` when `raw` is a multiple of `scale`, a power of ten.
-const fn whole(raw: i64, scale: u64) -> Option<i64> {
+/// `raw / scale` when `raw` is a multiple of `scale = 10^d`.
+///
+/// A multiple of `10^d` has at least `d` trailing zeros: any other value is
+/// refused without a division, which a 32-bit target does in software. The
+/// quotient is then confirmed by its product.
+const fn whole(raw: i64, scale: u64, d: usize) -> Option<i64> {
+    if (raw.trailing_zeros() as usize) < d {
+        return None;
+    }
     // The scale is at most 10^18: it keeps its value as an i64, and is
     // neither zero nor -1.
     let step = scale.cast_signed();
-    match (raw.checked_rem(step), raw.checked_div(step)) {
-        (Some(0), Some(n)) => Some(n),
+    match raw.checked_div(step) {
+        // |n * step| <= |raw|: the product cannot wrap.
+        Some(n) if n.wrapping_mul(step) == raw => Some(n),
         _ => None,
     }
 }
@@ -403,7 +411,7 @@ pub(crate) const fn dec_exp2(raw: i64, d: usize, mode: Rounding) -> Option<i64> 
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&INV_POW10, d)) else {
         return None;
     };
-    if let Some(n) = whole(raw, scale) {
+    if let Some(n) = whole(raw, scale, d) {
         // An integer n: 2^n * 10^d, rounded from its exact value.
         return exp2_round(n, ZERO, scale, true, mode);
     }
@@ -427,7 +435,7 @@ pub(crate) const fn dec_exp10(raw: i64, d: usize, mode: Rounding) -> Option<i64>
     let (Some(scale), Some((mant, shift))) = (at(&POW10, d), at(&LOG2_10_POW10, d)) else {
         return None;
     };
-    if let Some(n) = whole(raw, scale) {
+    if let Some(n) = whole(raw, scale, d) {
         // An integer n: 10^(n + d). Exact when 0 <= n + d <= 18; above, out
         // of range; below, the general path rounds a value under 1/10.
         // d <= 18, an index of POW10.
@@ -455,6 +463,43 @@ pub(crate) const fn dec_exp10(raw: i64, d: usize, mode: Rounding) -> Option<i64>
 )]
 mod tests {
     use super::*;
+
+    /// The whole-number test against the remainder and the quotient it
+    /// replaces: multiples, their neighbours, and values with enough
+    /// trailing zeros that are not multiples.
+    #[test]
+    fn whole_is_the_exact_division() {
+        assert_eq!(whole(300, 100, 2), Some(3));
+        assert_eq!(whole(-300, 100, 2), Some(-3));
+        assert_eq!(whole(0, 100, 2), Some(0));
+        assert_eq!(whole(250, 100, 2), None);
+        // Two trailing zeros, not a multiple of 100.
+        assert_eq!(whole(104, 100, 2), None);
+        assert_eq!(whole(i64::MIN, 1, 0), Some(i64::MIN));
+        assert_eq!(whole(i64::MAX, 1, 0), Some(i64::MAX));
+        for d in 0..19usize {
+            let scale = 10u64.pow(d as u32);
+            let step = scale as i64;
+            for n in [0i64, 1, -1, 2, -7, 9, i64::MAX / step, i64::MIN / step] {
+                let raw = n * step;
+                assert_eq!(whole(raw, scale, d), Some(n), "{n} * 10^{d}");
+                for v in [
+                    raw.wrapping_add(1),
+                    raw.wrapping_sub(1),
+                    raw.wrapping_add(1 << d),
+                    raw.wrapping_add(step / 5),
+                ] {
+                    let expected = (v % step == 0).then(|| v / step);
+                    assert_eq!(whole(v, scale, d), expected, "{v}, 10^{d}");
+                }
+            }
+            for v in [i64::MIN, i64::MAX, 1 << 62, -(1 << 40), 3 << 30] {
+                let expected = (v % step == 0).then(|| v / step);
+                assert_eq!(whole(v, scale, d), expected, "{v}, 10^{d}");
+            }
+        }
+    }
+
     use crate::big::{self, Base, Big, FRAC, exp_ref, ln2, ln10};
     use std::cmp::Ordering;
 
