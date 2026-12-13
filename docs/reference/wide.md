@@ -10,29 +10,31 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 
 ## Both types
 
-| Function                                                | Result                                         | Fails                                  |
-| ------------------------------------------------------- | ---------------------------------------------- | -------------------------------------- |
-| `from_raw`, `raw`, `ZERO`, `ONE`, `MIN`, `MAX`, `SCALE` | the raw integer and the constants              | never                                  |
-| `checked_from_int(i)`                                   | `fit(i * S)`                                   | `None` out of range                    |
-| `checked_add`, `checked_sub`                            | exact                                          | `None` on overflow                     |
-| `saturating_add`, `saturating_sub`                      | exact, clamped                                 | never                                  |
-| `checked_neg`, `checked_abs`                            | exact                                          | `None` for `MIN`                       |
-| `checked_mul(b, mode)`                                  | `fit(round(a * b / S, mode))`                  | `None` out of range                    |
-| `saturating_mul(b, mode)`                               | `sat(round(a * b / S, mode))`                  | never                                  |
-| `checked_div(b, mode)`                                  | `fit(round(a * S / b, mode))`                  | `None` for `b == 0` or out of range    |
-| `saturating_div(b, mode)`                               | `sat(round(a * S / b, mode))`                  | `None` for `b == 0` only               |
-| `checked_mul_to::<G, OUT>(b, mode)`                     | `fit(round(a * b * So / (Sa * Sb), mode))`     | `None` out of range                    |
-| `saturating_mul_to::<G, OUT>(b, mode)`                  | the same, clamped                              | never                                  |
-| `checked_div_to::<G, OUT>(b, mode)`                     | `fit(round(a * So * Sb / (b * Sa), mode))`     | `None` for `b == 0` or out of range    |
-| `saturating_div_to::<G, OUT>(b, mode)`                  | the same, clamped                              | `None` for `b == 0` only               |
-| `checked_sqrt(mode)`                                    | `round(sqrt(a * S), mode)`, correctly rounded  | `None` for a negative value only       |
-| `checked_recip(mode)`                                   | `fit(round(S^2 / a, mode))`                    | `None` for `a == 0` or out of range    |
-| `checked_hypot(b, mode)`                                | `fit(round(sqrt(a^2 + b^2), mode))`            | `None` out of range                    |
-| `checked_mul_int(k)`                                    | `fit(a * k)`, exact                            | `None` on overflow                     |
-| `checked_div_int(k, mode)`                              | `round(a / k, mode)`                           | `None` for `k == 0` and for `MIN / -1` |
-| `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                 | never                                  |
-| `checked_rescale::<N>(mode)`                            | exact to more digits or bits, rounded to fewer | `None` out of range                    |
-| ordering, `Default`, `Hash`                             | those of the raw integer                       |                                        |
+| Function                                                | Result                                                                                          | Fails                                                          |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `from_raw`, `raw`, `ZERO`, `ONE`, `MIN`, `MAX`, `SCALE` | the raw integer and the constants                                                               | never                                                          |
+| `checked_from_int(i)`                                   | `fit(i * S)`                                                                                    | `None` out of range                                            |
+| `checked_sum(&xs)`                                      | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                      | `None` if the total does not fit; never for a partial sum      |
+| `checked_dot(&xs, &ys, mode)`                           | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / S, mode))`: one rounding, of the exact total | `None` if the lengths differ or the rounded total does not fit |
+| `checked_add`, `checked_sub`                            | exact                                                                                           | `None` on overflow                                             |
+| `saturating_add`, `saturating_sub`                      | exact, clamped                                                                                  | never                                                          |
+| `checked_neg`, `checked_abs`                            | exact                                                                                           | `None` for `MIN`                                               |
+| `checked_mul(b, mode)`                                  | `fit(round(a * b / S, mode))`                                                                   | `None` out of range                                            |
+| `saturating_mul(b, mode)`                               | `sat(round(a * b / S, mode))`                                                                   | never                                                          |
+| `checked_div(b, mode)`                                  | `fit(round(a * S / b, mode))`                                                                   | `None` for `b == 0` or out of range                            |
+| `saturating_div(b, mode)`                               | `sat(round(a * S / b, mode))`                                                                   | `None` for `b == 0` only                                       |
+| `checked_mul_to::<G, OUT>(b, mode)`                     | `fit(round(a * b * So / (Sa * Sb), mode))`                                                      | `None` out of range                                            |
+| `saturating_mul_to::<G, OUT>(b, mode)`                  | the same, clamped                                                                               | never                                                          |
+| `checked_div_to::<G, OUT>(b, mode)`                     | `fit(round(a * So * Sb / (b * Sa), mode))`                                                      | `None` for `b == 0` or out of range                            |
+| `saturating_div_to::<G, OUT>(b, mode)`                  | the same, clamped                                                                               | `None` for `b == 0` only                                       |
+| `checked_sqrt(mode)`                                    | `round(sqrt(a * S), mode)`, correctly rounded                                                   | `None` for a negative value only                               |
+| `checked_recip(mode)`                                   | `fit(round(S^2 / a, mode))`                                                                     | `None` for `a == 0` or out of range                            |
+| `checked_hypot(b, mode)`                                | `fit(round(sqrt(a^2 + b^2), mode))`                                                             | `None` out of range                                            |
+| `checked_mul_int(k)`                                    | `fit(a * k)`, exact                                                                             | `None` on overflow                                             |
+| `checked_div_int(k, mode)`                              | `round(a / k, mode)`                                                                            | `None` for `k == 0` and for `MIN / -1`                         |
+| `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                                                                  | never                                                          |
+| `checked_rescale::<N>(mode)`                            | exact to more digits or bits, rounded to fewer                                                  | `None` out of range                                            |
+| ordering, `Default`, `Hash`                             | those of the raw integer                                                                        |                                                                |
 
 - **Products and quotients** form the exact numerator in an `i128` (at most
   `2^126`) and round it once. Error when `Some`: less than one step in a
@@ -249,14 +251,17 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `wide_scaling_total` (`checked_from_int` and `checked_rescale` against the
   exact multiple, `round_to_int`: every `i64`), `wide_int_factors_total` (no
   panic in the integer factors, and when the product fits: every pair of `i64`),
-  `fx64_mul_total` (every pair of `i64`: no panic, and the checked and
-  saturating forms agree), `wide_mul_div_small` (products and quotients of both
-  types on 8-bit raw values, against the definition), `wide_conversions_small`
-  (both conversions on 16-bit raw values), `dec64_parse_total` (every text of up
-  to four bytes: no panic, and the value or the error of `Dec32`),
-  `fx64_display_bound` (`display`: every `i64` without a dropped bit and with no
-  digit, against the exact value; 16-bit raw values against the definition of
-  each mode).
+  `sum_accumulator_exact` (the accumulator of the sums: every four 128-bit
+  terms), `wide_sum_dot_total` (sum and dot product of two terms, every `i64`:
+  no panic, the sum exact), `wide_dot_small` (the value of the dot product on
+  8-bit operands), `fx64_mul_total` (every pair of `i64`: no panic, and the
+  checked and saturating forms agree), `wide_mul_div_small` (products and
+  quotients of both types on 8-bit raw values, against the definition),
+  `wide_conversions_small` (both conversions on 16-bit raw values),
+  `dec64_parse_total` (every text of up to four bytes: no panic, and the value
+  or the error of `Dec32`), `fx64_display_bound` (`display`: every `i64` without
+  a dropped bit and with no digit, against the exact value; 16-bit raw values
+  against the definition of each mode).
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_two_words` (eight free

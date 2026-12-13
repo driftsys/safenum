@@ -1,3 +1,4 @@
+use crate::int128::{Sum, fit_i64, shr_round_wide};
 use crate::{
     Dec32, Rounding,
     atan::fx_atan2,
@@ -82,6 +83,84 @@ impl<const F: u32> Fx32<F> {
         // |int| <= 2^31 and F <= 30: the shift stays within 2^61.
         let wide = (int as i64) << F;
         Self::from_wide(wide)
+    }
+
+    /// The value of a raw integer held in 128 bits, or `None` out of range.
+    #[inline]
+    const fn from_wide128(raw: i128) -> Option<Self> {
+        match fit_i64(raw) {
+            Some(v) => Self::from_wide(v),
+            None => None,
+        }
+    }
+
+    /// The exact sum of the values. `None` if it does not fit; a partial sum
+    /// that leaves the range and comes back is not refused, unlike a chain
+    /// of `checked_add`. The sum of no value is zero.
+    ///
+    /// ```
+    /// use safenum::Fx32;
+    ///
+    /// let xs = [Fx32::<8>::MAX, Fx32::<8>::ONE, Fx32::<8>::MIN];
+    /// // MAX + 1 does not fit, the three together do.
+    /// assert_eq!(Fx32::<8>::checked_sum(&xs), Some(Fx32::<8>::from_raw(Fx32::<8>::ONE.raw() - 1)));
+    /// assert_eq!(Fx32::<8>::checked_sum(&[Fx32::<8>::MAX, Fx32::<8>::ONE]), None);
+    /// assert_eq!(Fx32::<8>::checked_sum(&[]), Some(Fx32::<8>::ZERO));
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "i is below the length of the slice"
+    )]
+    pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
+        let mut sum = Sum::ZERO;
+        let mut i = 0;
+        while let Some(x) = at(xs, i) {
+            sum = sum.add(x.0 as i128);
+            i += 1;
+        }
+        match sum.total() {
+            Some(total) => Self::from_wide128(total),
+            None => None,
+        }
+    }
+
+    /// The dot product `xs[0] * ys[0] + xs[1] * ys[1] + ...`, rounded once
+    /// per `mode`: every product keeps all its digits, the sum is exact, and
+    /// only the total is rounded. The error is that of one rounding whatever
+    /// the number of terms, where a sum of `checked_mul` rounds each term.
+    /// `None` if the lengths differ or if the rounded total does not fit;
+    /// partial sums are never refused.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    ///
+    /// // Three terms of 0.004 each: 0.012, where three rounded products give 0.
+    /// let x = Fx32::<8>::from_raw(16);
+    /// let y = Fx32::<8>::from_raw(6);
+    /// let dot = Fx32::<8>::checked_dot(&[x, x, x], &[y, y, y], Rounding::Floor);
+    /// assert_eq!(dot, Some(Fx32::<8>::from_raw(1)));
+    /// assert_eq!(Fx32::<8>::checked_dot(&[x], &[y, y], Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "i is below the length of the slices; a product of two raw values is exact in i128"
+    )]
+    pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if xs.len() != ys.len() {
+            return None;
+        }
+        let mut sum = Sum::ZERO;
+        let mut i = 0;
+        while let (Some(x), Some(y)) = (at(xs, i), at(ys, i)) {
+            sum = sum.add((x.0 as i128) * (y.0 as i128));
+            i += 1;
+        }
+        // A total outside i128 is far outside the type once divided by ONE.
+        match sum.total() {
+            Some(total) => Self::from_wide128(shr_round_wide(total, F, mode)),
+            None => None,
+        }
     }
 
     /// Exact sum, or `None` on overflow.

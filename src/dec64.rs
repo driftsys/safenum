@@ -1,4 +1,5 @@
 use crate::exp64::{dec_exp, dec_exp2, dec_exp10};
+use crate::int128::Sum;
 use crate::log64::{dec_ln, dec_log2, dec_log10};
 use crate::pow64::{dec_pow, dec_powi};
 use crate::{
@@ -81,6 +82,84 @@ impl<const D: u32> Dec64<D> {
     pub const fn checked_from_int(int: i64) -> Option<Self> {
         match int.checked_mul(Self::SCALE) {
             Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The value of a raw integer held in 128 bits, or `None` out of range.
+    #[inline]
+    const fn from_wide128(raw: i128) -> Option<Self> {
+        match fit_i64(raw) {
+            Some(v) => Some(Self(v)),
+            None => None,
+        }
+    }
+
+    /// The exact sum of the values. `None` if it does not fit; a partial sum
+    /// that leaves the range and comes back is not refused, unlike a chain
+    /// of `checked_add`. The sum of no value is zero.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// let xs = [Dec64::<2>::MAX, Dec64::<2>::ONE, Dec64::<2>::MIN];
+    /// // MAX + 1 does not fit, the three together do.
+    /// assert_eq!(Dec64::<2>::checked_sum(&xs), Some(Dec64::<2>::from_raw(Dec64::<2>::ONE.raw() - 1)));
+    /// assert_eq!(Dec64::<2>::checked_sum(&[Dec64::<2>::MAX, Dec64::<2>::ONE]), None);
+    /// assert_eq!(Dec64::<2>::checked_sum(&[]), Some(Dec64::<2>::ZERO));
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "i is below the length of the slice"
+    )]
+    pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
+        let mut sum = Sum::ZERO;
+        let mut i = 0;
+        while let Some(x) = at(xs, i) {
+            sum = sum.add(x.0 as i128);
+            i += 1;
+        }
+        match sum.total() {
+            Some(total) => Self::from_wide128(total),
+            None => None,
+        }
+    }
+
+    /// The dot product `xs[0] * ys[0] + xs[1] * ys[1] + ...`, rounded once
+    /// per `mode`: every product keeps all its digits, the sum is exact, and
+    /// only the total is rounded. The error is that of one rounding whatever
+    /// the number of terms, where a sum of `checked_mul` rounds each term.
+    /// `None` if the lengths differ or if the rounded total does not fit;
+    /// partial sums are never refused.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// // Three terms of 0.004 each: 0.012, where three rounded products give 0.
+    /// let x = Dec64::<2>::from_raw(20);
+    /// let y = Dec64::<2>::from_raw(2);
+    /// let dot = Dec64::<2>::checked_dot(&[x, x, x], &[y, y, y], Rounding::Floor);
+    /// assert_eq!(dot, Some(Dec64::<2>::from_raw(1)));
+    /// assert_eq!(Dec64::<2>::checked_dot(&[x], &[y, y], Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "i is below the length of the slices; a product of two raw values is exact in i128"
+    )]
+    pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if xs.len() != ys.len() {
+            return None;
+        }
+        let mut sum = Sum::ZERO;
+        let mut i = 0;
+        while let (Some(x), Some(y)) = (at(xs, i), at(ys, i)) {
+            sum = sum.add((x.0 as i128) * (y.0 as i128));
+            i += 1;
+        }
+        // A total outside i128 is far outside the type once divided by ONE.
+        match sum.total() {
+            Some(total) => Self::from_wide128(div_round_wide_by(total, Self::BY_SCALE, mode)),
             None => None,
         }
     }

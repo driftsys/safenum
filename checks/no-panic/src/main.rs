@@ -60,6 +60,8 @@ macro_rules! dec32 {
         bb(a.checked_neg());
         bb(a.checked_abs());
         bb(a.saturating_add(b));
+        bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
@@ -111,6 +113,8 @@ macro_rules! fx32 {
         bb(a.checked_neg());
         bb(a.checked_abs());
         bb(a.saturating_add(b));
+        bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.saturating_sub(b));
         bb(a.saturating_mul(b, m));
         bb(a.checked_mul(b, m));
@@ -192,6 +196,8 @@ macro_rules! dec64 {
         bb(a.checked_neg());
         bb(a.checked_abs());
         bb(a.saturating_add(b));
+        bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
@@ -245,6 +251,8 @@ macro_rules! fx64 {
         bb(a.checked_neg());
         bb(a.checked_abs());
         bb(a.saturating_add(b));
+        bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
