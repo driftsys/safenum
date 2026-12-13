@@ -379,5 +379,13 @@ mod tests {
         assert_eq!(Fx64::<62>::LN_2.raw(), 3_196_577_161_300_663_915);
         assert_eq!(Dec32::<0>::LN_2.raw(), 1);
         assert_eq!(Fx32::<0>::FRAC_1_PI.raw(), 0);
+        // The same conversions when the program runs: the associated
+        // constants are evaluated by the compiler only.
+        let pi = core::hint::black_box(PI);
+        let rebuilt = Constant::new(pi.bits, pi.shift);
+        assert_eq!(Dec32::<2>::from_constant(rebuilt), Dec32::<2>::PI);
+        assert_eq!(Fx32::<16>::from_constant(rebuilt), Fx32::<16>::PI);
+        assert_eq!(Dec64::<18>::from_constant(rebuilt), Dec64::<18>::PI);
+        assert_eq!(Fx64::<61>::from_constant(rebuilt), Fx64::<61>::PI);
     }
 }
