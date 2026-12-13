@@ -261,8 +261,11 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_two_words` (eight free
   bits in each 64-bit word), `wide_isqrt_rem_total` (no panic: every `u128`),
-  `wide_round_magnitude_definition` (the rounding of a quotient given by its
-  magnitudes: 8-bit quotient, 4-bit divisor, against the definition of each
+  `wide_isqrt_rem_half_definition` (the root of a half word: every `u32` from
+  2^30), `wide_isqrt_rem_word_total` and `wide_isqrt_normalized_total` (the two
+  steps by division: no panic, every word from 2^62 and every two words from
+  2^126), `wide_round_magnitude_definition` (the rounding of a quotient given by
+  its magnitudes: 8-bit quotient, 4-bit divisor, against the definition of each
   mode), `wide_round_magnitude_total` (its whole domain: no panic, the quotient
   or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and `Dec64<2>`:
   every 12-bit raw value, by squaring), `wide_sqrt_total` (every `i64` in

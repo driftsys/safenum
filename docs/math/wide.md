@@ -278,9 +278,14 @@ h = 16 \\) (`isqrt_rem_word`), whose division is one of 32 bits, from the root
 of the high half of \\( A \\), by the sixteen steps of the digit-by-digit loop
 on 32 bits (`isqrt_rem_half`). No operation is a division of 128 bits, and none
 runs on the whole width except the shifts, the comparison and the product that
-gives \\( \rho \\). The sums of the code cannot overflow: \\( q \le b \\), \\( u
-\lt 2 b \\), and \\( s = b^2 \\) is reached only with \\( q = b \\), when \\( u
-= a_1 \lt b \\) makes the comparison fail and one is taken off.
+gives \\( \rho \\). No value of the code exceeds its type: \\( q \le b \\), \\(
+u \lt 2 b \\), and \\( s = b^2 \\) is reached only with \\( q = b \\), when \\(
+u = a_1 \lt b \\) makes the comparison fail and one is taken off. The operations
+whose bound rests on the quotient (the halved dividend, \\( q s' \\), the
+remainder, the square of the root) are written in their wrapping form, since no
+solver follows a bound through a division: that they do not wrap is this
+paragraph, checked by the tests and, on bounded radicands, by the harnesses that
+compare the root with its definition.
 
 The time depends on the input: a radicand of one word costs its loop, of \\(
 \lceil b / 2 \rceil \\) steps for \\( b \\) bits, and a larger one costs sixteen
