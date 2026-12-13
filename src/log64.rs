@@ -449,12 +449,25 @@ pub(crate) const fn log_round(
     }
 }
 
-/// `k` when `v = 10^k`, for `v` positive.
+/// `k` when `v = 10^k`.
+///
+/// `10^k = 2^k * 5^k` with `5^k` odd: `k` can only be the count of trailing
+/// zeros of `v`, which the table then confirms. No division: on a 32-bit
+/// target `ilog10` of a `u64` calls the software division.
+#[inline(always)]
 const fn power_of_ten(v: u64) -> Option<u32> {
-    match v.checked_ilog10() {
-        Some(k) if 10u64.pow(k) == v => Some(k),
+    let k = v.trailing_zeros();
+    match at(&POW10, k as usize) {
+        Some(p) if p == v => Some(k),
         _ => None,
     }
+}
+
+/// [`power_of_ten`] as a call, for the binary format: it asks only for an
+/// integer, and inlining the test there lengthens every other call.
+#[inline(never)]
+const fn integer_power_of_ten(v: u64) -> Option<u32> {
+    power_of_ten(v)
 }
 
 /// The offset `f` of a binary format, in units of 2^-120.
@@ -508,7 +521,7 @@ pub(crate) const fn fx_log10(raw: i64, f: u32, mode: Rounding) -> Option<i64> {
     }
     if raw & ((1 << f) - 1) == 0 {
         // An integer: exact when it is a power of ten.
-        if let Some(k) = power_of_ten((raw >> f).unsigned_abs()) {
+        if let Some(k) = integer_power_of_ten((raw >> f).unsigned_abs()) {
             return fit_i64((k as i128) << f);
         }
     }
@@ -516,11 +529,33 @@ pub(crate) const fn fx_log10(raw: i64, f: u32, mode: Rounding) -> Option<i64> {
     log_scaled(raw.unsigned_abs(), bits(f), mant, shift - f, mode)
 }
 
-/// `q` when `n = q * d` exactly, for `d` not zero.
-const fn exact_quotient(n: u64, d: u64) -> Option<u64> {
-    match (n.checked_rem(d), n.checked_div(d)) {
-        (Some(0), Some(q)) => Some(q),
-        _ => None,
+/// `k` when `a = 2^k * 10^d`, with `k` from -d to 63 - d: the sign and the
+/// magnitude of `k`. `scale` is `10^d`, with `d <= 18`. `None` for zero.
+///
+/// `10^d = 2^d * 5^d` with `5^d` odd, so `a = 2^k * 10^d` has `d + k`
+/// trailing zeros: `k` can only be that count less `d`, and one shift and
+/// one comparison confirm it. No division.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "each difference is taken in the branch where it is not negative"
+)]
+const fn power_of_two_times(a: u64, scale: u64, d: u32) -> Option<(bool, u32)> {
+    let zeros = a.trailing_zeros();
+    if zeros >= d {
+        // Upward: a / 2^k = 10^d, the shift being exact. A shift of 64 or
+        // more is that of zero, which is no power.
+        let k = zeros - d;
+        match a.checked_shr(k) {
+            Some(q) if q == scale => Some((false, k)),
+            _ => None,
+        }
+    } else {
+        // Downward: a = 10^d / 2^k, exact since k <= d.
+        let k = d - zeros;
+        match scale.checked_shr(k) {
+            Some(q) if q == a => Some((true, k)),
+            _ => None,
+        }
     }
 }
 
@@ -541,14 +576,13 @@ pub(crate) const fn dec_log2(raw: i64, d: usize, mode: Rounding) -> Option<i64> 
     let a = raw.unsigned_abs();
     // x = 2^k: exact. Upward, raw = 2^k * 10^d; downward, raw * 2^k =
     // 10^d (then k <= d, since 2^k divides 10^d).
-    if let Some(q) = exact_quotient(a, scale) {
-        if q.is_power_of_two() {
-            return fit_i64(q.trailing_zeros() as i128 * scale as i128);
-        }
-    } else if let Some(q) = exact_quotient(scale, a)
-        && q.is_power_of_two()
-    {
-        return fit_i64(-(q.trailing_zeros() as i128) * scale as i128);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "d <= 18, an index of POW10"
+    )]
+    if let Some((negative, k)) = power_of_two_times(a, scale, d as u32) {
+        let whole = k as i128 * scale as i128;
+        return fit_i64(if negative { -whole } else { whole });
     }
     log_scaled(a, off, mant, shift, mode)
 }
@@ -598,6 +632,117 @@ pub(crate) const fn dec_log10(raw: i64, d: usize, mode: Rounding) -> Option<i64>
 )]
 mod tests {
     use super::*;
+
+    /// The power-of-ten test against `ilog10`, at every power, beside each
+    /// one, and on values with the same trailing zeros as a power.
+    #[test]
+    fn power_of_ten_is_the_logarithm() {
+        let by_division = |v: u64| match v.checked_ilog10() {
+            Some(k) if 10u64.pow(k) == v => Some(k),
+            _ => None,
+        };
+        assert_eq!(power_of_ten(0), None);
+        assert_eq!(power_of_ten(1), Some(0));
+        assert_eq!(power_of_ten(10), Some(1));
+        assert_eq!(power_of_ten(1_000_000_000_000_000_000), Some(18));
+        assert_eq!(power_of_ten(u64::MAX), None);
+        assert_eq!(power_of_ten(1 << 63), None);
+        for k in 0..19u32 {
+            let p = 10u64.pow(k);
+            assert_eq!(power_of_ten(p), Some(k), "10^{k}");
+            // The same trailing zeros, another odd part; and the neighbours.
+            for v in [
+                p - 1,
+                p + 1,
+                p * 3,
+                p / 5 * 2,
+                p << 1,
+                p >> 1,
+                1 << k,
+                3 << k,
+            ] {
+                assert_eq!(power_of_ten(v), by_division(v), "{v}");
+            }
+        }
+    }
+
+    /// The test for `2^k * 10^d` against the two exact divisions it
+    /// replaces, at every power of two in range and beside each one.
+    #[test]
+    fn power_of_two_times_is_the_exact_division() {
+        let by_division = |a: u64, scale: u64| {
+            if a.is_multiple_of(scale) {
+                let q = a / scale;
+                q.is_power_of_two().then(|| (false, q.trailing_zeros()))
+            } else if scale.is_multiple_of(a) {
+                let q = scale / a;
+                q.is_power_of_two().then(|| (true, q.trailing_zeros()))
+            } else {
+                None
+            }
+        };
+        // 2^3 * 10^2, 10^2 / 2^2, 10^2 itself, and 10^2 / 5.
+        assert_eq!(power_of_two_times(800, 100, 2), Some((false, 3)));
+        assert_eq!(power_of_two_times(25, 100, 2), Some((true, 2)));
+        assert_eq!(power_of_two_times(100, 100, 2), Some((false, 0)));
+        assert_eq!(power_of_two_times(20, 100, 2), None);
+        assert_eq!(power_of_two_times(1 << 63, 1, 0), Some((false, 63)));
+        assert_eq!(power_of_two_times(0, 1, 0), None);
+        assert_eq!(power_of_two_times(0, 100, 2), None);
+        for d in 0..19u32 {
+            let scale = 10u64.pow(d);
+            for k in 0..=d {
+                let a = scale >> k;
+                assert_eq!(
+                    power_of_two_times(a, scale, d),
+                    Some((k != 0, k)),
+                    "10^{d} / 2^{k}"
+                );
+                for v in [a - 1, a + 1, a.wrapping_mul(3), a + (1 << k)] {
+                    if v != 0 {
+                        assert_eq!(
+                            power_of_two_times(v, scale, d),
+                            by_division(v, scale),
+                            "{v}, 10^{d}"
+                        );
+                    }
+                }
+            }
+            for k in 1..64 - scale.ilog2() {
+                let a = scale << k;
+                assert_eq!(
+                    power_of_two_times(a, scale, d),
+                    Some((false, k)),
+                    "10^{d} * 2^{k}"
+                );
+                for v in [
+                    a - 1,
+                    a.wrapping_add(1),
+                    a - scale,
+                    a / 5,
+                    (a >> 1).wrapping_mul(3),
+                ] {
+                    if v == 0 {
+                        continue;
+                    }
+                    assert_eq!(
+                        power_of_two_times(v, scale, d),
+                        by_division(v, scale),
+                        "{v}, 10^{d}"
+                    );
+                }
+            }
+            // Zeros to spare, and too few, around the scale.
+            for v in [1u64, 2, 5, 1 << 20, 1 << 63, 5u64.pow(d), 5u64.pow(d) << 1] {
+                assert_eq!(
+                    power_of_two_times(v, scale, d),
+                    by_division(v, scale),
+                    "{v}, 10^{d}"
+                );
+            }
+        }
+    }
+
     use crate::big::{Base, Big, FRAC, inv_ln, ln_int, ln2, ln10, round_at};
     use std::cmp::Ordering;
 
