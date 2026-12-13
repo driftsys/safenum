@@ -156,7 +156,7 @@ pub(crate) const fn isqrt_rem_wide(n: u128) -> (u128, u128) {
     clippy::arithmetic_side_effects,
     reason = "s1 is in [2^31, 2^32) and r1 <= 2 * s1, so half is below 2^64 and q is at most 2^32; q * s1 <= half; u is below 2 * s1 < 2^33, so the left side of the test is below 2^66; s1 * 2^32 + q is at most 2^64, and it is 2^64 only with q = 2^32, when u is a1, below 2^32, so the test holds and one is taken off"
 )]
-const fn isqrt_normalized(n: u128) -> u64 {
+pub(crate) const fn isqrt_normalized(n: u128) -> u64 {
     #[expect(clippy::cast_possible_truncation, reason = "the two words of a u128")]
     let (hi, lo) = ((n >> 64) as u64, n as u64);
     let (s1, r1) = isqrt_rem_word(hi);
@@ -184,7 +184,7 @@ const fn isqrt_normalized(n: u128) -> u64 {
     clippy::arithmetic_side_effects,
     reason = "s0 is in [2^15, 2^16) and r0 <= 2 * s0, so half is below 2^32 and q is at most 2^16; q * s0 <= half; u is below 2 * s0 < 2^17; s0 * 2^16 + q is at most 2^32, and it is 2^32 only with q = 2^16, when the test holds and one is taken off; s1 is the root of n, so s1 * s1 <= n"
 )]
-const fn isqrt_rem_word(n: u64) -> (u64, u64) {
+pub(crate) const fn isqrt_rem_word(n: u64) -> (u64, u64) {
     #[expect(clippy::cast_possible_truncation, reason = "the two halves of a u64")]
     let (hi, lo) = ((n >> 32) as u32, n as u32);
     let (s0, r0) = isqrt_rem_half(hi);
@@ -206,7 +206,7 @@ const fn isqrt_rem_word(n: u64) -> (u64, u64) {
     clippy::arithmetic_side_effects,
     reason = "q is below 2^31 and has no bit at or below the current one, so the sums fit; the remainder is tested against t before the subtraction"
 )]
-const fn isqrt_rem_half(n: u32) -> (u32, u32) {
+pub(crate) const fn isqrt_rem_half(n: u32) -> (u32, u32) {
     let (mut rem, mut q, mut bit) = (n, 0u32, 1u32 << 30);
     while bit != 0 {
         let t = q + bit;
