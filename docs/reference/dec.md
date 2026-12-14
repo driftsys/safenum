@@ -23,6 +23,8 @@ derived form was `Dec32(1234)`.)
 | `checked_div_int(k, mode)`              | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
 | `checked_div_euclid(b)`                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i32`                                                                                 | `None` for `b == 0` and for `MIN` by the value of raw `-1`                                                         |
 | `checked_rem_euclid(b)`                 | that `r`, exact, at the scale of the operands                                                                                                      | `None` for `b == 0`                                                                                                |
+| `checked_mul(rhs, mode)`                | `round(a * b / 10^D, mode)`                                                                                                                        | `None` if it does not fit in `i32`                                                                                 |
+| `saturating_mul(rhs, mode)`             | `sat(round(a * b / 10^D, mode))`                                                                                                                   | clamps to `[MIN, MAX]`                                                                                             |
 | `checked_mul_to::<D2, OUT>(b, m)`       | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
 | `checked_div_to::<D2, OUT>(b, m)`       | quotient of `Dec32<D>` by `Dec32<D2>` in `OUT`                                                                                                     | `None` if `b == 0` or the quotient does not fit                                                                    |
 | `checked_div(rhs, mode)`                | `round(a * 10^D / b, mode)`                                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
@@ -43,6 +45,7 @@ derived form was `Dec32(1234)`.)
 | `checked_lerp(to, t, mode)`             | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>`                                                                                            | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`        | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                    | `round(raw / 10^D, mode)` as `i32`                                                                                                                 | never: the magnitude cannot exceed that of `raw`                                                                   |
+| `fract()`                               | `raw mod 10^D` of the sign of the value: the value less its integer part towards zero, exact                                                       |                                                                                                                    |
 | `checked_rescale::<D2>(mode)`           | same value with `D2` digits                                                                                                                        | `None` if `D2 > D` and the result does not fit                                                                     |
 | `Display`                               | sign, integer part, exactly `D` fraction digits                                                                                                    | never                                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text, written at the start of `buf` without `core::fmt`                                                                 | `None` if `buf` is shorter than the text; never with `TEXT_LEN` bytes                                              |
@@ -67,6 +70,11 @@ more digits are exact: there is no rounding inside them.
   error is below `10^-OUT` for the directed modes and at most `0.5 * 10^-OUT`
   for the nearest modes. The result format is given by the binding
   (`let tax: Option<Dec32<2>> = price.checked_mul_to(rate, mode)`).
+- **`checked_mul`** and **`saturating_mul`** are the product at one scale: the
+  case `D2 = OUT = D` of `checked_mul_to`, with the same single rounding and the
+  same error. They take no type annotation, since the result has the format of
+  the operands. `saturating_mul` clamps where `checked_mul` returns `None`.
+  Cost: one division of the 64-bit product by the constant `10^D`.
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
@@ -79,6 +87,11 @@ more digits are exact: there is no rounding inside them.
   by the value of raw `-1`, the one that does not fit.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
+- **`fract`** is the exact fractional part, with the convention of `f64::fract`:
+  it has the sign of the value, so `-12.34` gives `-0.34`, and
+  `round_to_int(Trunc) + fract()` is the value. It takes no mode and never
+  fails: its magnitude is below 1. For the part above the floor instead, add
+  `ONE` to a negative result.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
   The flags that do not change the value are honoured as `core::fmt` honours
   them for an integer:
@@ -108,15 +121,15 @@ more digits are exact: there is no rounding inside them.
 
   The text written without flags is unchanged, and is the one `parse` reads
   back. No allocation: the characters go to the formatter one part at a time.
-- **`checked_text`** writes the same text as `Display` into a byte buffer the
-  caller supplies, and returns the written part, in ASCII. It uses integer
-  arithmetic only: a program that calls it and not `Display` does not link
-  `core::fmt`, and it is a `const fn`, so the text of a constant can be written
-  by the compiler. `None` when the buffer is shorter than this value's text;
-  nothing is then written, and nothing is ever written after the text. The
-  constant `TEXT_LEN` is the length of the longest text of the type, 11 bytes
-  for `D = 0` and 12 otherwise: a buffer of that length is never refused. Cost:
-  one 32-bit division by ten per character.
+- **`checked_text`** writes the text of `Display` without flags (`{}`: no width,
+  fill, sign or precision) into a byte buffer the caller supplies, and returns
+  the written part, in ASCII. It uses integer arithmetic only: a program that
+  calls it and not `Display` does not link `core::fmt`, and it is a `const fn`,
+  so the text of a constant can be written by the compiler. `None` when the
+  buffer is shorter than this value's text; nothing is then written, and nothing
+  is ever written after the text. The constant `TEXT_LEN` is the length of the
+  longest text of the type, 11 bytes for `D = 0` and 12 otherwise: a buffer of
+  that length is never refused. Cost: one 32-bit division by ten per character.
 - **`parse`** reads `-?digits(.digits)?` with one to `D` fractional digits (none
   for `D = 0`), padding missing digits with zeros. It never rounds: `Invalid`
   for any other syntax (`+`, spaces, exponent, empty parts), `TooManyDigits` for
@@ -213,9 +226,10 @@ more digits are exact: there is no rounding inside them.
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
-  `dec32_euclid_range`, `dec32_euclid_identity`, `dec2_from_int_exact`,
-  `dec2_mul_int_exact`, `dec2_div_int_total`, `dec_rescale_2_4`,
-  `dec2_mul_to_bound` (error bound per mode), `dec_mul_to_0_0_2_exact`,
+  `dec32_fract_exact`, `dec32_euclid_range`, `dec32_euclid_identity`,
+  `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
+  `dec_rescale_2_4`, `dec2_mul_to_bound` and `dec2_mul_bound` (error bound per
+  mode; the second also the clamped form), `dec_mul_to_0_0_2_exact`,
   `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
   the value of the quotient is established by the tests), `dec2_parse_total` (no
   panic on any text of up to four bytes), `display_field_total` (the fill, the
@@ -241,10 +255,12 @@ more digits are exact: there is no rounding inside them.
   `{:#?}` of every type. Limit: the harness proves the name, not the text of the
   value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `euclid`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
-  `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
-  against an independent reader), `display_flags` (64 format specifications with
-  any width and precision, against an independent writing with strings).
+  `div_int`, `euclid`, `display`, `round_to_int`, `fract`, `rescale_*`,
+  `dec_mul` (one scale, checked and clamped, against the product into a named
+  format), `dec_mul_to_*`, `dec_div_to_*`, `div_same_*`, `parse_display`,
+  `parse_*` (generated texts against an independent reader), `display_flags` (64
+  format specifications with any width and precision, against an independent
+  writing with strings).
 - Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
   value, and the flags against the standard library placing the plain text as a
   string), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and

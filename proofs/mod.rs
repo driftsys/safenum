@@ -408,6 +408,39 @@ macro_rules! euclid_identity_proof {
 }
 euclid_identity_proof!(dec32_euclid_identity, Dec32<2>, i32);
 euclid_identity_proof!(dec64_euclid_identity, Dec64<4>, i64);
+/// The fractional part is the remainder of the division towards zero: below
+/// one unit in magnitude, of the sign of the value or zero, and the value
+/// less it is a whole number of units. No other value has the three
+/// properties, so this fixes the result for every raw value.
+macro_rules! fract_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let raw: $raw = kani::any();
+            let one = <$ty>::ONE.raw() as i128;
+            let f = <$ty>::from_raw(raw).fract().raw() as i128;
+            assert!(-one < f && f < one);
+            assert!(f == 0 || (f < 0) == (raw < 0));
+            assert!((raw as i128 - f) % one == 0);
+        }
+    };
+}
+fract_proof!(dec32_fract_exact, Dec32<2>, i32);
+fract_proof!(fx32_fract_exact, Fx32<24>, i32);
+fract_proof!(fx64_fract_exact, Fx64<40>, i64);
+
+/// The same three properties for the 64-bit decimal, whose fractional part
+/// goes through the multiplication by a reciprocal of `10^D`: the solver
+/// follows it for every value that fits 32 bits, not for every `i64`. The
+/// oracle tests compare the whole range with the 128-bit remainder.
+#[kani::proof]
+fn dec64_fract_exact() {
+    let raw = kani::any::<i32>() as i64;
+    let f = Dec64::<4>::from_raw(raw).fract().raw();
+    assert!(-10_000 < f && f < 10_000);
+    assert!(f == 0 || (f < 0) == (raw < 0));
+    assert!((raw - f) % 10_000 == 0);
+}
 
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
 #[kani::proof]
@@ -1100,6 +1133,37 @@ fn dec_div_to_total() {
     let mid = Dec32::<2>::from_raw(a).checked_div(Dec32::<2>::from_raw(b), mode);
     if b == 0 {
         assert!(up.is_none() && down.is_none() && mid.is_none());
+    }
+}
+
+/// The product at one scale in Dec32<2>, for every pair and every mode: no
+/// panic; a result lies within one step of the exact product (`err` is in
+/// units of `10^-4`), on the side the mode prescribes; `None` only when the
+/// exact product is outside the range; the clamped form is the checked one,
+/// or the bound on the side of the product's sign.
+#[kani::proof]
+fn dec2_mul_bound() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+    let prod = (a as i64) * (b as i64);
+    let clamped = x.saturating_mul(y, mode).raw();
+    match x.checked_mul(y, mode) {
+        Some(p) => {
+            assert!(clamped == p.raw());
+            let err = (p.raw() as i64) * 100 - prod;
+            match mode {
+                Rounding::Floor => assert!(-100 < err && err <= 0),
+                Rounding::Ceil => assert!(0 <= err && err < 100),
+                Rounding::Trunc if prod >= 0 => assert!(-100 < err && err <= 0),
+                Rounding::Trunc => assert!(0 <= err && err < 100),
+                _ => assert!(-50 <= err && err <= 50),
+            }
+        }
+        None => {
+            assert!(prod > (i32::MAX as i64) * 100 || prod < (i32::MIN as i64) * 100);
+            assert!(clamped == if prod > 0 { i32::MAX } else { i32::MIN });
+        }
     }
 }
 

@@ -33,6 +33,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_div_euclid(b)`                                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i64` | `None` for `b == 0` and for `MIN` by the value of raw `-1` |
 | `checked_rem_euclid(b)`                                 | that `r`, exact, at the scale of the operands                      | `None` for `b == 0`                                        |
 | `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                                     | never                                                      |
+| `fract()`                                               | `a - trunc(a / S) * S`, exact, of the sign of `a`                  | never                                                      |
 | `checked_rescale::<N>(mode)`                            | exact to more digits or bits, rounded to fewer                     | `None` out of range                                        |
 | ordering, `Default`, `Hash`                             | those of the raw integer                                           |                                                            |
 
@@ -53,7 +54,8 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
   computed at run time, or 64 bits by a library routine when the result has
   fewer bits or digits than the operands. The square root and the hypotenuse run
   one iteration per bit of the root on 128-bit integers, 64 at most.
-  `checked_div_int` and `round_to_int` stay in 64 bits. See
+  `checked_div_int`, `round_to_int` and `fract` stay in 64 bits; the decimal
+  `fract` multiplies by the same compile-time reciprocal of `10^D`. See
   [What an operation costs](../guide/cost.md).
 
 ## Trigonometry
@@ -254,6 +256,9 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `dec64_euclid_range` (the Euclidean quotient and remainder: `None` exactly
   where stated and the remainder in `[0, |b|)`, every pair of `i64`),
   `dec64_euclid_identity` (`a = q * b + r`: every pair of 8-bit values),
+  `fx64_fract_exact` (`fract` is the remainder of the division towards zero:
+  every `i64`), `dec64_fract_exact` (the same for the decimal: every value that
+  fits 32 bits; the rest of the range rests on the oracle tests),
   `fx64_mul_total` (every pair of `i64`: no panic, and the checked and
   saturating forms agree), `wide_mul_div_small` (products and quotients of both
   types on 8-bit raw values, against the definition), `wide_conversions_small`
@@ -332,10 +337,10 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   (every `D`), exhaustive test `text_bytes_small_values`, the link check
   `checks/no-fmt/check.sh`. See [`Dec32::checked_text`](dec.md).
 - Oracle tests `fx64_*` and `dec64_*` (`mul`, `div`, `sums`, `integers`,
-  `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`, `to_dec`,
-  `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a definition of the
-  modes read on the remainder (`is_rounded_quotient_wide`), itself compared with
-  the 64-bit definition by `wide_reference_agrees`.
+  `euclid`, `rescale`; `text` and `parse` for the decimal), `conv64_*` (`to_fx`,
+  `to_dec`, `monotonic`), `roundtrip64_*`, `narrow_and_widen`, against a
+  definition of the modes read on the remainder (`is_rounded_quotient_wide`),
+  itself compared with the 64-bit definition by `wide_reference_agrees`.
 - Oracle tests of the functions, `roots64_*` (`sqrt`, `sqrt_of_a_square`,
   `sqrt_is_monotonic`, `recip`, `hypot`), `to64_*` (`mul_to`, `div_to`),
   `same_as_fx32_*` and `same_as_dec32_*` (the 32-bit function on the same value

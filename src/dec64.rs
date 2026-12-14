@@ -599,6 +599,33 @@ impl<const D: u32> Dec64<D> {
         div_round_by(self.0, Self::BY_SCALE, mode)
     }
 
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// let x = Dec64::<2>::from_raw(1234);
+    /// assert_eq!(x.fract(), Dec64::<2>::from_raw(34));
+    /// assert_eq!(Dec64::<2>::ONE.fract(), Dec64::<2>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Dec64::<2>::from_raw(-1234);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Dec64::<2>::from_raw(-34));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the quotient towards zero times 10^D is no further from zero than the value"
+    )]
+    pub const fn fract(self) -> Self {
+        // Through the constant divisor: no 64-bit division on a 32-bit core.
+        Self(self.0 - div_round_by(self.0, Self::BY_SCALE, Rounding::Trunc) * Self::SCALE)
+    }
+
     /// The same value with `D2` digits: exact towards more digits, rounded
     /// per `mode` towards fewer. `None` if it does not fit; towards fewer
     /// digits it always fits.
