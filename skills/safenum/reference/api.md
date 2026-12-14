@@ -9,20 +9,23 @@ of each; this page only lists them. `m` is a `Rounding`.
 `Ord` and `Hash`: `==`, `<` and `max` are exact and need no method. They have no
 arithmetic operator.
 
-| Item                                                                    | Notes                                                                                                |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `ZERO`, `ONE`, `MIN`, `MAX`                                             | constants                                                                                            |
-| `from_raw(i32) -> Self`, `raw() -> i32`                                 | the scaled integer; `i64` for the 64-bit types                                                       |
-| `checked_from_int(i32) -> Option<Self>`                                 | the value equal to an integer                                                                        |
-| `checked_add`, `checked_sub`, `checked_neg`, `checked_abs`              | `Option<Self>`, exact                                                                                |
-| `saturating_add`, `saturating_sub`                                      | `Self`, clamped                                                                                      |
-| `checked_mul_add(rhs, addend, m)`, `saturating_mul_add(rhs, addend, m)` | `self * rhs + addend`, rounded once on the sum; a product out of range alone is fine if the sum fits |
-| `checked_mul_int(i32)`                                                  | `Option<Self>`, exact                                                                                |
-| `checked_div_int(i32, m)`                                               | `Option<Self>`; `None` for a zero divisor                                                            |
-| `checked_div(rhs, m)`                                                   | same format in and out                                                                               |
-| `checked_mul_to::<G, OUT>(rhs, m)`, `checked_div_to::<G, OUT>(rhs, m)`  | 32-bit types only: operand in format `G`, result in `OUT`, both usually inferred                     |
-| `checked_rescale::<N>(m)`                                               | to another scale of the same base                                                                    |
-| `round_to_int(m) -> i32`                                                | the nearest integer per `m`                                                                          |
+| Item                                                                                            | Notes                                                                                                 |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ZERO`, `ONE`, `MIN`, `MAX`                                                                     | constants                                                                                             |
+| `PI`, `TAU`, `E`, `LN_2`, `LN_10`, `SQRT_2`, `FRAC_PI_2`, ... (the names of `std::f64::consts`) | the nearest value of the format, a compile-time constant; a format too narrow for it does not compile |
+| `from_raw(i32) -> Self`, `raw() -> i32`                                                         | the scaled integer; `i64` for the 64-bit types                                                        |
+| `checked_from_int(i32) -> Option<Self>`                                                         | the value equal to an integer                                                                         |
+| `checked_add`, `checked_sub`, `checked_neg`, `checked_abs`                                      | `Option<Self>`, exact                                                                                 |
+| `saturating_add`, `saturating_sub`                                                              | `Self`, clamped                                                                                       |
+| `checked_mul_add(rhs, addend, m)`, `saturating_mul_add(rhs, addend, m)`                         | `self * rhs + addend`, rounded once on the sum; a product out of range alone is fine if the sum fits  |
+| `checked_mul_int(i32)`                                                                          | `Option<Self>`, exact                                                                                 |
+| `checked_div_int(i32, m)`                                                                       | `Option<Self>`; `None` for a zero divisor                                                             |
+| `checked_div_euclid(rhs) -> Option<i32>`, `checked_rem_euclid(rhs)`                             | how many whole `rhs`, and the rest in `[0, abs(rhs))`; exact, `None` for a zero divisor               |
+| `checked_div(rhs, m)`                                                                           | same format in and out                                                                                |
+| `checked_mul_to::<G, OUT>(rhs, m)`, `checked_div_to::<G, OUT>(rhs, m)`                          | 32-bit types only: operand in format `G`, result in `OUT`, both usually inferred                      |
+| `checked_rescale::<N>(m)`                                                                       | to another scale of the same base                                                                     |
+| `round_to_int(m) -> i32`                                                                        | the nearest integer per `m`                                                                           |
+| `fract()`                                                                                       | the exact fractional part, of the sign of the value; `round_to_int(Trunc)` is the other part          |
 
 A quotient returns `None` for a zero divisor and for a result that does not fit,
 without saying which. Compare the divisor with `ZERO` first when the caller must

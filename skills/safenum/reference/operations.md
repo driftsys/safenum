@@ -35,7 +35,8 @@ midpoint (`docs/math/functions.md`).
 | `checked_pow`                   | faithful                         | 1809 (2843) | 1855 (2890)  |
 | `checked_atan2`                 | faithful                         | 1332 (1818) | 1348 (1829)  |
 
-`Dec32` has no same-scale `checked_mul`: name the output with `checked_mul_to`.
+`checked_mul` and `saturating_mul` keep the format of the operands, on the four
+types. Name the output with `checked_mul_to` when the formats differ.
 
 ## 64-bit types
 

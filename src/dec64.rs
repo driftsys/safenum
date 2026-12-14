@@ -591,10 +591,88 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// How many whole `rhs` the value holds, as `i64::div_euclid` defines the
+    /// quotient: the integer `q` with `self = q * rhs + r` and
+    /// `0 <= r < |rhs|`, where `r` is [`checked_rem_euclid`](Self::checked_rem_euclid).
+    /// Exact, an integer, with no rounding mode. `None` for `rhs == 0` and
+    /// for `MIN / -ULP`, whose quotient does not fit.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// let (a, b) = (Dec64::<2>::from_raw(-700), Dec64::<2>::from_raw(300));
+    /// // -7 = -3 * 3 + 2: the remainder is never negative.
+    /// assert_eq!(a.checked_div_euclid(b), Some(-3));
+    /// assert_eq!(a.checked_rem_euclid(b), Some(Dec64::<2>::from_raw(200)));
+    /// assert_eq!(a.checked_div_euclid(Dec64::<2>::ZERO), None);
+    /// // The one quotient that does not fit.
+    /// assert_eq!(Dec64::<2>::MIN.checked_div_euclid(Dec64::<2>::from_raw(-1)), None);
+    /// ```
+    #[inline]
+    pub const fn checked_div_euclid(self, rhs: Self) -> Option<i64> {
+        self.0.checked_div_euclid(rhs.0)
+    }
+
+    /// What is left of the value once the whole `rhs` it holds are taken
+    /// away, as `i64::rem_euclid` defines the remainder: `0 <= r < |rhs|`,
+    /// whatever the signs. Exact, at the scale of the operands. `None` only
+    /// for `rhs == 0`.
+    ///
+    /// It brings a value into `[0, rhs)`, an angle into one turn for example.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// let turn = Dec64::<2>::from_raw(360_00);
+    /// assert_eq!(Dec64::<2>::from_raw(-90_00).checked_rem_euclid(turn), Some(Dec64::<2>::from_raw(270_00)));
+    /// assert_eq!(Dec64::<2>::from_raw(450_00).checked_rem_euclid(turn), Some(Dec64::<2>::from_raw(90_00)));
+    /// assert_eq!(Dec64::<2>::MIN.checked_rem_euclid(Dec64::<2>::from_raw(-1)), Some(Dec64::<2>::ZERO));
+    /// // By zero there is no remainder.
+    /// assert_eq!(turn.checked_rem_euclid(Dec64::<2>::ZERO), None);
+    /// ```
+    #[inline]
+    pub const fn checked_rem_euclid(self, rhs: Self) -> Option<Self> {
+        // The remainder is below |rhs|, so it fits whenever it exists.
+        match self.0.checked_rem_euclid(rhs.0) {
+            Some(r) => Some(Self(r)),
+            // The integer form also refuses `MIN` by `-1`, whose quotient
+            // does not fit; every value is a whole number of `-1`.
+            None if rhs.0 == -1 => Some(Self::ZERO),
+            None => None,
+        }
+    }
+
     /// The value rounded to an integer per `mode`. It always fits.
     #[inline]
     pub const fn round_to_int(self, mode: Rounding) -> i64 {
         div_round_by(self.0, Self::BY_SCALE, mode)
+    }
+
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// let x = Dec64::<2>::from_raw(1234);
+    /// assert_eq!(x.fract(), Dec64::<2>::from_raw(34));
+    /// assert_eq!(Dec64::<2>::ONE.fract(), Dec64::<2>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Dec64::<2>::from_raw(-1234);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Dec64::<2>::from_raw(-34));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the quotient towards zero times 10^D is no further from zero than the value"
+    )]
+    pub const fn fract(self) -> Self {
+        // Through the constant divisor: no 64-bit division on a 32-bit core.
+        Self(self.0 - div_round_by(self.0, Self::BY_SCALE, Rounding::Trunc) * Self::SCALE)
     }
 
     /// The same value with `D2` digits: exact towards more digits, rounded
