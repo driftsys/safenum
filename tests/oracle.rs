@@ -4187,3 +4187,26 @@ fn euclid_corners() {
     }
     corners!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
 }
+
+/// The sign helpers at zero and at the ends of the range, which random
+/// operands rarely draw.
+#[test]
+fn sign_corners() {
+    macro_rules! corners {
+        ($($ty:ty),*) => {$(
+            let (zero, min, max) = (<$ty>::ZERO, <$ty>::MIN, <$ty>::MAX);
+            assert!(zero.is_zero() && !zero.is_negative() && zero.signum() == 0);
+            assert!(!min.is_zero() && min.is_negative() && min.signum() == -1);
+            assert!(!max.is_zero() && !max.is_negative() && max.signum() == 1);
+            assert_eq!(min.saturating_neg(), max);
+            assert_eq!(min.saturating_abs(), max);
+            assert_eq!(zero.saturating_neg(), zero);
+            assert_eq!(min.checked_abs_diff(max), None);
+            assert_eq!(min.saturating_abs_diff(max), max);
+            assert_eq!(zero.checked_abs_diff(max), Some(max));
+            assert_eq!(max.midpoint(max, Rounding::Floor), max);
+            assert_eq!(min.midpoint(min, Rounding::Ceil), min);
+        )*};
+    }
+    corners!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
+}
