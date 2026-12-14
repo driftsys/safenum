@@ -18,7 +18,7 @@ use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
-    div_round_wide, fit_i64, interp_round_run, isqrt_rem_wide, round_magnitude_wide, sat_i64,
+    Sum, div_round_wide, fit_i64, interp_round_run, isqrt_rem_wide, round_magnitude_wide, sat_i64,
     shr_round_wide,
 };
 use crate::log::{log_round, log2_int};
@@ -305,6 +305,106 @@ fn fx24_mul_total() {
     let p = Fx32::<24>::from_raw(a).saturating_mul(Fx32::from_raw(b), any_mode());
     let floor = ((a as i64) * (b as i64)) >> 24;
     assert!(sat_i32(floor) <= p.raw() && p.raw() <= sat_i32(floor + 1));
+}
+
+/// The accumulator of the sums, for every four 128-bit terms: its total is
+/// the true sum when that fits an i128, `None` otherwise. The true sum is
+/// rebuilt from the halves of the terms, which cannot overflow.
+#[kani::proof]
+fn sum_accumulator_exact() {
+    const MASK: i128 = (1 << 64) - 1;
+    let terms: [i128; 4] = kani::any();
+    let (mut sum, mut high, mut low) = (Sum::ZERO, 0i128, 0i128);
+    let mut i = 0;
+    while i < 4 {
+        sum = sum.add(terms[i]);
+        high += terms[i] >> 64;
+        low += terms[i] & MASK;
+        i += 1;
+    }
+    high += low >> 64;
+    low &= MASK;
+    // high * 2^64 + low fits an i128 exactly when high fits an i64.
+    let want = if i64::MIN as i128 <= high && high <= i64::MAX as i128 {
+        Some((high << 64) | low)
+    } else {
+        None
+    };
+    assert!(sum.total() == want);
+}
+
+/// The dot product of two pairs on the 32-bit types, every four `i32` and
+/// every mode: no panic, and a result is the exact sum of the two products
+/// over `ONE`, rounded as the mode defines; `None` exactly when that leaves
+/// the type. A slice of another length is refused.
+macro_rules! dot_value_proof {
+    ($name:ident, $ty:ty) => {
+        #[kani::proof]
+        #[kani::solver(kissat)]
+        fn $name() {
+            let (a, b, c, d): (i32, i32, i32, i32) =
+                (kani::any(), kani::any(), kani::any(), kani::any());
+            let mode = any_mode();
+            let xs = [<$ty>::from_raw(a), <$ty>::from_raw(c)];
+            let ys = [<$ty>::from_raw(b), <$ty>::from_raw(d)];
+            let one = <$ty>::ONE.raw() as i128;
+            let total = (a as i128) * (b as i128) + (c as i128) * (d as i128);
+            match <$ty>::checked_dot(&xs, &ys, mode) {
+                Some(v) => assert!(is_rounded_wide(total, one, mode, v.raw() as i128)),
+                None => {
+                    // Beyond the type: the floor of the quotient is at or past an end.
+                    let max = (i32::MAX as i128) * one;
+                    let min = (i32::MIN as i128) * one;
+                    assert!(total >= max || total <= min);
+                }
+            }
+            assert!(<$ty>::checked_dot(&xs, &ys[..1], mode).is_none());
+        }
+    };
+}
+dot_value_proof!(fx24_dot_value, Fx32<24>);
+dot_value_proof!(dec2_dot_value, Dec32<2>);
+
+/// The sums and dot products of the 64-bit types on two terms, every `i64`:
+/// no panic. The sum is the 128-bit one where it fits. The value of the dot
+/// product is the subject of `wide_dot_small` and of the oracle tests.
+#[kani::proof]
+fn wide_sum_dot_total() {
+    let (a, b, c, d): (i64, i64, i64, i64) = (kani::any(), kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let xs = [Fx64::<32>::from_raw(a), Fx64::<32>::from_raw(c)];
+    let ys = [Fx64::<32>::from_raw(b), Fx64::<32>::from_raw(d)];
+    assert!(Fx64::checked_sum(&xs).map(Fx64::raw) == fit_i64(a as i128 + c as i128));
+    let _ = Fx64::checked_dot(&xs, &ys, mode);
+    let us = [Dec64::<9>::from_raw(a), Dec64::<9>::from_raw(c)];
+    assert!(Dec64::checked_sum(&us).map(Dec64::raw) == fit_i64(a as i128 + c as i128));
+}
+
+/// The dot product of two pairs of 8-bit raw values, in eighths (`Fx64<3>`)
+/// and in tenths (`Dec64<1>`): the exact sum rounded as the mode defines.
+#[kani::proof]
+fn wide_dot_small() {
+    let (a, b, c, d): (i8, i8, i8, i8) = (kani::any(), kani::any(), kani::any(), kani::any());
+    let total = (a as i128) * (b as i128) + (c as i128) * (d as i128);
+    let mode = any_mode();
+    let xs = [Fx64::<3>::from_raw(a as i64), Fx64::<3>::from_raw(c as i64)];
+    let ys = [Fx64::<3>::from_raw(b as i64), Fx64::<3>::from_raw(d as i64)];
+    let Some(p) = Fx64::checked_dot(&xs, &ys, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(total, 8, mode, p.raw() as i128));
+    let us = [
+        Dec64::<1>::from_raw(a as i64),
+        Dec64::<1>::from_raw(c as i64),
+    ];
+    let vs = [
+        Dec64::<1>::from_raw(b as i64),
+        Dec64::<1>::from_raw(d as i64),
+    ];
+    let Some(p) = Dec64::checked_dot(&us, &vs, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(total, 10, mode, p.raw() as i128));
 }
 
 /// `a * b + c` on the 32-bit types, every triple of `i32` and every mode:

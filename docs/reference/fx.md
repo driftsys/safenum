@@ -14,6 +14,8 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `from_raw`, `raw`                                   | the raw integer, unchanged                                                                                                                         | never                                                                                                              |
 | `checked_from_int(int)`                             | the value equal to `int`                                                                                                                           | `None` if `int * 2^F` does not fit in `i32`                                                                        |
+| `checked_sum(&xs)`                                  | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                                                                         | `None` if the total does not fit; never for a partial sum                                                          |
+| `checked_dot(&xs, &ys, mode)`                       | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / 2^F, mode))`: one rounding, of the exact total                                                  | `None` if the lengths differ or the rounded total does not fit                                                     |
 | `checked_add`, `checked_sub`                        | exact sum or difference                                                                                                                            | `None` if it does not fit in `i32`                                                                                 |
 | `saturating_add`, `saturating_sub`                  | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
 | `checked_neg`, `checked_abs`                        | exact                                                                                                                                              | `None` for `Fx32::MIN`                                                                                             |
@@ -91,6 +93,14 @@ integer so that `checked_mul_int` applies it exactly.
   `round_to_int(Trunc) + fract()` is the value. It takes no mode and never
   fails: its magnitude is below 1. For the part above the floor instead, add
   `ONE` to a negative result.
+- **`checked_sum`** and **`checked_dot`** work on the exact total. The sum of
+  the products is accumulated with all its digits and rounded once, so the error
+  of a dot product is that of one product whatever the number of terms: less
+  than one step in the directed modes, at most half a step in the nearest ones.
+  A sum of `n` calls of `checked_mul` can be off by `n` times that. The total is
+  held in 128 bits, which no slice can fill, so a slice of any length is
+  accepted and only the final value is tested against the range: a partial sum
+  beyond the range is not refused, unlike a chain of `checked_add`.
 - **`checked_div_euclid`** and **`checked_rem_euclid`** are the Euclidean
   division of the integer types: `a = q * b + r` with `0 <= r < |b|`, whatever
   the signs. Both are exact and take no mode. The quotient is a count of whole
@@ -239,20 +249,20 @@ integer so that `checked_mul_int` applies it exactly.
 ## Checked by
 
 - Harnesses `fx_add_sub_total`, `fx32_sign_ordering` (the sign helpers, the
-  distance and the mean, every pair and mode), `fx24_mul_add_value` (one
-  rounding, of the exact sum: every triple of `i32`), `fx24_mul_total` (result
-  between the floor of the exact product and the next value, clamped),
-  `fx24_checked_mul_consistent`, `fx24_div_total`, `fx24_from_int_exact`,
-  `fx24_round_to_int_bound`, `dec32_euclid_range` and `dec32_euclid_identity`
-  (the Euclidean division works on the raw integers, so the decimal harness
-  stands for both types), `fx32_fract_exact`, `fx_rescale_16_24`,
-  `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both forms, widening
-  path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
-  `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_total` (every
-  `i32` pair: no panic, `None` exactly on a zero divisor),
-  `fx_saturating_div_clamps` (every 8-bit pair: the clamped quotient equals the
-  checked one where there is one, and is otherwise the end on the side of the
-  sign).
+  distance and the mean, every pair and mode), `fx24_dot_value` (the dot product
+  of two pairs on every `i32`), `fx24_mul_add_value` (one rounding, of the exact
+  sum: every triple of `i32`), `fx24_mul_total` (result between the floor of the
+  exact product and the next value, clamped), `fx24_checked_mul_consistent`,
+  `fx24_div_total`, `fx24_from_int_exact`, `fx24_round_to_int_bound`,
+  `dec32_euclid_range` and `dec32_euclid_identity` (the Euclidean division works
+  on the raw integers, so the decimal harness stands for both types),
+  `fx32_fract_exact`, `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`,
+  `fx_mul_to_0_0_24_exact` (both forms, widening path),
+  `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`, `fx24_div_int_total`,
+  `fx_div_to_total`, `fx_saturating_div_total` (every `i32` pair: no panic,
+  `None` exactly on a zero divisor), `fx_saturating_div_clamps` (every 8-bit
+  pair: the clamped quotient equals the checked one where there is one, and is
+  otherwise the end on the side of the sign).
 - Limit: for `checked_div`, `checked_div_to` and their `saturating_` forms, Kani
   proves the absence of panic and the zero divisor case only (`fx24_div_total`,
   `fx_div_to_total`). Its rounding and its range check are established by the
