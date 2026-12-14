@@ -143,7 +143,7 @@ pub(crate) mod wire;
     reason = "the error of the test format keeps its message in a fixed buffer"
 )]
 mod tests {
-    use super::wire::{Wire, WireError, from_wire, to_wire};
+    use super::wire::{Wire, WireError, from_wire, from_wire_quiet, to_wire};
     use crate::{Dec32, Dec64, Fx32, Fx64};
 
     /// Why `text` is refused as a `Dec32<2>` and as a `Dec64<2>`.
@@ -269,6 +269,21 @@ mod tests {
             Some(
                 "invalid type: integer `1`, expected a decimal number with at most 18 fractional digits, as text"
             )
+        );
+    }
+
+    /// The error of the test format prints the message it kept, and the
+    /// variant that formats nothing keeps none.
+    #[test]
+    fn the_error_of_the_format_shows_what_it_kept() {
+        let error = from_wire::<Dec32<2>>(&Wire::I32(1), true).err();
+        let kept = message(&error).map(std::string::String::from);
+        assert_eq!(error.map(|e| std::format!("{e}")), kept);
+        assert!(kept.is_some_and(|text| text.starts_with("invalid type")));
+        let quiet = from_wire_quiet::<Dec32<2>>(&Wire::I32(1), true).err();
+        assert_eq!(
+            quiet.map(|e| std::format!("[{}]", e.message())),
+            Some("[]".into())
         );
     }
 }

@@ -88,6 +88,8 @@ macro_rules! dec32 {
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
         bb(a.checked_rescale::<9>(m));
+        bb(a.checked_mul(b, m));
+        bb(a.saturating_mul(b, m));
         bb(a.checked_mul_to::<$d, $d>(b, m));
         bb(a.checked_mul_to::<0, 9>(Dec32::from_raw(bb(1)), m));
         bb(a.checked_div_to::<$d, $d>(b, m));

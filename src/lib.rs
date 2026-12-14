@@ -74,6 +74,7 @@
 mod atan;
 mod atan64;
 mod buffer;
+mod consts;
 mod convert;
 mod debug;
 mod dec;

@@ -48,6 +48,7 @@
   - [Decimal to binary](reference/to_fx.md)
   - [Binary to decimal](reference/to_dec.md)
   - [Dec64 and Fx64](reference/wide.md)
+  - [Constants](reference/consts.md)
   - [Signals](reference/signal.md)
   - [Filters](reference/filter.md)
   - [Floating point](reference/float.md)

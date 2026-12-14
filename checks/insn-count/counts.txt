@@ -19,6 +19,7 @@ fx32_sin                    8      613      795
 fx32_cos                    8      549      801
 fx32_atan2                 10     1332     1818
 fx32_lerp                  11       19       22
+dec32_mul                  11       61       65
 dec32_mul_to                9       61       65
 dec32_div                   8      108      226
 dec32_div_int               2       23       34
