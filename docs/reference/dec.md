@@ -15,12 +15,18 @@ derived form was `Dec32(1234)`.)
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `from_raw`, `raw`                       | the raw integer, unchanged                                                                                                                         | never                                                                                                              |
 | `checked_from_int(int)`                 | the decimal equal to `int`                                                                                                                         | `None` if `int * 10^D` does not fit in `i32`                                                                       |
+| `checked_sum(&xs)`                      | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                                                                         | `None` if the total does not fit; never for a partial sum                                                          |
+| `checked_dot(&xs, &ys, mode)`           | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / 10^D, mode))`: one rounding, of the exact total                                                 | `None` if the lengths differ or the rounded total does not fit                                                     |
 | `checked_add`, `checked_sub`            | exact sum or difference                                                                                                                            | `None` if it does not fit in `i32`                                                                                 |
 | `saturating_add`, `saturating_sub`      | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
 | `checked_neg`, `checked_abs`            | exact                                                                                                                                              | `None` for `Dec32::MIN`                                                                                            |
 | `==`, `<`, `cmp`                        | order of the values (same `D` only, by the type)                                                                                                   | never                                                                                                              |
+| `checked_mul_add(b, c, mode)`           | `fit(round((a * b + c * 10^D) / 10^D, mode))`: product and sum exact, one rounding, of the sum                                                     | `None` if the rounded sum does not fit                                                                             |
+| `saturating_mul_add(b, c, mode)`        | the same with `sat`                                                                                                                                | never                                                                                                              |
 | `checked_mul_int(k)`                    | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`              | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
+| `checked_div_euclid(b)`                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i32`                                                                                 | `None` for `b == 0` and for `MIN` by the value of raw `-1`                                                         |
+| `checked_rem_euclid(b)`                 | that `r`, exact, at the scale of the operands                                                                                                      | `None` for `b == 0`                                                                                                |
 | `checked_mul(rhs, mode)`                | `round(a * b / 10^D, mode)`                                                                                                                        | `None` if it does not fit in `i32`                                                                                 |
 | `saturating_mul(rhs, mode)`             | `sat(round(a * b / 10^D, mode))`                                                                                                                   | clamps to `[MIN, MAX]`                                                                                             |
 | `checked_mul_to::<D2, OUT>(b, m)`       | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
@@ -43,6 +49,7 @@ derived form was `Dec32(1234)`.)
 | `checked_lerp(to, t, mode)`             | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>`                                                                                            | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`        | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                    | `round(raw / 10^D, mode)` as `i32`                                                                                                                 | never: the magnitude cannot exceed that of `raw`                                                                   |
+| `fract()`                               | `raw mod 10^D` of the sign of the value: the value less its integer part towards zero, exact                                                       |                                                                                                                    |
 | `checked_rescale::<D2>(mode)`           | same value with `D2` digits                                                                                                                        | `None` if `D2 > D` and the result does not fit                                                                     |
 | `Display`                               | sign, integer part, exactly `D` fraction digits                                                                                                    | never                                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text, written at the start of `buf` without `core::fmt`                                                                 | `None` if `buf` is shorter than the text; never with `TEXT_LEN` bytes                                              |
@@ -51,6 +58,13 @@ derived form was `Dec32(1234)`.)
 Addition, subtraction, comparison, `checked_mul_int`, and `checked_rescale` to
 more digits are exact: there is no rounding inside them.
 
+- **`checked_mul_add`** computes `a * b + c` with one rounding: the product
+  keeps all its digits, `c` is added exactly, and the sum is rounded. Its error
+  is that of `checked_mul`. Against `checked_mul` then `checked_add` it differs
+  in two ways: the mode applies to the sum (`Trunc` goes towards zero of the
+  result, and a tie is a tie of the result), and a product outside the range is
+  not refused when the sum is inside. `saturating_mul_add` clamps the rounded
+  sum.
 - **`checked_div_int`** errs by less than one raw step for the directed modes,
   and by at most half a raw step for the nearest modes.
 - **`checked_div_to`** computes `fit(round(a * 10^(OUT + D2 - D) / b, mode))`:
@@ -75,8 +89,28 @@ more digits are exact: there is no rounding inside them.
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
+- **`checked_sum`** and **`checked_dot`** work on the exact total. The sum of
+  the products is accumulated with all its digits and rounded once, so the error
+  of a dot product is that of one product whatever the number of terms: less
+  than one step in the directed modes, at most half a step in the nearest ones.
+  A sum of `n` calls of `checked_mul` can be off by `n` times that. The total is
+  held in 128 bits, which no slice can fill, so a slice of any length is
+  accepted and only the final value is tested against the range: a partial sum
+  beyond the range is not refused, unlike a chain of `checked_add`.
+- **`checked_div_euclid`** and **`checked_rem_euclid`** are the Euclidean
+  division of the integer types: `a = q * b + r` with `0 <= r < |b|`, whatever
+  the signs. Both are exact and take no mode. The quotient is a count of whole
+  `b`, so it is returned as an integer, not at the scale of the operands; the
+  remainder brings a value into `[0, b)`, an angle into one turn for example.
+  The remainder exists for every `b != 0`; the quotient is also `None` for `MIN`
+  by the value of raw `-1`, the one that does not fit.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
+- **`fract`** is the exact fractional part, with the convention of `f64::fract`:
+  it has the sign of the value, so `-12.34` gives `-0.34`, and
+  `round_to_int(Trunc) + fract()` is the value. It takes no mode and never
+  fails: its magnitude is below 1. For the part above the floor instead, add
+  `ONE` to a negative result.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
   The flags that do not change the value are honoured as `core::fmt` honours
   them for an integer:
@@ -211,7 +245,9 @@ more digits are exact: there is no rounding inside them.
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
-  `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
+  `dec32_fract_exact`, `dec32_euclid_range`, `dec32_euclid_identity`,
+  `dec2_mul_add_value`, `dec2_dot_value` (the dot product of two pairs, every
+  `i32`), `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
   `dec_rescale_2_4`, `dec2_mul_to_bound` and `dec2_mul_bound` (error bound per
   mode; the second also the clamped form), `dec_mul_to_0_0_2_exact`,
   `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
@@ -239,11 +275,12 @@ more digits are exact: there is no rounding inside them.
   `{:#?}` of every type. Limit: the harness proves the name, not the text of the
   value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul` (one scale,
-  checked and clamped, against the product into a named format), `dec_mul_to_*`,
-  `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
-  against an independent reader), `display_flags` (64 format specifications with
-  any width and precision, against an independent writing with strings).
+  `div_int`, `euclid`, `display`, `round_to_int`, `fract`, `rescale_*`,
+  `dec_mul` (one scale, checked and clamped, against the product into a named
+  format), `dec_mul_to_*`, `dec_div_to_*`, `div_same_*`, `parse_display`,
+  `parse_*` (generated texts against an independent reader), `display_flags` (64
+  format specifications with any width and precision, against an independent
+  writing with strings).
 - Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
   value, and the flags against the standard library placing the plain text as a
   string), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and

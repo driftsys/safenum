@@ -78,6 +78,22 @@ macro_rules! conversions {
                 }
 
                 #[test]
+                fn fx_euclid(a in raw(), b in raw()) {
+                    let (x, y) = (Fx32::<$f>::from_raw(a), Fx32::<$f>::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        // The definition, in 128 bits: the one pair with
+                        // a = q * b + r and 0 <= r < |b|.
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), (wq == sat(wq)).then_some(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
+                }
+
+                #[test]
                 fn fx_div_int(r in raw(), k in raw(), m in mode()) {
                     let got = Fx32::<$f>::from_raw(r).checked_div_int(k, m).map(|v| v.raw() as i128);
                     if k == 0 {
@@ -183,6 +199,16 @@ macro_rules! conversions {
                 }
 
                 #[test]
+                fn fx_fract(r in raw()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    // Rust's `%` keeps the sign of the dividend: the remainder
+                    // of the division towards zero.
+                    prop_assert_eq!(x.fract().raw() as i128, r as i128 % (1i128 << $f));
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!((whole << $f) + x.fract().raw() as i128, r as i128);
+                }
+
+                #[test]
                 fn div(a in raw(), b in raw(), m in mode()) {
                     let got = Fx32::<$f>::from_raw(a).checked_div(Fx32::from_raw(b), m);
                     if b == 0 {
@@ -209,6 +235,22 @@ macro_rules! conversions {
                     let want = (r as i128) * (k as i128);
                     let got = Dec32::<$d>::from_raw(r).checked_mul_int(k).map(|v| v.raw() as i128);
                     prop_assert_eq!(got, (want == sat(want)).then_some(want));
+                }
+
+                #[test]
+                fn euclid(a in raw(), b in raw()) {
+                    let (x, y) = (Dec32::<$d>::from_raw(a), Dec32::<$d>::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        // The definition, in 128 bits: the one pair with
+                        // a = q * b + r and 0 <= r < |b|.
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), (wq == sat(wq)).then_some(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
                 }
 
                 #[test]
@@ -244,10 +286,219 @@ macro_rules! conversions {
                     let got = Dec32::<$d>::from_raw(r).round_to_int(m);
                     prop_assert_eq!(got as i128, exact_round(r as i128, 10i128.pow($d), m));
                 }
+
+                #[test]
+                fn fract(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(x.fract().raw() as i128, r as i128 % 10i128.pow($d));
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * 10i128.pow($d) + x.fract().raw() as i128, r as i128);
+                }
             }
         }
     };
 }
+
+/// The exact sum of the products `xs[i] * ys[i]`, or `None` if it leaves an
+/// i128. It adds the high and the low halves of the products apart, so no
+/// partial sum can overflow: a different route from the library's count of
+/// wraps.
+fn exact_dot(xs: &[i128], ys: &[i128]) -> Option<i128> {
+    const MASK: i128 = (1 << 64) - 1;
+    let (mut high, mut low) = (0i128, 0i128);
+    for (&x, &y) in xs.iter().zip(ys) {
+        let p = x * y;
+        high += p >> 64;
+        low += p & MASK;
+    }
+    high += low >> 64;
+    low &= MASK;
+    // The sum is high * 2^64 + low with low below 2^64: it fits an i128
+    // exactly when high fits an i64.
+    i64::try_from(high).ok().map(|h| ((h as i128) << 64) | low)
+}
+
+// Sum and dot product: the exact total in 128 bits (or beyond, refused),
+// rounded once by the reference.
+macro_rules! sum_dot {
+    ($name:ident, $ty:ty, $raw:ident, $round:ident, $fit:ident) => {
+        mod $name {
+            use super::*;
+            const ONE: i128 = <$ty>::ONE.raw() as i128;
+
+            fn values(raws: &[i128]) -> Vec<$ty> {
+                raws.iter().map(|&r| <$ty>::from_raw(r as _)).collect()
+            }
+
+            // Whole range, values near one unit, and small ones: totals in
+            // range, beyond it, and partial sums that leave and come back.
+            fn term() -> impl Strategy<Value = i128> {
+                prop_oneof![
+                    $raw().prop_map(|r| r as i128),
+                    (-3i128..=3).prop_map(|d| ONE + d),
+                    (-3i128..=3).prop_map(|d| -ONE + d),
+                    -1000i128..1000,
+                ]
+            }
+
+            proptest! {
+                #[test]
+                fn sum(raws in proptest::collection::vec(term(), 0..9)) {
+                    let want = raws.iter().sum::<i128>();
+                    let got = <$ty>::checked_sum(&values(&raws));
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), $fit(want));
+                }
+
+                #[test]
+                fn dot(pairs in proptest::collection::vec((term(), term()), 0..9), m in mode()) {
+                    let (xs, ys): (Vec<i128>, Vec<i128>) = pairs.into_iter().unzip();
+                    let want = exact_dot(&xs, &ys).and_then(|total| $fit($round(total, ONE, m)));
+                    let got = <$ty>::checked_dot(&values(&xs), &values(&ys), m);
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), want);
+                    // The order of the terms and of the factors does not matter.
+                    let (rx, ry): (Vec<i128>, Vec<i128>) = (ys.iter().rev().copied().collect(), xs.iter().rev().copied().collect());
+                    prop_assert_eq!(<$ty>::checked_dot(&values(&rx), &values(&ry), m), got);
+                }
+
+                #[test]
+                fn lengths_must_agree(xs in proptest::collection::vec(term(), 0..5), ys in proptest::collection::vec(term(), 0..5), m in mode()) {
+                    if xs.len() != ys.len() {
+                        prop_assert_eq!(<$ty>::checked_dot(&values(&xs), &values(&ys), m), None);
+                    }
+                }
+
+                // Against ones, the dot product is the sum: nothing to round.
+                #[test]
+                fn dot_with_ones_is_the_sum(raws in proptest::collection::vec(term(), 0..9), m in mode()) {
+                    let xs = values(&raws);
+                    let ones = vec![<$ty>::ONE; xs.len()];
+                    prop_assert_eq!(<$ty>::checked_dot(&xs, &ones, m), <$ty>::checked_sum(&xs));
+                }
+            }
+        }
+    };
+}
+sum_dot!(sum_dot_dec0, Dec32<0>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec2, Dec32<2>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec9, Dec32<9>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx0, Fx32<0>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx24, Fx32<24>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx30, Fx32<30>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec64_0, Dec64<0>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_dec64_4, Dec64<4>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_dec64_18, Dec64<18>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_0, Fx64<0>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_40, Fx64<40>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_62, Fx64<62>, raw64, exact_round_wide, fit64);
+
+/// `Some(w)` for a `w` inside an i32.
+fn fit32(w: i128) -> Option<i128> {
+    (w == sat(w)).then_some(w)
+}
+
+// `a * b + c` rounded once: the exact sum over the scale, in 128 bits,
+// rounded by the reference; `None` or the bound exactly when it leaves the
+// type.
+macro_rules! mul_add {
+    ($name:ident, $ty:ty, $raw:ident, $round:ident, $fit:ident, $sat:ident) => {
+        mod $name {
+            use super::*;
+            const ONE: i128 = <$ty>::ONE.raw() as i128;
+
+            fn check(a: i128, b: i128, c: i128, m: Rounding) -> Result<(), TestCaseError> {
+                let want = $round(a * b + c * ONE, ONE, m);
+                let (x, y, z) = (
+                    <$ty>::from_raw(a as _),
+                    <$ty>::from_raw(b as _),
+                    <$ty>::from_raw(c as _),
+                );
+                prop_assert_eq!(
+                    x.checked_mul_add(y, z, m).map(|v| v.raw() as i128),
+                    $fit(want)
+                );
+                prop_assert_eq!(x.saturating_mul_add(y, z, m).raw() as i128, $sat(want));
+                Ok(())
+            }
+
+            proptest! {
+                #[test]
+                fn rounded_once(a in $raw(), b in $raw(), c in $raw(), m in mode()) {
+                    check(a as i128, b as i128, c as i128, m)?;
+                }
+
+                // A factor beside 1 keeps the sum near the operands, so the
+                // ends of the range are reached from both sides.
+                #[test]
+                fn near_the_range(a in $raw(), d in -3i128..=3, c in $raw(), m in mode()) {
+                    check(a as i128, ONE + d, c as i128, m)?;
+                    check(a as i128, -ONE + d, c as i128, m)?;
+                }
+
+                // By exactly 1 nothing is rounded: the exact sum.
+                #[test]
+                fn by_one_is_the_sum(a in $raw(), c in $raw(), m in mode()) {
+                    let (x, z) = (<$ty>::from_raw(a), <$ty>::from_raw(c));
+                    prop_assert_eq!(x.checked_mul_add(<$ty>::ONE, z, m), x.checked_add(z));
+                    prop_assert_eq!(x.saturating_mul_add(<$ty>::ONE, z, m), x.saturating_add(z));
+                }
+            }
+        }
+    };
+}
+mul_add!(mul_add_dec0, Dec32<0>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_dec2, Dec32<2>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_dec9, Dec32<9>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx0, Fx32<0>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx24, Fx32<24>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx30, Fx32<30>, raw, exact_round, fit32, sat);
+mul_add!(
+    mul_add_dec64_0,
+    Dec64<0>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_dec64_4,
+    Dec64<4>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_dec64_18,
+    Dec64<18>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_0,
+    Fx64<0>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_40,
+    Fx64<40>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_62,
+    Fx64<62>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
 
 macro_rules! recip_hypot {
     ($name:ident, $d:literal, $f:literal) => {
@@ -1887,6 +2138,20 @@ macro_rules! fx64 {
                 }
 
                 #[test]
+                fn euclid(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), fit64(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
+                }
+
+                #[test]
                 fn integers(a in raw64(), k in raw64(), m in mode()) {
                     let x = T::from_raw(a);
                     prop_assert_eq!(T::checked_from_int(a).map(|v| v.raw() as i128), fit64(a as i128 * ONE));
@@ -1897,6 +2162,9 @@ macro_rules! fx64 {
                     });
                     prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
                     prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                    prop_assert_eq!(x.fract().raw() as i128, a as i128 % ONE);
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * ONE + x.fract().raw() as i128, a as i128);
                 }
 
                 #[test]
@@ -1974,6 +2242,20 @@ macro_rules! dec64 {
                 }
 
                 #[test]
+                fn euclid(a in raw64(), b in raw64()) {
+                    let (x, y) = (T::from_raw(a), T::from_raw(b));
+                    let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+                    if b == 0 {
+                        prop_assert_eq!((q, r), (None, None));
+                    } else {
+                        let (wq, wr) = ((a as i128).div_euclid(b as i128), (a as i128).rem_euclid(b as i128));
+                        prop_assert_eq!(q.map(|v| v as i128), fit64(wq));
+                        prop_assert_eq!(r.map(|v| v.raw() as i128), Some(wr));
+                        prop_assert!(0 <= wr && wr < (b as i128).abs() && wq * b as i128 + wr == a as i128);
+                    }
+                }
+
+                #[test]
                 fn integers(a in raw64(), k in raw64(), m in mode()) {
                     let x = T::from_raw(a);
                     prop_assert_eq!(T::checked_from_int(a).map(|v| v.raw() as i128), fit64(a as i128 * ONE));
@@ -1984,6 +2266,9 @@ macro_rules! dec64 {
                     });
                     prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
                     prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                    prop_assert_eq!(x.fract().raw() as i128, a as i128 % ONE);
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * ONE + x.fract().raw() as i128, a as i128);
                 }
 
                 #[test]
@@ -3919,3 +4204,30 @@ macro_rules! text_bytes_wide {
 }
 text_bytes_wide!(text_bytes_wide_10, 10u32);
 text_bytes_wide!(text_bytes_wide_18, 18u32);
+
+/// The corners that random operands do not draw: the remainder of `MIN` by
+/// the value of raw `-1` is zero although the quotient does not fit, and a
+/// dot product on 64 bits whose exact total passes 128 bits is refused.
+#[test]
+fn euclid_and_dot_corners() {
+    macro_rules! min_by_minus_one {
+        ($($ty:ty),*) => {$(
+            let minus = <$ty>::from_raw(-1);
+            assert_eq!(<$ty>::MIN.checked_rem_euclid(minus), Some(<$ty>::ZERO));
+            assert_eq!(<$ty>::MIN.checked_div_euclid(minus), None);
+            assert_eq!(<$ty>::ONE.checked_rem_euclid(<$ty>::ZERO), None);
+            assert_eq!(<$ty>::ONE.checked_div_euclid(<$ty>::ZERO), None);
+        )*};
+    }
+    min_by_minus_one!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
+
+    let (d, f) = ([Dec64::<4>::MIN; 4], [Fx64::<40>::MIN; 4]);
+    assert_eq!(Dec64::checked_dot(&d, &d, Rounding::Floor), None);
+    assert_eq!(Fx64::checked_dot(&f, &f, Rounding::Floor), None);
+    // Two products of 2^126 fit 128 bits; the total is still far outside.
+    assert_eq!(Fx64::checked_dot(&f[..2], &f[..2], Rounding::Floor), None);
+    // On 32 bits the total always fits 128 bits; at scale one it can pass 64.
+    let (d, f) = ([Dec32::<0>::MIN; 4], [Fx32::<0>::MIN; 4]);
+    assert_eq!(Dec32::checked_dot(&d, &d, Rounding::Floor), None);
+    assert_eq!(Fx32::checked_dot(&f, &f, Rounding::Floor), None);
+}

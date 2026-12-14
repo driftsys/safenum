@@ -254,6 +254,52 @@ pub(crate) const fn fit_i64(x: i128) -> Option<i64> {
     }
 }
 
+/// An exact sum of 128-bit terms, however many: the sum modulo `2^128` and
+/// the number of times it went round. The true sum is
+/// `low + wraps * 2^128`, so it is `low` exactly when `wraps` is zero.
+#[derive(Clone, Copy)]
+pub(crate) struct Sum {
+    low: i128,
+    wraps: i64,
+}
+
+impl Sum {
+    /// The empty sum.
+    pub(crate) const ZERO: Self = Self { low: 0, wraps: 0 };
+
+    /// The sum with one more term. Precondition: fewer than `2^63` terms
+    /// in all, which every slice satisfies.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "one step per term at most, and a slice has fewer than 2^63 terms"
+    )]
+    pub(crate) const fn add(self, term: i128) -> Self {
+        let (low, wrapped) = self.low.overflowing_add(term);
+        // A positive term that goes round leaves `low` short of `2^128`; a
+        // negative one leaves it over by as much.
+        let wraps = if !wrapped {
+            self.wraps
+        } else if term < 0 {
+            self.wraps - 1
+        } else {
+            self.wraps + 1
+        };
+        Self { low, wraps }
+    }
+
+    /// The sum, or `None` if it leaves an `i128`. A partial sum that left
+    /// and came back is not refused.
+    #[inline]
+    pub(crate) const fn total(self) -> Option<i128> {
+        if self.wraps == 0 {
+            Some(self.low)
+        } else {
+            None
+        }
+    }
+}
+
 /// `x` clamped to the `i64` range.
 #[inline]
 pub(crate) const fn sat_i64(x: i128) -> i64 {
@@ -780,6 +826,36 @@ mod tests {
                 assert_eq!(sqrt_round_wide(n, mode), want, "{n} {mode:?}");
             }
         }
+    }
+
+    #[test]
+    fn sum_counts_each_time_round() {
+        let total = |terms: &[i128]| {
+            let mut sum = Sum::ZERO;
+            for &t in terms {
+                sum = sum.add(t);
+            }
+            sum.total()
+        };
+        let (min, max) = (i128::MIN, i128::MAX);
+        assert_eq!(total(&[]), Some(0));
+        assert_eq!(total(&[5, -7, 3]), Some(1));
+        assert_eq!(total(&[max]), Some(max));
+        assert_eq!(total(&[min]), Some(min));
+        // One step outside, on each side.
+        assert_eq!(total(&[max, 1]), None);
+        assert_eq!(total(&[min, -1]), None);
+        // Out and back: the partial sum does not fit, the total does.
+        assert_eq!(total(&[max, 1, -1]), Some(max));
+        assert_eq!(total(&[min, -1, 1]), Some(min));
+        assert_eq!(total(&[max, max, min, min]), Some(-2));
+        assert_eq!(total(&[min, min, max, max]), Some(-2));
+        // Twice round one way is not undone by once the other way.
+        assert_eq!(total(&[max, max, max, max, min]), None);
+        assert_eq!(total(&[min, min, min, max]), None);
+        // A term of zero or of the other sign never counts.
+        assert_eq!(total(&[max, 0, -1, 1]), Some(max));
+        assert_eq!(total(&[-1, max]), Some(max - 1));
     }
 
     #[test]

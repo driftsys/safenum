@@ -1,3 +1,5 @@
+use crate::convert::div_round_wide_by;
+use crate::int128::fit_i64;
 use crate::{
     Fx32, Rounding,
     atan::dec_atan2,
@@ -100,6 +102,75 @@ impl<const D: u32> Dec32<D> {
         Self::from_wide(wide)
     }
 
+    /// The value of a raw integer held in 128 bits, or `None` out of range.
+    #[inline]
+    const fn from_wide128(raw: i128) -> Option<Self> {
+        match fit_i64(raw) {
+            Some(v) => Self::from_wide(v),
+            None => None,
+        }
+    }
+
+    /// The exact sum of the values. `None` if it does not fit; a partial sum
+    /// that leaves the range and comes back is not refused, unlike a chain
+    /// of `checked_add`. The sum of no value is zero.
+    ///
+    /// ```
+    /// use safenum::Dec32;
+    ///
+    /// let xs = [Dec32::<2>::MAX, Dec32::<2>::ONE, Dec32::<2>::MIN];
+    /// // MAX + 1 does not fit, the three together do.
+    /// assert_eq!(Dec32::<2>::checked_sum(&xs), Some(Dec32::<2>::from_raw(Dec32::<2>::ONE.raw() - 1)));
+    /// assert_eq!(Dec32::<2>::checked_sum(&[Dec32::<2>::MAX, Dec32::<2>::ONE]), None);
+    /// assert_eq!(Dec32::<2>::checked_sum(&[]), Some(Dec32::<2>::ZERO));
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a slice holds fewer than 2^61 values, each below 2^63 in size: the sum stays below 2^124"
+    )]
+    pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
+        let (mut sum, mut rest) = (0i128, xs);
+        while let [x, tail @ ..] = rest {
+            sum += x.0 as i128;
+            rest = tail;
+        }
+        Self::from_wide128(sum)
+    }
+
+    /// The dot product `xs[0] * ys[0] + xs[1] * ys[1] + ...`, rounded once
+    /// per `mode`: every product keeps all its digits, the sum is exact, and
+    /// only the total is rounded. The error is that of one rounding whatever
+    /// the number of terms, where a sum of `checked_mul` rounds each term.
+    /// `None` if the lengths differ or if the rounded total does not fit;
+    /// partial sums are never refused.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    ///
+    /// // Three terms of 0.004 each: 0.012, where three rounded products give 0.
+    /// let x = Dec32::<2>::from_raw(20);
+    /// let y = Dec32::<2>::from_raw(2);
+    /// let dot = Dec32::<2>::checked_dot(&[x, x, x], &[y, y, y], Rounding::Floor);
+    /// assert_eq!(dot, Some(Dec32::<2>::from_raw(1)));
+    /// assert_eq!(Dec32::<2>::checked_dot(&[x], &[y, y], Rounding::Floor), None);
+    /// ```
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a slice holds fewer than 2^61 values and a product of two raw values is at most 2^62: the sum stays below 2^123"
+    )]
+    pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        if xs.len() != ys.len() {
+            return None;
+        }
+        let (mut sum, mut xs, mut ys) = (0i128, xs, ys);
+        while let ([x, xt @ ..], [y, yt @ ..]) = (xs, ys) {
+            sum += (x.0 as i128) * (y.0 as i128);
+            (xs, ys) = (xt, yt);
+        }
+        Self::from_wide128(div_round_wide_by(sum, Self::BY_SCALE, mode))
+    }
+
     /// Exact sum, or `None` on overflow.
     #[inline]
     pub const fn checked_add(self, rhs: Self) -> Option<Self> {
@@ -146,6 +217,53 @@ impl<const D: u32> Dec32<D> {
     #[inline]
     pub const fn saturating_sub(self, rhs: Self) -> Self {
         Self(self.0.saturating_sub(rhs.0))
+    }
+
+    /// `self * rhs + addend` rounded per `mode`, before the range check.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a * b| <= 2^62 and |c| * 10^D < 2^61: the sum is within i64"
+    )]
+    const fn mul_add_wide(self, rhs: Self, addend: Self, mode: Rounding) -> i64 {
+        let () = Self::SCALE_OK;
+        // |a * b| <= 2^62 and |c| * 10^D <= 2^31 * 10^9 < 2^61: the sum,
+        // exact with 2D digits, stays within i64.
+        let sum = (self.0 as i64) * (rhs.0 as i64) + (addend.0 as i64) * Self::SCALE;
+        div_round_by(sum, Self::BY_SCALE, mode)
+    }
+
+    /// `self * rhs + addend`, rounded once per `mode`: the product is formed
+    /// exactly, the addend is added exactly, and only the sum is rounded.
+    /// The mode applies to the sum, which matters for `Trunc` and for the
+    /// ties of the nearest modes, and a product that is out of range alone
+    /// is not refused when the sum fits. `None` if the rounded sum does not
+    /// fit.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    ///
+    /// let (a, b, c) = (Dec32::<2>::from_raw(125), Dec32::<2>::from_raw(310), Dec32::<2>::from_raw(7));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Floor), Some(Dec32::<2>::from_raw(394)));
+    /// // The mode rounds the sum: -1.25 * 3.10 + 4.00 = 0.125, towards zero.
+    /// let (a, c) = (Dec32::<2>::from_raw(-125), Dec32::<2>::from_raw(400));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Trunc), Some(Dec32::<2>::from_raw(12)));
+    /// // The product alone is out of range, the sum is not.
+    /// let max = Dec32::<2>::MAX;
+    /// let two = Dec32::<2>::from_raw(2 * Dec32::<2>::ONE.raw());
+    /// assert_eq!(max.checked_mul_to::<2, 2>(two, Rounding::Floor), None);
+    /// assert_eq!(max.checked_mul_add(two, Dec32::<2>::MIN, Rounding::Floor), Some(Dec32::<2>::from_raw(max.raw() - 1)));
+    /// ```
+    #[inline]
+    pub const fn checked_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Option<Self> {
+        Self::from_wide(self.mul_add_wide(rhs, addend, mode))
+    }
+
+    /// [`checked_mul_add`](Self::checked_mul_add), clamped to `[MIN, MAX]`
+    /// when the rounded sum does not fit.
+    #[inline]
+    pub const fn saturating_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Self {
+        Self(sat_i32(self.mul_add_wide(rhs, addend, mode)))
     }
 
     /// Exact product with an integer, or `None` on overflow.
@@ -209,6 +327,57 @@ impl<const D: u32> Dec32<D> {
         match div_round(self.0 as i64, k as i64, mode) {
             Some(v) => Self::from_wide(v),
             _ => None,
+        }
+    }
+
+    /// How many whole `rhs` the value holds, as `i32::div_euclid` defines the
+    /// quotient: the integer `q` with `self = q * rhs + r` and
+    /// `0 <= r < |rhs|`, where `r` is [`checked_rem_euclid`](Self::checked_rem_euclid).
+    /// Exact, an integer, with no rounding mode. `None` for `rhs == 0` and
+    /// for `MIN / -ULP`, whose quotient does not fit.
+    ///
+    /// ```
+    /// use safenum::Dec32;
+    ///
+    /// let (a, b) = (Dec32::<2>::from_raw(-700), Dec32::<2>::from_raw(300));
+    /// // -7 = -3 * 3 + 2: the remainder is never negative.
+    /// assert_eq!(a.checked_div_euclid(b), Some(-3));
+    /// assert_eq!(a.checked_rem_euclid(b), Some(Dec32::<2>::from_raw(200)));
+    /// assert_eq!(a.checked_div_euclid(Dec32::<2>::ZERO), None);
+    /// // The one quotient that does not fit.
+    /// assert_eq!(Dec32::<2>::MIN.checked_div_euclid(Dec32::<2>::from_raw(-1)), None);
+    /// ```
+    #[inline]
+    pub const fn checked_div_euclid(self, rhs: Self) -> Option<i32> {
+        self.0.checked_div_euclid(rhs.0)
+    }
+
+    /// What is left of the value once the whole `rhs` it holds are taken
+    /// away, as `i32::rem_euclid` defines the remainder: `0 <= r < |rhs|`,
+    /// whatever the signs. Exact, at the scale of the operands. `None` only
+    /// for `rhs == 0`.
+    ///
+    /// It brings a value into `[0, rhs)`, an angle into one turn for example.
+    ///
+    /// ```
+    /// use safenum::Dec32;
+    ///
+    /// let turn = Dec32::<2>::from_raw(360_00);
+    /// assert_eq!(Dec32::<2>::from_raw(-90_00).checked_rem_euclid(turn), Some(Dec32::<2>::from_raw(270_00)));
+    /// assert_eq!(Dec32::<2>::from_raw(450_00).checked_rem_euclid(turn), Some(Dec32::<2>::from_raw(90_00)));
+    /// assert_eq!(Dec32::<2>::MIN.checked_rem_euclid(Dec32::<2>::from_raw(-1)), Some(Dec32::<2>::ZERO));
+    /// // By zero there is no remainder.
+    /// assert_eq!(turn.checked_rem_euclid(Dec32::<2>::ZERO), None);
+    /// ```
+    #[inline]
+    pub const fn checked_rem_euclid(self, rhs: Self) -> Option<Self> {
+        // The remainder is below |rhs|, so it fits whenever it exists.
+        match self.0.checked_rem_euclid(rhs.0) {
+            Some(r) => Some(Self(r)),
+            // The integer form also refuses `MIN` by `-1`, whose quotient
+            // does not fit; every value is a whole number of `-1`.
+            None if rhs.0 == -1 => Some(Self::ZERO),
+            None => None,
         }
     }
 
@@ -728,6 +897,32 @@ impl<const D: u32> Dec32<D> {
     pub const fn round_to_int(self, mode: Rounding) -> i32 {
         // SCALE >= 1, so the quotient's magnitude is at most |raw|.
         sat_i32(div_round_pos(self.0 as i64, Self::SCALE, mode))
+    }
+
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    ///
+    /// let x = Dec32::<2>::from_raw(1234);
+    /// assert_eq!(x.fract(), Dec32::<2>::from_raw(34));
+    /// assert_eq!(Dec32::<2>::ONE.fract(), Dec32::<2>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Dec32::<2>::from_raw(-1234);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Dec32::<2>::from_raw(-34));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the divisor is ONE = 10^D >= 1: never zero, never -1"
+    )]
+    pub const fn fract(self) -> Self {
+        Self(self.0 % Self::ONE.0)
     }
 
     /// Change the number of decimal digits.
