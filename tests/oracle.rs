@@ -4112,3 +4112,24 @@ macro_rules! text_bytes_wide {
 }
 text_bytes_wide!(text_bytes_wide_10, 10u32);
 text_bytes_wide!(text_bytes_wide_18, 18u32);
+
+/// The two inputs for which the integer remainder gives nothing, which the
+/// random pairs above do not reach: a zero divisor, which has no remainder,
+/// and the least value by minus one step, whose remainder is zero although
+/// its quotient does not fit.
+#[test]
+fn euclid_where_the_integer_remainder_gives_nothing() {
+    let (d, f) = (Dec32::<2>::from_raw(-1), Fx32::<16>::from_raw(-1));
+    assert_eq!(
+        Dec32::<2>::MIN.checked_rem_euclid(d),
+        Some(Dec32::<2>::ZERO)
+    );
+    assert_eq!(Dec32::<2>::MIN.checked_div_euclid(d), None);
+    assert_eq!(d.checked_rem_euclid(Dec32::<2>::ZERO), None);
+    assert_eq!(
+        Fx32::<16>::MIN.checked_rem_euclid(f),
+        Some(Fx32::<16>::ZERO)
+    );
+    assert_eq!(Fx32::<16>::MIN.checked_div_euclid(f), None);
+    assert_eq!(f.checked_rem_euclid(Fx32::<16>::ZERO), None);
+}
