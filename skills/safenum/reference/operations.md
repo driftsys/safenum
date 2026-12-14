@@ -20,6 +20,7 @@ midpoint (`docs/math/functions.md`).
 | `checked_mul_int`               | exact                            | a few       | a few        |
 | `checked_div_int`               | rounded once                     | 23 (34)     | 23 (34)      |
 | `checked_mul`, `checked_mul_to` | rounded once                     | 10 (12)     | 61 (65)      |
+| `checked_mul_add`               | rounded once, on the sum         | 16 (18)     | 63 (67)      |
 | `checked_div`, `checked_div_to` | rounded once                     | 116 (240)   | 108 (226)    |
 | `checked_rescale`               | rounded once or exact            | 9 (12)      | 24 (30)      |
 | `round_to_int`                  | rounded once                     | a few       | 22 (27)      |
@@ -34,7 +35,8 @@ midpoint (`docs/math/functions.md`).
 | `checked_pow`                   | faithful                         | 1809 (2843) | 1855 (2890)  |
 | `checked_atan2`                 | faithful                         | 1332 (1818) | 1348 (1829)  |
 
-`Dec32` has no same-scale `checked_mul`: name the output with `checked_mul_to`.
+`checked_mul` and `saturating_mul` keep the format of the operands, on the four
+types. Name the output with `checked_mul_to` when the formats differ.
 
 ## 64-bit types
 

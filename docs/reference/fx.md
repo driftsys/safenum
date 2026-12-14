@@ -22,8 +22,12 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `checked_abs_diff(rhs)`, `saturating_abs_diff(rhs)` | the exact distance between the two values                                                                                                          | `None`, or `MAX`, if the distance exceeds `MAX`                                                                    |
 | `midpoint(rhs, mode)`                               | `round((a + b) / 2, mode)`, without forming the sum                                                                                                | never; the result lies between the operands                                                                        |
 | `==`, `<`, `cmp`                                    | order of the values (same `F` only)                                                                                                                | never                                                                                                              |
+| `checked_mul_add(b, c, mode)`                       | `fit(round((a * b + c * 2^F) / 2^F, mode))`: product and sum exact, one rounding, of the sum                                                       | `None` if the rounded sum does not fit                                                                             |
+| `saturating_mul_add(b, c, mode)`                    | the same with `sat`                                                                                                                                | never                                                                                                              |
 | `checked_mul_int(k)`                                | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`                          | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
+| `checked_div_euclid(b)`                             | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i32`                                                                                 | `None` for `b == 0` and for `MIN` by the value of raw `-1`                                                         |
+| `checked_rem_euclid(b)`                             | that `r`, exact, at the scale of the operands                                                                                                      | `None` for `b == 0`                                                                                                |
 | `saturating_mul(rhs, mode)`                         | `sat(round(a * b / 2^F, mode))`                                                                                                                    | clamps to `MIN` or `MAX` by the sign of the product                                                                |
 | `checked_mul(rhs, mode)`                            | `round(a * b / 2^F, mode)`                                                                                                                         | `None` if the rounded product does not fit                                                                         |
 | `saturating_mul_to::<G, OUT>(rhs, m)`               | product of `Fx32<F>` and `Fx32<G>` in `OUT`                                                                                                        | clamps to the range of `Fx32<OUT>`                                                                                 |
@@ -49,6 +53,7 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `checked_lerp(to, t, mode)`                         | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                              | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`                    | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                                | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
+| `fract()`                                           | `raw mod 2^F` of the sign of the value: the value less its integer part towards zero, exact                                                        |                                                                                                                    |
 | `checked_rescale::<F2>(mode)`                       | same value with `F2` fractional bits                                                                                                               | `None` if the result does not fit                                                                                  |
 | `display::<DIGITS>(mode)`                           | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay<DIGITS>` that implements `Display`                                                          | never; `DIGITS <= 9` at compile time                                                                               |
 | `parse(text, mode)` (a `const fn`)                  | `round(v * 2^F, mode)` for the exact decimal value `v` of the whole text                                                                           | `Err(Invalid)` outside the grammar, `Err(OutOfRange)` if the rounded value does not fit                            |
@@ -63,6 +68,13 @@ integer so that `checked_mul_int` applies it exactly.
 - **Error** of `saturating_mul`, `checked_mul` and `checked_div` when not
   saturated or `None`: directed modes less than `2^-F`; nearest modes at most
   `2^-(F+1)`.
+- **`checked_mul_add`** computes `a * b + c` with one rounding: the product
+  keeps all its digits, `c` is added exactly, and the sum is rounded. Its error
+  is that of `checked_mul`. Against `checked_mul` then `checked_add` it differs
+  in two ways: the mode applies to the sum (`Trunc` goes towards zero of the
+  result, and a tie is a tie of the result), and a product outside the range is
+  not refused when the sum is inside. `saturating_mul_add` clamps the rounded
+  sum.
 - **`saturating_mul_to`** computes `sat(round(a * b * 2^(OUT - F - G), mode))`.
   When `OUT >= F + G` the product is exact and `mode` is unused. The result
   format is given by the binding (`let c: Fx32<24> = a.saturating_mul_to(b, m)`)
@@ -74,6 +86,18 @@ integer so that `checked_mul_int` applies it exactly.
   division. If the scaled numerator leaves `i64` the quotient is at least `2^32`
   in magnitude and the result is `None`. Error when `Some`: directed modes less
   than `2^-OUT`, nearest modes at most `2^-(OUT+1)`.
+- **`fract`** is the exact fractional part, with the convention of `f64::fract`:
+  it has the sign of the value, so `-1.5` gives `-0.5`, and
+  `round_to_int(Trunc) + fract()` is the value. It takes no mode and never
+  fails: its magnitude is below 1. For the part above the floor instead, add
+  `ONE` to a negative result.
+- **`checked_div_euclid`** and **`checked_rem_euclid`** are the Euclidean
+  division of the integer types: `a = q * b + r` with `0 <= r < |b|`, whatever
+  the signs. Both are exact and take no mode. The quotient is a count of whole
+  `b`, so it is returned as an integer, not at the scale of the operands; the
+  remainder brings a value into `[0, b)`, an angle into one turn for example.
+  The remainder exists for every `b != 0`; the quotient is also `None` for `MIN`
+  by the value of raw `-1`, the one that does not fit.
 - **`saturating_div_to`** and **`saturating_div`** are the same computation with
   `sat` in place of `fit`: `Some(sat(round(a * 2^(OUT + G - F) / b, mode)))`.
   They return an `Option` because a quotient by zero has no sign and no size:
@@ -215,16 +239,20 @@ integer so that `checked_mul_int` applies it exactly.
 ## Checked by
 
 - Harnesses `fx_add_sub_total`, `fx32_sign_ordering` (the sign helpers, the
-  distance and the mean, every pair and mode), `fx24_mul_total` (result between
-  the floor of the exact product and the next value, clamped),
+  distance and the mean, every pair and mode), `fx24_mul_add_value` (one
+  rounding, of the exact sum: every triple of `i32`), `fx24_mul_total` (result
+  between the floor of the exact product and the next value, clamped),
   `fx24_checked_mul_consistent`, `fx24_div_total`, `fx24_from_int_exact`,
-  `fx24_round_to_int_bound`, `fx_rescale_16_24`, `fx_mul_to_16_24_16_total`,
-  `fx_mul_to_0_0_24_exact` (both forms, widening path),
-  `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`, `fx24_div_int_total`,
-  `fx_div_to_total`, `fx_saturating_div_total` (every `i32` pair: no panic,
-  `None` exactly on a zero divisor), `fx_saturating_div_clamps` (every 8-bit
-  pair: the clamped quotient equals the checked one where there is one, and is
-  otherwise the end on the side of the sign).
+  `fx24_round_to_int_bound`, `dec32_euclid_range` and `dec32_euclid_identity`
+  (the Euclidean division works on the raw integers, so the decimal harness
+  stands for both types), `fx32_fract_exact`, `fx_rescale_16_24`,
+  `fx_mul_to_16_24_16_total`, `fx_mul_to_0_0_24_exact` (both forms, widening
+  path), `fx_checked_mul_to_16_24_16`, `fx24_mul_int_exact`,
+  `fx24_div_int_total`, `fx_div_to_total`, `fx_saturating_div_total` (every
+  `i32` pair: no panic, `None` exactly on a zero divisor),
+  `fx_saturating_div_clamps` (every 8-bit pair: the clamped quotient equals the
+  checked one where there is one, and is otherwise the end on the side of the
+  sign).
 - Limit: for `checked_div`, `checked_div_to` and their `saturating_` forms, Kani
   proves the absence of panic and the zero divisor case only (`fx24_div_total`,
   `fx_div_to_total`). Its rounding and its range check are established by the
@@ -262,8 +290,9 @@ integer so that `checked_mul_int` applies it exactly.
   `DIGITS`, in two modes), exhaustive test `text_bytes_small_values`, the link
   check `checks/no-fmt/check.sh`.
 - Oracle tests `mul`, `checked_mul`, `div`, `fx_from_int`, `fx_round_to_int`,
-  `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and clamped),
-  `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`, `fx_div_int`.
+  `fx_fract`, `fx_add_sub`, `fx_rescale_*`, `mul_to_*`, `div_to_*` (checked and
+  clamped), `div_same_*` (`checked_div` and `saturating_div`), `fx_mul_int`,
+  `fx_div_int`, `fx_euclid`.
 - Grid tests `grid_fx_ops` (every `F`), `grid_fx_rescale`, `grid_mul_to` and
   `grid_div_to` (252 format triples each; `grid_div_to` checks the checked and
   the clamped quotient).

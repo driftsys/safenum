@@ -307,6 +307,89 @@ fn fx24_mul_total() {
     assert!(sat_i32(floor) <= p.raw() && p.raw() <= sat_i32(floor + 1));
 }
 
+/// `a * b + c` on the 32-bit types, every triple of `i32` and every mode:
+/// no panic; the checked value is the saturating one; and a result inside
+/// the range is the exact sum `a * b + c * ONE` over `ONE`, rounded as the
+/// mode defines: one rounding, of the sum.
+macro_rules! mul_add_value_proof {
+    ($name:ident, $ty:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+            let mode = any_mode();
+            let (x, y, z) = (<$ty>::from_raw(a), <$ty>::from_raw(b), <$ty>::from_raw(c));
+            let one = <$ty>::ONE.raw() as i64;
+            let sum = (a as i64) * (b as i64) + (c as i64) * one;
+            let clamped = x.saturating_mul_add(y, z, mode).raw();
+            match x.checked_mul_add(y, z, mode) {
+                Some(v) => {
+                    assert!(v.raw() == clamped);
+                    assert!(is_rounded_wide(
+                        sum as i128,
+                        one as i128,
+                        mode,
+                        v.raw() as i128
+                    ));
+                }
+                None => assert!(clamped == if sum < 0 { i32::MIN } else { i32::MAX }),
+            }
+        }
+    };
+}
+mul_add_value_proof!(fx24_mul_add_value, Fx32<24>);
+mul_add_value_proof!(dec2_mul_add_value, Dec32<2>);
+
+/// `a * b + c` on the 64-bit types, every triple of `i64`: no panic, and
+/// the two forms agree. The value is the subject of `wide_mul_add_small`
+/// and of the oracle tests.
+#[kani::proof]
+fn wide_mul_add_total() {
+    let (a, b, c): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y, z) = (
+        Fx64::<32>::from_raw(a),
+        Fx64::<32>::from_raw(b),
+        Fx64::<32>::from_raw(c),
+    );
+    let clamped = x.saturating_mul_add(y, z, mode).raw();
+    match x.checked_mul_add(y, z, mode) {
+        Some(v) => assert!(v.raw() == clamped),
+        None => assert!(clamped == i64::MIN || clamped == i64::MAX),
+    }
+}
+
+/// `a * b + c` on 8-bit raw values, in eighths (`Fx64<3>`) and in tenths
+/// (`Dec64<1>`): the exact sum rounded as the mode defines.
+#[kani::proof]
+fn wide_mul_add_small() {
+    let (a, b, c): (i8, i8, i8) = (kani::any(), kani::any(), kani::any());
+    let (wa, wb, wc) = (a as i128, b as i128, c as i128);
+    let mode = any_mode();
+    let (x, y, z) = (
+        Fx64::<3>::from_raw(a as i64),
+        Fx64::<3>::from_raw(b as i64),
+        Fx64::<3>::from_raw(c as i64),
+    );
+    let Some(p) = x.checked_mul_add(y, z, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(wa * wb + wc * 8, 8, mode, p.raw() as i128));
+    let (u, v, w) = (
+        Dec64::<1>::from_raw(a as i64),
+        Dec64::<1>::from_raw(b as i64),
+        Dec64::<1>::from_raw(c as i64),
+    );
+    let Some(p) = u.checked_mul_add(v, w, mode) else {
+        unreachable!()
+    };
+    assert!(is_rounded_wide(
+        wa * wb + wc * 10,
+        10,
+        mode,
+        p.raw() as i128
+    ));
+}
+
 /// Fx32<24> divide, every pair of i32 operands: no panic, and `None` on a
 /// zero divisor. The value of the quotient is the subject of
 /// `fx24_div_value`.
@@ -362,6 +445,84 @@ fn fx_display_bound() {
     // Whole numbers with nine digits: the widest value held.
     let shown = Fx32::<0>::from_raw(raw).display::<9>(mode).scaled();
     assert!(shown == (raw as i64) * 1_000_000_000);
+}
+
+/// The Euclidean quotient and remainder, for every pair of raw values: no
+/// panic; the remainder is `None` only for a zero divisor and lies in
+/// `[0, |b|)`; the quotient is `None` also for `MIN` by `-1`, where the
+/// remainder is 0. The operations work on the raw integers, so one format
+/// stands for all.
+macro_rules! euclid_range_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b): ($raw, $raw) = (kani::any(), kani::any());
+            let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+            let (q, r) = (x.checked_div_euclid(y), x.checked_rem_euclid(y));
+            assert!(r.is_none() == (b == 0));
+            assert!(q.is_none() == (b == 0 || (a == <$raw>::MIN && b == -1)));
+            if let Some(r) = r {
+                assert!(0 <= r.raw() && r.raw().unsigned_abs() < b.unsigned_abs());
+                assert!(q.is_some() || r.raw() == 0);
+            }
+        }
+    };
+}
+euclid_range_proof!(dec32_euclid_range, Dec32<2>, i32);
+euclid_range_proof!(dec64_euclid_range, Dec64<4>, i64);
+
+/// The definition itself, `a = q * b + r`, for every pair of 8-bit values.
+/// A product checked against a division is beyond the solver on wider
+/// operands; the oracle tests compare the whole range with 128-bit
+/// integers.
+macro_rules! euclid_identity_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b) = (kani::any::<i8>() as $raw, kani::any::<i8>() as $raw);
+            kani::assume(b != 0);
+            let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+            let (Some(q), Some(r)) = (x.checked_div_euclid(y), x.checked_rem_euclid(y)) else {
+                unreachable!()
+            };
+            assert!(q * b + r.raw() == a);
+        }
+    };
+}
+euclid_identity_proof!(dec32_euclid_identity, Dec32<2>, i32);
+euclid_identity_proof!(dec64_euclid_identity, Dec64<4>, i64);
+/// The fractional part is the remainder of the division towards zero: below
+/// one unit in magnitude, of the sign of the value or zero, and the value
+/// less it is a whole number of units. No other value has the three
+/// properties, so this fixes the result for every raw value.
+macro_rules! fract_proof {
+    ($name:ident, $ty:ty, $raw:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let raw: $raw = kani::any();
+            let one = <$ty>::ONE.raw() as i128;
+            let f = <$ty>::from_raw(raw).fract().raw() as i128;
+            assert!(-one < f && f < one);
+            assert!(f == 0 || (f < 0) == (raw < 0));
+            assert!((raw as i128 - f) % one == 0);
+        }
+    };
+}
+fract_proof!(dec32_fract_exact, Dec32<2>, i32);
+fract_proof!(fx32_fract_exact, Fx32<24>, i32);
+fract_proof!(fx64_fract_exact, Fx64<40>, i64);
+
+/// The same three properties for the 64-bit decimal, whose fractional part
+/// goes through the multiplication by a reciprocal of `10^D`: the solver
+/// follows it for every value that fits 32 bits, not for every `i64`. The
+/// oracle tests compare the whole range with the 128-bit remainder.
+#[kani::proof]
+fn dec64_fract_exact() {
+    let raw = kani::any::<i32>() as i64;
+    let f = Dec64::<4>::from_raw(raw).fract().raw();
+    assert!(-10_000 < f && f < 10_000);
+    assert!(f == 0 || (f < 0) == (raw < 0));
+    assert!((raw - f) % 10_000 == 0);
 }
 
 /// Dec32<2> display rounding: no panic and `|result| <= |raw|`.
@@ -1121,6 +1282,37 @@ fn dec_div_to_total() {
     let mid = Dec32::<2>::from_raw(a).checked_div(Dec32::<2>::from_raw(b), mode);
     if b == 0 {
         assert!(up.is_none() && down.is_none() && mid.is_none());
+    }
+}
+
+/// The product at one scale in Dec32<2>, for every pair and every mode: no
+/// panic; a result lies within one step of the exact product (`err` is in
+/// units of `10^-4`), on the side the mode prescribes; `None` only when the
+/// exact product is outside the range; the clamped form is the checked one,
+/// or the bound on the side of the product's sign.
+#[kani::proof]
+fn dec2_mul_bound() {
+    let (a, b): (i32, i32) = (kani::any(), kani::any());
+    let mode = any_mode();
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<2>::from_raw(b));
+    let prod = (a as i64) * (b as i64);
+    let clamped = x.saturating_mul(y, mode).raw();
+    match x.checked_mul(y, mode) {
+        Some(p) => {
+            assert!(clamped == p.raw());
+            let err = (p.raw() as i64) * 100 - prod;
+            match mode {
+                Rounding::Floor => assert!(-100 < err && err <= 0),
+                Rounding::Ceil => assert!(0 <= err && err < 100),
+                Rounding::Trunc if prod >= 0 => assert!(-100 < err && err <= 0),
+                Rounding::Trunc => assert!(0 <= err && err < 100),
+                _ => assert!(-50 <= err && err <= 50),
+            }
+        }
+        None => {
+            assert!(prod > (i32::MAX as i64) * 100 || prod < (i32::MIN as i64) * 100);
+            assert!(clamped == if prod > 0 { i32::MAX } else { i32::MIN });
+        }
     }
 }
 

@@ -2,7 +2,8 @@
 //!
 //! `Display` goes through `core::fmt`, which costs code size on a small
 //! target and cannot run in a `const` context. The functions here write the
-//! same text with integer arithmetic only: `checked_text` on [`Dec32`],
+//! text that `Display` writes without flags (`{}`), with integer arithmetic
+//! only: `checked_text` on [`Dec32`],
 //! [`Dec64`] and [`FxDisplay`], and the constant `TEXT_LEN` of each, the
 //! buffer length that always suffices.
 
@@ -169,6 +170,9 @@ impl<const D: u32> Dec32<D> {
     /// `None` if `buf` is too short for this value; the buffer is then
     /// untouched. A buffer of [`Self::TEXT_LEN`] bytes is never too short.
     ///
+    /// The text is the one `Display` writes without flags (`{}`): there is
+    /// no width, fill, sign or precision here.
+    ///
     /// It does not use `core::fmt` and runs in a `const` context.
     ///
     /// ```
@@ -208,7 +212,7 @@ impl<const D: u32> Dec64<D> {
 
     /// Write the exact decimal text of the value at the start of `buf` and
     /// return the written part, with the contract of
-    /// [`Dec32::checked_text`]: the bytes of the `Display` text, or `None`
+    /// [`Dec32::checked_text`]: the bytes of the plain `Display` text, or `None`
     /// if `buf` is too short for this value.
     ///
     /// ```
@@ -240,7 +244,8 @@ impl<const DIGITS: u32> FxDisplay<DIGITS> {
     };
 
     /// Write the rounded decimal text at the start of `buf` and return the
-    /// written part: the bytes of the `Display` text, in ASCII. `None` if
+    /// written part: the bytes of the plain `Display` text (`{}`, without
+    /// flags), in ASCII. `None` if
     /// `buf` is too short for this value; the buffer is then untouched. A
     /// buffer of [`Self::TEXT_LEN`] bytes is never too short.
     ///

@@ -70,7 +70,7 @@ instruction pays more for every division.
 | A 128-bit product, divided                 | the 64-bit interpolation: shifted (binary weight), by a constant (decimal weight), by a run-time reciprocal (table)            | 50, 100, 420                  |
 | A loop of up to 64 steps, half on 128 bits | the 64-bit square root and hypotenuse (one step per bit of the root)                                                           | 1,050 to 1,350, 1,650 at most |
 | Two-limb products                          | the exponentials, logarithms, sine and cosine of the 64-bit types                                                              | 650 to 1,150                  |
-| The same, or a 128-bit division            | the powers of the 64-bit types (the most is a decimal fractional exponent)                                                     | 800 to 4,500                  |
+| The same, or a 128-bit division            | the powers of the 64-bit types (the most is a decimal fractional exponent)                                                     | 700 to 4,350                  |
 | Two-limb products and divisions            | the arctangent of the 64-bit types (four divisions)                                                                            | 1,350, 2,000 at most          |
 
 Three points follow for the choice of a format and of an operation.
