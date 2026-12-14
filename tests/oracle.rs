@@ -183,6 +183,16 @@ macro_rules! conversions {
                 }
 
                 #[test]
+                fn fx_fract(r in raw()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    // Rust's `%` keeps the sign of the dividend: the remainder
+                    // of the division towards zero.
+                    prop_assert_eq!(x.fract().raw() as i128, r as i128 % (1i128 << $f));
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!((whole << $f) + x.fract().raw() as i128, r as i128);
+                }
+
+                #[test]
                 fn div(a in raw(), b in raw(), m in mode()) {
                     let got = Fx32::<$f>::from_raw(a).checked_div(Fx32::from_raw(b), m);
                     if b == 0 {
@@ -243,6 +253,14 @@ macro_rules! conversions {
                 fn round_to_int(r in raw(), m in mode()) {
                     let got = Dec32::<$d>::from_raw(r).round_to_int(m);
                     prop_assert_eq!(got as i128, exact_round(r as i128, 10i128.pow($d), m));
+                }
+
+                #[test]
+                fn fract(r in raw()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(x.fract().raw() as i128, r as i128 % 10i128.pow($d));
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * 10i128.pow($d) + x.fract().raw() as i128, r as i128);
                 }
             }
         }
@@ -1897,6 +1915,9 @@ macro_rules! fx64 {
                     });
                     prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
                     prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                    prop_assert_eq!(x.fract().raw() as i128, a as i128 % ONE);
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * ONE + x.fract().raw() as i128, a as i128);
                 }
 
                 #[test]
@@ -1984,6 +2005,9 @@ macro_rules! dec64 {
                     });
                     prop_assert_eq!(x.checked_div_int(k, m).map(|v| v.raw() as i128), quotient.and_then(fit64));
                     prop_assert_eq!(x.round_to_int(m) as i128, round64(a as i128, ONE, m));
+                    prop_assert_eq!(x.fract().raw() as i128, a as i128 % ONE);
+                    let whole = x.round_to_int(Rounding::Trunc) as i128;
+                    prop_assert_eq!(whole * ONE + x.fract().raw() as i128, a as i128);
                 }
 
                 #[test]

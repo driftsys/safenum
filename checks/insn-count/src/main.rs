@@ -154,6 +154,7 @@ operations! {
     dec32_div_int: |a, b| D::from_raw(a).checked_div_int(b, MODE);
     dec32_rescale: |a, b| (D::from_raw(a).checked_rescale::<2>(MODE), b);
     dec32_round_to_int: |a, b| (D::from_raw(a).round_to_int(MODE), b);
+    dec32_fract: |a, b| (D::from_raw(a).fract(), b);
     dec32_to_fx: |a, b| (D::from_raw(a).checked_to_fx::<16>(MODE), b);
     dec32_sqrt: |a, b| (D::from_raw(positive(a)).checked_sqrt(MODE), b);
     dec32_recip: |a, b| (D::from_raw(a).checked_recip(MODE), b);
@@ -191,6 +192,7 @@ operations! {
     dec64_div_int: |a, b| D64::from_raw(wide(a, b)).checked_div_int(b as i64, MODE);
     dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
     dec64_round_to_int: |a, b| D64::from_raw(wide(a, b)).round_to_int(MODE);
+    dec64_fract: |a, b| D64::from_raw(wide(a, b)).fract();
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
     dec64_sin: |a, b| (D64::from_raw(wide(a, b)).sin(MODE), b);
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);

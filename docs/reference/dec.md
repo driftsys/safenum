@@ -43,6 +43,7 @@ derived form was `Dec32(1234)`.)
 | `checked_lerp(to, t, mode)`             | `round(a + (b - a) * t / 10^T, mode)`, `t` a `Dec32<T>`                                                                                            | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`        | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                    | `round(raw / 10^D, mode)` as `i32`                                                                                                                 | never: the magnitude cannot exceed that of `raw`                                                                   |
+| `fract()`                               | `raw mod 10^D` of the sign of the value: the value less its integer part towards zero, exact                                                       |                                                                                                                    |
 | `checked_rescale::<D2>(mode)`           | same value with `D2` digits                                                                                                                        | `None` if `D2 > D` and the result does not fit                                                                     |
 | `Display`                               | sign, integer part, exactly `D` fraction digits                                                                                                    | never                                                                                                              |
 | `checked_text(&mut buf)` (a `const fn`) | the bytes of the `Display` text, written at the start of `buf` without `core::fmt`                                                                 | `None` if `buf` is shorter than the text; never with `TEXT_LEN` bytes                                              |
@@ -77,6 +78,11 @@ more digits are exact: there is no rounding inside them.
   by `10^(D2 - D)` and ignores `mode`.
 - **`round_to_int`** is the display rounding. The mode is the caller's
   regulatory choice and is never implied.
+- **`fract`** is the exact fractional part, with the convention of `f64::fract`:
+  it has the sign of the value, so `-12.34` gives `-0.34`, and
+  `round_to_int(Trunc) + fract()` is the value. It takes no mode and never
+  fails: its magnitude is below 1. For the part above the floor instead, add
+  `ONE` to a negative result.
 - **`Display`** writes exact text such as `-12.34`, `0.05`, or `7` for `D = 0`.
   The flags that do not change the value are honoured as `core::fmt` honours
   them for an integer:
@@ -211,16 +217,16 @@ more digits are exact: there is no rounding inside them.
 ## Checked by
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
-  `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
-  `dec_rescale_2_4`, `dec2_mul_to_bound` and `dec2_mul_bound` (error bound per
-  mode; the second also the clamped form), `dec_mul_to_0_0_2_exact`,
-  `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
-  the value of the quotient is established by the tests), `dec2_parse_total` (no
-  panic on any text of up to four bytes), `display_field_total` (the fill, the
-  zeros and the number make the width exactly, for every length, width, zero
-  flag and alignment) and `decimal_len_total` (the number of digits of every
-  `u64`, counted by the function of `src/buffer.rs` that the byte buffer uses
-  too).
+  `dec32_fract_exact`, `dec2_from_int_exact`, `dec2_mul_int_exact`,
+  `dec2_div_int_total`, `dec_rescale_2_4`, `dec2_mul_to_bound` and
+  `dec2_mul_bound` (error bound per mode; the second also the clamped form),
+  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
+  `None` on a zero divisor; the value of the quotient is established by the
+  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
+  `display_field_total` (the fill, the zeros and the number make the width
+  exactly, for every length, width, zero flag and alignment) and
+  `decimal_len_total` (the number of digits of every `u64`, counted by the
+  function of `src/buffer.rs` that the byte buffer uses too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
@@ -239,11 +245,12 @@ more digits are exact: there is no rounding inside them.
   `{:#?}` of every type. Limit: the harness proves the name, not the text of the
   value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul` (one scale,
-  checked and clamped, against the product into a named format), `dec_mul_to_*`,
-  `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
-  against an independent reader), `display_flags` (64 format specifications with
-  any width and precision, against an independent writing with strings).
+  `div_int`, `display`, `round_to_int`, `fract`, `rescale_*`, `dec_mul` (one
+  scale, checked and clamped, against the product into a named format),
+  `dec_mul_to_*`, `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*`
+  (generated texts against an independent reader), `display_flags` (64 format
+  specifications with any width and precision, against an independent writing
+  with strings).
 - Grid tests `grid_dec_ops` (every `D`, including parsing back every displayed
   value, and the flags against the standard library placing the plain text as a
   string), `grid_dec_rescale` (every pair), `grid_dec_mul_to` and

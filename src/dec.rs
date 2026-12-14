@@ -730,6 +730,32 @@ impl<const D: u32> Dec32<D> {
         sat_i32(div_round_pos(self.0 as i64, Self::SCALE, mode))
     }
 
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    ///
+    /// let x = Dec32::<2>::from_raw(1234);
+    /// assert_eq!(x.fract(), Dec32::<2>::from_raw(34));
+    /// assert_eq!(Dec32::<2>::ONE.fract(), Dec32::<2>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Dec32::<2>::from_raw(-1234);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Dec32::<2>::from_raw(-34));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the divisor is ONE = 10^D >= 1: never zero, never -1"
+    )]
+    pub const fn fract(self) -> Self {
+        Self(self.0 % Self::ONE.0)
+    }
+
     /// Change the number of decimal digits.
     ///
     /// To more digits (`D2 >= D`) the result is exact and `mode` is unused;

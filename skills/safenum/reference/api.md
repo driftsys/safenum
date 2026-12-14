@@ -23,6 +23,7 @@ arithmetic operator.
 | `checked_mul_to::<G, OUT>(rhs, m)`, `checked_div_to::<G, OUT>(rhs, m)`                          | 32-bit types only: operand in format `G`, result in `OUT`, both usually inferred                      |
 | `checked_rescale::<N>(m)`                                                                       | to another scale of the same base                                                                     |
 | `round_to_int(m) -> i32`                                                                        | the nearest integer per `m`                                                                           |
+| `fract()`                                                                                       | the exact fractional part, of the sign of the value; `round_to_int(Trunc)` is the other part          |
 
 A quotient returns `None` for a zero divisor and for a result that does not fit,
 without saying which. Compare the divisor with `ZERO` first when the caller must
