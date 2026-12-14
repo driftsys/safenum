@@ -18,8 +18,8 @@ use crate::debug::TypeName;
 use crate::exp::exp2_magnitude;
 use crate::exp64;
 use crate::int128::{
-    Sum, div_round_wide, fit_i64, interp_round_run, isqrt_rem_wide, round_magnitude_wide, sat_i64,
-    shr_round_wide,
+    Sum, div_round_wide, fit_i64, interp_round_run, isqrt_normalized, isqrt_rem_half,
+    isqrt_rem_wide, isqrt_rem_word, round_magnitude_wide, sat_i64, shr_round_wide,
 };
 use crate::log::{log_round, log2_int};
 use crate::log64;
@@ -3378,7 +3378,7 @@ fn wide_isqrt_rem_definition() {
 
 /// The same identity on radicands up to 2^125, the largest a square root
 /// of the two types forms: eight free bits placed at the top, so that the
-/// upper iterations of the loop are exercised.
+/// radicand is shifted and its root comes from the two divisions.
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_isqrt_rem_high_radicands() {
@@ -3389,8 +3389,8 @@ fn wide_isqrt_rem_high_radicands() {
     assert!(rem <= 2 * q);
 }
 
-/// The same identity where the root of the high word is followed by the
-/// steps on 128 bits: eight free bits in each 64-bit word.
+/// The same identity where the high word is small and the shift large:
+/// eight free bits in each 64-bit word.
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_isqrt_rem_two_words() {
@@ -3401,14 +3401,50 @@ fn wide_isqrt_rem_two_words() {
     assert!(rem <= 2 * q);
 }
 
-/// The 128-bit integer root never panics, for every `u128`: neither sum
-/// overflows and the subtraction is never below zero.
+/// The 128-bit integer root never panics, for every `u128`: no shift
+/// count is out of range and no checked sum overflows. The operations
+/// whose bound rests on a quotient are in wrapping form.
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_isqrt_rem_total() {
     let n: u128 = kani::any();
     let (q, _) = isqrt_rem_wide(n);
     assert!(q <= u64::MAX as u128);
+}
+
+/// The root of a half word, for every `u32` from `2^30`: `q` is the floor
+/// of the root and `rem` the rest.
+#[kani::proof]
+#[kani::unwind(18)]
+fn wide_isqrt_rem_half_definition() {
+    let n: u32 = kani::any();
+    kani::assume(n >= 1 << 30);
+    let (q, rem) = isqrt_rem_half(n);
+    assert!(q >= 1 << 15 && q < 1 << 16);
+    assert!(q * q + rem == n);
+    assert!(rem <= 2 * q);
+}
+
+/// The root of a word from the root of its high half never panics, for
+/// every `u64` from `2^62`: no sum overflows, no difference goes below
+/// zero.
+#[kani::proof]
+#[kani::unwind(18)]
+fn wide_isqrt_rem_word_total() {
+    let n: u64 = kani::any();
+    kani::assume(n >= 1 << 62);
+    let (s, _) = isqrt_rem_word(n);
+    assert!(s < 1 << 32);
+}
+
+/// The root of two words from the root of the high word never panics,
+/// for every `u128` from `2^126`.
+#[kani::proof]
+#[kani::unwind(18)]
+fn wide_isqrt_normalized_total() {
+    let n: u128 = kani::any();
+    kani::assume(n >= 1 << 126);
+    let _ = isqrt_normalized(n);
 }
 
 /// The rounding of a quotient given by its magnitudes, on 8-bit quotients
@@ -3478,8 +3514,8 @@ fn wide_sqrt_correctly_rounded() {
 /// The square root never panics and always has a result for a value that
 /// is not negative, in the widest formats: for every `i64` in `Fx64<62>`,
 /// and in `Dec64<18>` for `k * 2^48` with every 16-bit `k`, which reaches
-/// both ends of the range. (A free 64-bit value times `10^18` through the
-/// 64 steps of the root did not finish in the time a CI job allows.)
+/// both ends of the range. (A free 64-bit value times `10^18` did not finish in
+/// the time a CI job allows.)
 #[kani::proof]
 #[kani::unwind(66)]
 fn wide_sqrt_total() {

@@ -164,14 +164,18 @@ not constant-time (nothing in this library claims to be).
 
 ## On 64 bits
 
-`Dec64` and `Fx64` have the same square root, correctly rounded, from the same
-method on a 128-bit radicand, with 64 steps at most:
-[The 64-bit types](wide.md), W7. The steps of its high 64-bit word are the root
-above, and the others run on 128 bits from the highest power of four of the
-radicand. Measured on the same target, the mean goes from 2,836 to 1,284
-instructions for `Fx64::sqrt`, from 2,851 to 1,060 for `Dec64::sqrt` and from
-3,034 to 1,328 for the 64-bit hypotenuse, whose largest measured count, on legs
-that fill 64 bits, goes from 3,318 to 1,629.
+`Dec64` and `Fx64` have the same square root, correctly rounded, on a 128-bit
+radicand: [The 64-bit types](wide.md), W7. A radicand of one 64-bit word is the
+root above. A larger one is not taken digit by digit: the root of its high word
+comes from sixteen steps on 32 bits and one 32-bit division, and the root of the
+whole value from that one, a 64-bit division and one comparison. Measured on the
+same target:
+
+| Instructions, mean (most) | fixed 64 iterations | from the leading bit | by division |
+| ------------------------- | ------------------- | -------------------- | ----------- |
+| `Fx64::sqrt`              | 2,836               | 1,284 (1,449)        | 626 (724)   |
+| `Dec64::sqrt`             | 2,851               | 1,060 (1,309)        | 538 (718)   |
+| the 64-bit hypotenuse     | 3,034 (3,318)       | 1,328 (1,629)        | 656 (758)   |
 
 ## Checked by
 

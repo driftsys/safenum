@@ -280,8 +280,11 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_two_words` (eight free
   bits in each 64-bit word), `wide_isqrt_rem_total` (no panic: every `u128`),
-  `wide_round_magnitude_definition` (the rounding of a quotient given by its
-  magnitudes: 8-bit quotient, 4-bit divisor, against the definition of each
+  `wide_isqrt_rem_half_definition` (the root of a half word: every `u32` from
+  2^30), `wide_isqrt_rem_word_total` and `wide_isqrt_normalized_total` (the two
+  steps by division: no panic, every word from 2^62 and every two words from
+  2^126), `wide_round_magnitude_definition` (the rounding of a quotient given by
+  its magnitudes: 8-bit quotient, 4-bit divisor, against the definition of each
   mode), `wide_round_magnitude_total` (its whole domain: no panic, the quotient
   or the next integer), `wide_sqrt_correctly_rounded` (`Fx64<8>` and `Dec64<2>`:
   every 12-bit raw value, by squaring), `wide_sqrt_total` (every `i64` in
@@ -334,11 +337,12 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `compile_fail` doctest for `F = 63`. See [`Fx32::parse`](fx.md).
 - Unit tests of the functions: in `src/int128.rs`, `round_magnitude_wide_table`
   (one column per mode, both signs), `isqrt_rem_wide_at_every_bit_length`,
-  `isqrt_rem_wide_table`, `isqrt_rem_wide_is_the_root`, `sqrt_round_wide_table`
-  (one column per mode); in `src/fx64.rs` and `src/dec64.rs`,
-  `sqrt_known_values`, `recip_known_values`, `hypot_known_values`,
-  `mul_to_formats`, `mul_to_range`, `div_to_formats`, `div_to_range`, and
-  `mul_to_two_divisions` for the decimal.
+  `isqrt_rem_wide_table`, `isqrt_rem_wide_is_the_root`, `isqrt_rem_half_table`,
+  `isqrt_rem_word_table`, `isqrt_by_division_is_the_root`,
+  `sqrt_round_wide_table` (one column per mode); in `src/fx64.rs` and
+  `src/dec64.rs`, `sqrt_known_values`, `recip_known_values`,
+  `hypot_known_values`, `mul_to_formats`, `mul_to_range`, `div_to_formats`,
+  `div_to_range`, and `mul_to_two_divisions` for the decimal.
 - `Dec64::checked_text`: harness `text_bytes_wide_total` (every magnitude of an
   `i64`, sign, number of digits up to 18 and buffer of up to 22 bytes) and
   `text_bytes_value`, the unit tests of `src/buffer.rs`, oracle tests

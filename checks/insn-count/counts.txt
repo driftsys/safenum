@@ -90,14 +90,14 @@ integrator64_update        10       29       32
 fx64_mul_to                11       70       74
 fx64_div_to                10      370      380
 fx64_div_to_down            9      157      307
-fx64_sqrt                  10     1284     1449
+fx64_sqrt                  10      626      724
 fx64_recip                  8      257      264
-hypot64                    10     1328     1629
+hypot64                    10      656      758
 dec64_mul_to               11      172      175
 dec64_mul_to_two           11      274      279
 dec64_div_to               10      372      381
 dec64_div_to_down           9      195      352
-dec64_sqrt                 10     1060     1309
+dec64_sqrt                 10      538      718
 dec64_recip                17      273      281
 dec32_text                 13      162      229
 dec64_text                 15      477      683
