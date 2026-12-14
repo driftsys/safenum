@@ -94,6 +94,20 @@ macro_rules! conversions {
                     prop_assert_eq!(Dec32::<$d>::parse(&x.to_string()), Ok(x));
                 }
 
+                /// The product at one scale: the exact product over
+                /// `10^D`, rounded once, then checked or clamped; the same
+                /// value as the product into a named format.
+                #[test]
+                fn dec_mul(a in raw(), b in raw(), m in mode()) {
+                    let (x, y) = (Dec32::<$d>::from_raw(a), Dec32::<$d>::from_raw(b));
+                    let want = exact_round((a as i128) * (b as i128), 10i128.pow($d), m);
+                    let checked = x.checked_mul(y, m);
+                    prop_assert_eq!(checked.map(|v| v.raw() as i128), (want == sat(want)).then_some(want));
+                    prop_assert_eq!(x.saturating_mul(y, m).raw() as i128, sat(want));
+                    prop_assert_eq!(checked, x.checked_mul_to::<$d, $d>(y, m));
+                    prop_assert_eq!(checked, y.checked_mul(x, m));
+                }
+
                 /// The text under 64 format specifications, against an
                 /// independent writing with strings.
                 #[test]

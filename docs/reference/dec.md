@@ -21,6 +21,8 @@ derived form was `Dec32(1234)`.)
 | `==`, `<`, `cmp`                        | order of the values (same `D` only, by the type)                                                                                                   | never                                                                                                              |
 | `checked_mul_int(k)`                    | exact product with the integer `k`                                                                                                                 | `None` if it does not fit in `i32`                                                                                 |
 | `checked_div_int(k, mode)`              | `round(raw / k, mode)`                                                                                                                             | `None` if `k == 0`, or for `MIN / -1`                                                                              |
+| `checked_mul(rhs, mode)`                | `round(a * b / 10^D, mode)`                                                                                                                        | `None` if it does not fit in `i32`                                                                                 |
+| `saturating_mul(rhs, mode)`             | `sat(round(a * b / 10^D, mode))`                                                                                                                   | clamps to `[MIN, MAX]`                                                                                             |
 | `checked_mul_to::<D2, OUT>(b, m)`       | product of `Dec32<D>` and `Dec32<D2>` in `OUT`                                                                                                     | `None` if it does not fit in `Dec32<OUT>`                                                                          |
 | `checked_div_to::<D2, OUT>(b, m)`       | quotient of `Dec32<D>` by `Dec32<D2>` in `OUT`                                                                                                     | `None` if `b == 0` or the quotient does not fit                                                                    |
 | `checked_div(rhs, mode)`                | `round(a * 10^D / b, mode)`                                                                                                                        | `None` if `b == 0` or the quotient does not fit                                                                    |
@@ -65,6 +67,11 @@ more digits are exact: there is no rounding inside them.
   error is below `10^-OUT` for the directed modes and at most `0.5 * 10^-OUT`
   for the nearest modes. The result format is given by the binding
   (`let tax: Option<Dec32<2>> = price.checked_mul_to(rate, mode)`).
+- **`checked_mul`** and **`saturating_mul`** are the product at one scale: the
+  case `D2 = OUT = D` of `checked_mul_to`, with the same single rounding and the
+  same error. They take no type annotation, since the result has the format of
+  the operands. `saturating_mul` clamps where `checked_mul` returns `None`.
+  Cost: one division of the 64-bit product by the constant `10^D`.
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
@@ -205,14 +212,15 @@ more digits are exact: there is no rounding inside them.
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
   `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
-  `dec_rescale_2_4`, `dec2_mul_to_bound` (error bound per mode),
-  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
-  `None` on a zero divisor; the value of the quotient is established by the
-  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
-  `display_field_total` (the fill, the zeros and the number make the width
-  exactly, for every length, width, zero flag and alignment) and
-  `decimal_len_total` (the number of digits of every `u64`, counted by the
-  function of `src/buffer.rs` that the byte buffer uses too).
+  `dec_rescale_2_4`, `dec2_mul_to_bound` and `dec2_mul_bound` (error bound per
+  mode; the second also the clamped form), `dec_mul_to_0_0_2_exact`,
+  `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
+  the value of the quotient is established by the tests), `dec2_parse_total` (no
+  panic on any text of up to four bytes), `display_field_total` (the fill, the
+  zeros and the number make the width exactly, for every length, width, zero
+  flag and alignment) and `decimal_len_total` (the number of digits of every
+  `u64`, counted by the function of `src/buffer.rs` that the byte buffer uses
+  too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,
@@ -231,7 +239,8 @@ more digits are exact: there is no rounding inside them.
   `{:#?}` of every type. Limit: the harness proves the name, not the text of the
   value, which is the `Display` checked above.
 - Oracle tests `dec_add_sub`, `dec_neg_abs_min`, `from_int`, `mul_int`,
-  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul_to_*`,
+  `div_int`, `display`, `round_to_int`, `rescale_*`, `dec_mul` (one scale,
+  checked and clamped, against the product into a named format), `dec_mul_to_*`,
   `dec_div_to_*`, `div_same_*`, `parse_display`, `parse_*` (generated texts
   against an independent reader), `display_flags` (64 format specifications with
   any width and precision, against an independent writing with strings).
