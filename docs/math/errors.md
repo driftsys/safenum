@@ -23,13 +23,14 @@ rescale, an exact conversion) \\( \delta = 0 \\).
 Let \\( \tilde{x} = x + e_x \\) and \\( \tilde{y} = y + e_y \\) be computed
 values with their accumulated errors.
 
-| Operation                              | Error of the result                                                  |
-| -------------------------------------- | -------------------------------------------------------------------- |
-| \\( \tilde{x} \pm \tilde{y} \\)        | \\( e_x \pm e_y \\)                                                  |
-| \\( k \tilde{x} \\), integer \\( k \\) | \\( k e_x \\)                                                        |
-| \\( \tilde{x} \tilde{y} \\), rounded   | \\( x e_y + y e_x + e_x e_y + \delta \\)                             |
-| \\( \tilde{x} / \tilde{y} \\), rounded | \\( \approx (e_x - (x/y) e_y) / y + \delta \\) for small \\( e_y \\) |
-| conversion, rescale                    | \\( e_x + \delta \\)                                                 |
+| Operation                                                    | Error of the result                                                  |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| \\( \tilde{x} \pm \tilde{y} \\)                              | \\( e_x \pm e_y \\)                                                  |
+| \\( k \tilde{x} \\), integer \\( k \\)                       | \\( k e_x \\)                                                        |
+| \\( \tilde{x} \tilde{y} \\), rounded                         | \\( x e_y + y e_x + e_x e_y + \delta \\)                             |
+| \\( \tilde{x} / \tilde{y} \\), rounded                       | \\( \approx (e_x - (x/y) e_y) / y + \delta \\) for small \\( e_y \\) |
+| conversion, rescale                                          | \\( e_x + \delta \\)                                                 |
+| \\( \tilde{x} \tilde{y} + \tilde{z} \\) by `checked_mul_add` | \\( x e_y + y e_x + e_x e_y + e_z + \delta \\)                       |
 
 Three practical consequences:
 
@@ -41,6 +42,10 @@ Three practical consequences:
   100 amplifies a hundredfold.
 - **A division by a small number amplifies.** The factor is \\( 1 / \lvert y
   \rvert \\).
+
+`checked_mul_add` adds one \\( \delta \\), as the product alone does: the addend
+is a whole number of steps, so adding it before the rounding costs nothing. What
+changes is where the mode applies (to the sum) and that only the sum has to fit.
 
 A bound for a whole computation is obtained by applying the table from the
 inputs to the output, with the worst-case magnitudes of the quantities involved.

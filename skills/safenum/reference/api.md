@@ -17,6 +17,7 @@ arithmetic operator.
 | `checked_from_int(i32) -> Option<Self>`                                                         | the value equal to an integer                                                                         |
 | `checked_add`, `checked_sub`, `checked_neg`, `checked_abs`                                      | `Option<Self>`, exact                                                                                 |
 | `saturating_add`, `saturating_sub`                                                              | `Self`, clamped                                                                                       |
+| `checked_mul_add(rhs, addend, m)`, `saturating_mul_add(rhs, addend, m)`                         | `self * rhs + addend`, rounded once on the sum; a product out of range alone is fine if the sum fits  |
 | `checked_mul_int(i32)`                                                                          | `Option<Self>`, exact                                                                                 |
 | `checked_div_int(i32, m)`                                                                       | `Option<Self>`; `None` for a zero divisor                                                             |
 | `checked_div_euclid(rhs) -> Option<i32>`, `checked_rem_euclid(rhs)`                             | how many whole `rhs`, and the rest in `[0, abs(rhs))`; exact, `None` for a zero divisor               |

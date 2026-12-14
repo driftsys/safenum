@@ -151,6 +151,50 @@ impl<const F: u32> Fx32<F> {
         Self(sat_i32(self.mul_wide(rhs, mode)))
     }
 
+    /// `self * rhs + addend` rounded per `mode`, before the range check.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a * b| <= 2^62 and |c| * 2^F <= 2^61: the sum is within i64"
+    )]
+    const fn mul_add_wide(self, rhs: Self, addend: Self, mode: Rounding) -> i64 {
+        let () = Self::SCALE_OK;
+        // |a * b| <= 2^62 and |c| * 2^F <= 2^61: the sum, exact with 2F
+        // bits, stays within i64.
+        let sum = (self.0 as i64) * (rhs.0 as i64) + (addend.0 as i64) * Self::SCALE;
+        shr_round(sum, F, mode)
+    }
+
+    /// `self * rhs + addend`, rounded once per `mode`: the product is formed
+    /// exactly, the addend is added exactly, and only the sum is rounded.
+    /// The mode applies to the sum, which matters for `Trunc` and for the
+    /// ties of the nearest modes, and a product that is out of range alone
+    /// is not refused when the sum fits. `None` if the rounded sum does not
+    /// fit.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    ///
+    /// let (a, b, c) = (Fx32::<8>::from_raw(321), Fx32::<8>::from_raw(897), Fx32::<8>::from_raw(3));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Floor), Some(Fx32::<8>::from_raw(1127)));
+    /// // The product alone is out of range, the sum is not.
+    /// let max = Fx32::<8>::MAX;
+    /// let two = Fx32::<8>::from_raw(2 * Fx32::<8>::ONE.raw());
+    /// assert_eq!(max.checked_mul(two, Rounding::Floor), None);
+    /// assert_eq!(max.checked_mul_add(two, Fx32::<8>::MIN, Rounding::Floor), Some(Fx32::<8>::from_raw(max.raw() - 1)));
+    /// ```
+    #[inline]
+    pub const fn checked_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Option<Self> {
+        Self::from_wide(self.mul_add_wide(rhs, addend, mode))
+    }
+
+    /// [`checked_mul_add`](Self::checked_mul_add), clamped to `[MIN, MAX]`
+    /// when the rounded sum does not fit.
+    #[inline]
+    pub const fn saturating_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Self {
+        Self(sat_i32(self.mul_add_wide(rhs, addend, mode)))
+    }
+
     /// Product rounded per `mode`, or `None` if it does not fit.
     #[inline]
     pub const fn checked_mul(self, rhs: Self, mode: Rounding) -> Option<Self> {

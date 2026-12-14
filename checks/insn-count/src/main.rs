@@ -129,6 +129,7 @@ operations! {
     // A sum is the same code for the decimal and the binary type.
     add32: |a, b| F::from_raw(a).checked_add(F::from_raw(b));
     fx32_mul: |a, b| F::from_raw(a).checked_mul(F::from_raw(b), MODE);
+    fx32_mul_add: |a, b| F::from_raw(a).checked_mul_add(F::from_raw(b), F::from_raw(a ^ b), MODE);
     fx32_mul_to: |a, b| F::from_raw(a).checked_mul_to::<24, 12>(Fx32::from_raw(b), MODE);
     fx32_div: |a, b| F::from_raw(a).checked_div(F::from_raw(b), MODE);
     fx32_div_int: |a, b| F::from_raw(a).checked_div_int(b, MODE);
@@ -150,6 +151,7 @@ operations! {
 
     dec32_mul: |a, b| D::from_raw(a).checked_mul(D::from_raw(b), MODE);
     dec32_mul_to: |a, b| D::from_raw(a).checked_mul_to::<4, 4>(D::from_raw(b), MODE);
+    dec32_mul_add: |a, b| D::from_raw(a).checked_mul_add(D::from_raw(b), D::from_raw(a ^ b), MODE);
     dec32_div: |a, b| D::from_raw(a).checked_div(D::from_raw(b), MODE);
     dec32_div_int: |a, b| D::from_raw(a).checked_div_int(b, MODE);
     dec32_rem_euclid: |a, b| D::from_raw(a).checked_rem_euclid(D::from_raw(b));
@@ -189,6 +191,7 @@ operations! {
     fx64_pow: |a, b| F64::from_raw(wide(positive(a) >> 16, b)).checked_pow(F64::from_raw(wide(b >> 16, a)), MODE);
 
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
+    dec64_mul_add: |a, b| D64::from_raw(wide(a, b)).checked_mul_add(D64::from_raw(wide(b, a)), D64::from_raw(wide(a, a)), MODE);
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
     dec64_div_int: |a, b| D64::from_raw(wide(a, b)).checked_div_int(b as i64, MODE);
     dec64_rem_euclid: |a, b| D64::from_raw(wide(a, b)).checked_rem_euclid(D64::from_raw(wide(b, a)));

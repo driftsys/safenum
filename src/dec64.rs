@@ -159,6 +159,55 @@ impl<const D: u32> Dec64<D> {
         Self(sat_i64(self.mul_wide(rhs, mode)))
     }
 
+    /// `self * rhs + addend` rounded per `mode`, before the range check.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a * b| <= 2^126 and |c| * 10^D < 2^123: the sum is within i128"
+    )]
+    const fn mul_add_wide(self, rhs: Self, addend: Self, mode: Rounding) -> i128 {
+        // |a * b| <= 2^126 and |c| * 10^D <= 2^63 * 10^18 < 2^123: the
+        // sum is exact in i128.
+        let sum = (self.0 as i128) * (rhs.0 as i128) + (addend.0 as i128) * (Self::SCALE as i128);
+        div_round_wide_by(sum, Self::BY_SCALE, mode)
+    }
+
+    /// `self * rhs + addend`, rounded once per `mode`: the product is formed
+    /// exactly, the addend is added exactly, and only the sum is rounded.
+    /// The mode applies to the sum, which matters for `Trunc` and for the
+    /// ties of the nearest modes, and a product that is out of range alone
+    /// is not refused when the sum fits. `None` if the rounded sum does not
+    /// fit.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// let (a, b, c) = (Dec64::<2>::from_raw(125), Dec64::<2>::from_raw(310), Dec64::<2>::from_raw(7));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Floor), Some(Dec64::<2>::from_raw(394)));
+    /// // The mode rounds the sum: -1.25 * 3.10 + 4.00 = 0.125, towards zero.
+    /// let (a, c) = (Dec64::<2>::from_raw(-125), Dec64::<2>::from_raw(400));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Trunc), Some(Dec64::<2>::from_raw(12)));
+    /// // The product alone is out of range, the sum is not.
+    /// let max = Dec64::<2>::MAX;
+    /// let two = Dec64::<2>::from_raw(2 * Dec64::<2>::ONE.raw());
+    /// assert_eq!(max.checked_mul(two, Rounding::Floor), None);
+    /// assert_eq!(max.checked_mul_add(two, Dec64::<2>::MIN, Rounding::Floor), Some(Dec64::<2>::from_raw(max.raw() - 1)));
+    /// ```
+    #[inline]
+    pub const fn checked_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Option<Self> {
+        match fit_i64(self.mul_add_wide(rhs, addend, mode)) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// [`checked_mul_add`](Self::checked_mul_add), clamped to `[MIN, MAX]`
+    /// when the rounded sum does not fit.
+    #[inline]
+    pub const fn saturating_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Self {
+        Self(sat_i64(self.mul_add_wide(rhs, addend, mode)))
+    }
+
     /// The rounded quotient before the range check; `None` for a zero
     /// divisor.
     #[expect(

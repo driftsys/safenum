@@ -299,6 +299,115 @@ macro_rules! conversions {
     };
 }
 
+/// `Some(w)` for a `w` inside an i32.
+fn fit32(w: i128) -> Option<i128> {
+    (w == sat(w)).then_some(w)
+}
+
+// `a * b + c` rounded once: the exact sum over the scale, in 128 bits,
+// rounded by the reference; `None` or the bound exactly when it leaves the
+// type.
+macro_rules! mul_add {
+    ($name:ident, $ty:ty, $raw:ident, $round:ident, $fit:ident, $sat:ident) => {
+        mod $name {
+            use super::*;
+            const ONE: i128 = <$ty>::ONE.raw() as i128;
+
+            fn check(a: i128, b: i128, c: i128, m: Rounding) -> Result<(), TestCaseError> {
+                let want = $round(a * b + c * ONE, ONE, m);
+                let (x, y, z) = (
+                    <$ty>::from_raw(a as _),
+                    <$ty>::from_raw(b as _),
+                    <$ty>::from_raw(c as _),
+                );
+                prop_assert_eq!(
+                    x.checked_mul_add(y, z, m).map(|v| v.raw() as i128),
+                    $fit(want)
+                );
+                prop_assert_eq!(x.saturating_mul_add(y, z, m).raw() as i128, $sat(want));
+                Ok(())
+            }
+
+            proptest! {
+                #[test]
+                fn rounded_once(a in $raw(), b in $raw(), c in $raw(), m in mode()) {
+                    check(a as i128, b as i128, c as i128, m)?;
+                }
+
+                // A factor beside 1 keeps the sum near the operands, so the
+                // ends of the range are reached from both sides.
+                #[test]
+                fn near_the_range(a in $raw(), d in -3i128..=3, c in $raw(), m in mode()) {
+                    check(a as i128, ONE + d, c as i128, m)?;
+                    check(a as i128, -ONE + d, c as i128, m)?;
+                }
+
+                // By exactly 1 nothing is rounded: the exact sum.
+                #[test]
+                fn by_one_is_the_sum(a in $raw(), c in $raw(), m in mode()) {
+                    let (x, z) = (<$ty>::from_raw(a), <$ty>::from_raw(c));
+                    prop_assert_eq!(x.checked_mul_add(<$ty>::ONE, z, m), x.checked_add(z));
+                    prop_assert_eq!(x.saturating_mul_add(<$ty>::ONE, z, m), x.saturating_add(z));
+                }
+            }
+        }
+    };
+}
+mul_add!(mul_add_dec0, Dec32<0>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_dec2, Dec32<2>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_dec9, Dec32<9>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx0, Fx32<0>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx24, Fx32<24>, raw, exact_round, fit32, sat);
+mul_add!(mul_add_fx30, Fx32<30>, raw, exact_round, fit32, sat);
+mul_add!(
+    mul_add_dec64_0,
+    Dec64<0>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_dec64_4,
+    Dec64<4>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_dec64_18,
+    Dec64<18>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_0,
+    Fx64<0>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_40,
+    Fx64<40>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+mul_add!(
+    mul_add_fx64_62,
+    Fx64<62>,
+    raw64,
+    exact_round_wide,
+    fit64,
+    sat64
+);
+
 macro_rules! recip_hypot {
     ($name:ident, $d:literal, $f:literal) => {
         mod $name {
