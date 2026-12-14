@@ -106,19 +106,15 @@ impl<const F: u32> Fx64<F> {
     /// ```
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "i is below the length of the slice"
+        reason = "a slice holds fewer than 2^61 values, each below 2^63 in size: the sum stays below 2^124"
     )]
     pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
-        let mut sum = Sum::ZERO;
-        let mut i = 0;
-        while let Some(x) = at(xs, i) {
-            sum = sum.add(x.0 as i128);
-            i += 1;
+        let (mut sum, mut rest) = (0i128, xs);
+        while let [x, tail @ ..] = rest {
+            sum += x.0 as i128;
+            rest = tail;
         }
-        match sum.total() {
-            Some(total) => Self::from_wide128(total),
-            None => None,
-        }
+        Self::from_wide128(sum)
     }
 
     /// The dot product `xs[0] * ys[0] + xs[1] * ys[1] + ...`, rounded once
@@ -137,21 +133,23 @@ impl<const F: u32> Fx64<F> {
     /// let dot = Fx64::<8>::checked_dot(&[x, x, x], &[y, y, y], Rounding::Floor);
     /// assert_eq!(dot, Some(Fx64::<8>::from_raw(1)));
     /// assert_eq!(Fx64::<8>::checked_dot(&[x], &[y, y], Rounding::Floor), None);
+    /// // Four products of 2^126: the total passes 128 bits and is refused.
+    /// let m = Fx64::<8>::MIN;
+    /// assert_eq!(Fx64::<8>::checked_dot(&[m; 4], &[m; 4], Rounding::Floor), None);
     /// ```
     #[expect(
         clippy::arithmetic_side_effects,
-        reason = "i is below the length of the slices; a product of two raw values is exact in i128"
+        reason = "a product of two raw values is at most 2^126, exact in i128"
     )]
     pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
         let () = Self::SCALE_OK;
         if xs.len() != ys.len() {
             return None;
         }
-        let mut sum = Sum::ZERO;
-        let mut i = 0;
-        while let (Some(x), Some(y)) = (at(xs, i), at(ys, i)) {
+        let (mut sum, mut xs, mut ys) = (Sum::ZERO, xs, ys);
+        while let ([x, xt @ ..], [y, yt @ ..]) = (xs, ys) {
             sum = sum.add((x.0 as i128) * (y.0 as i128));
-            i += 1;
+            (xs, ys) = (xt, yt);
         }
         // A total outside i128 is far outside the type once divided by ONE.
         match sum.total() {
@@ -234,6 +232,53 @@ impl<const F: u32> Fx64<F> {
     #[inline]
     pub const fn saturating_mul(self, rhs: Self, mode: Rounding) -> Self {
         Self(sat_i64(self.mul_wide(rhs, mode)))
+    }
+
+    /// `self * rhs + addend` rounded per `mode`, before the range check.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a * b| <= 2^126 and |c| * 2^F <= 2^125: the sum is within i128"
+    )]
+    const fn mul_add_wide(self, rhs: Self, addend: Self, mode: Rounding) -> i128 {
+        let () = Self::SCALE_OK;
+        // |a * b| <= 2^126 and |c| * 2^F <= 2^125: the sum is exact in
+        // i128.
+        let sum = (self.0 as i128) * (rhs.0 as i128) + (addend.0 as i128) * (Self::SCALE as i128);
+        shr_round_wide(sum, F, mode)
+    }
+
+    /// `self * rhs + addend`, rounded once per `mode`: the product is formed
+    /// exactly, the addend is added exactly, and only the sum is rounded.
+    /// The mode applies to the sum, which matters for `Trunc` and for the
+    /// ties of the nearest modes, and a product that is out of range alone
+    /// is not refused when the sum fits. `None` if the rounded sum does not
+    /// fit.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// let (a, b, c) = (Fx64::<8>::from_raw(321), Fx64::<8>::from_raw(897), Fx64::<8>::from_raw(3));
+    /// assert_eq!(a.checked_mul_add(b, c, Rounding::Floor), Some(Fx64::<8>::from_raw(1127)));
+    /// // The product alone is out of range, the sum is not.
+    /// let max = Fx64::<8>::MAX;
+    /// let two = Fx64::<8>::from_raw(2 * Fx64::<8>::ONE.raw());
+    /// assert_eq!(max.checked_mul(two, Rounding::Floor), None);
+    /// assert_eq!(max.checked_mul_add(two, Fx64::<8>::MIN, Rounding::Floor), Some(Fx64::<8>::from_raw(max.raw() - 1)));
+    /// ```
+    #[inline]
+    pub const fn checked_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Option<Self> {
+        match fit_i64(self.mul_add_wide(rhs, addend, mode)) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// [`checked_mul_add`](Self::checked_mul_add), clamped to `[MIN, MAX]`
+    /// when the rounded sum does not fit.
+    #[inline]
+    pub const fn saturating_mul_add(self, rhs: Self, addend: Self, mode: Rounding) -> Self {
+        Self(sat_i64(self.mul_add_wide(rhs, addend, mode)))
     }
 
     /// The rounded quotient before the range check; `None` for a zero
@@ -578,11 +623,88 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// How many whole `rhs` the value holds, as `i64::div_euclid` defines the
+    /// quotient: the integer `q` with `self = q * rhs + r` and
+    /// `0 <= r < |rhs|`, where `r` is [`checked_rem_euclid`](Self::checked_rem_euclid).
+    /// Exact, an integer, with no rounding mode. `None` for `rhs == 0` and
+    /// for `MIN / -ULP`, whose quotient does not fit.
+    ///
+    /// ```
+    /// use safenum::Fx64;
+    ///
+    /// let (a, b) = (Fx64::<8>::from_raw(-700), Fx64::<8>::from_raw(300));
+    /// // -7 = -3 * 3 + 2: the remainder is never negative.
+    /// assert_eq!(a.checked_div_euclid(b), Some(-3));
+    /// assert_eq!(a.checked_rem_euclid(b), Some(Fx64::<8>::from_raw(200)));
+    /// assert_eq!(a.checked_div_euclid(Fx64::<8>::ZERO), None);
+    /// // The one quotient that does not fit.
+    /// assert_eq!(Fx64::<8>::MIN.checked_div_euclid(Fx64::<8>::from_raw(-1)), None);
+    /// ```
+    #[inline]
+    pub const fn checked_div_euclid(self, rhs: Self) -> Option<i64> {
+        self.0.checked_div_euclid(rhs.0)
+    }
+
+    /// What is left of the value once the whole `rhs` it holds are taken
+    /// away, as `i64::rem_euclid` defines the remainder: `0 <= r < |rhs|`,
+    /// whatever the signs. Exact, at the scale of the operands. `None` only
+    /// for `rhs == 0`.
+    ///
+    /// It brings a value into `[0, rhs)`, an angle into one turn for example.
+    ///
+    /// ```
+    /// use safenum::Fx64;
+    ///
+    /// let turn = Fx64::<8>::from_raw(360_00);
+    /// assert_eq!(Fx64::<8>::from_raw(-90_00).checked_rem_euclid(turn), Some(Fx64::<8>::from_raw(270_00)));
+    /// assert_eq!(Fx64::<8>::from_raw(450_00).checked_rem_euclid(turn), Some(Fx64::<8>::from_raw(90_00)));
+    /// assert_eq!(Fx64::<8>::MIN.checked_rem_euclid(Fx64::<8>::from_raw(-1)), Some(Fx64::<8>::ZERO));
+    /// // By zero there is no remainder.
+    /// assert_eq!(turn.checked_rem_euclid(Fx64::<8>::ZERO), None);
+    /// ```
+    #[inline]
+    pub const fn checked_rem_euclid(self, rhs: Self) -> Option<Self> {
+        // The remainder is below |rhs|, so it fits whenever it exists.
+        match self.0.checked_rem_euclid(rhs.0) {
+            Some(r) => Some(Self(r)),
+            // The integer form also refuses `MIN` by `-1`, whose quotient
+            // does not fit; every value is a whole number of `-1`.
+            None if rhs.0 == -1 => Some(Self::ZERO),
+            None => None,
+        }
+    }
+
     /// The value rounded to an integer per `mode`. It always fits.
     #[inline]
     pub const fn round_to_int(self, mode: Rounding) -> i64 {
         let () = Self::SCALE_OK;
         shr_round(self.0, F, mode)
+    }
+
+    /// The fractional part, exact: what is left of the value once its
+    /// integer part, rounded towards zero, is taken away. It has the sign of
+    /// the value (or is zero), its magnitude is below 1, and
+    /// `round_to_int(Trunc) + fract()` is the value. This is the convention
+    /// of `f64::fract`.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// let x = Fx64::<8>::from_raw(0x0c80);
+    /// assert_eq!(x.fract(), Fx64::<8>::from_raw(0x80));
+    /// assert_eq!(Fx64::<8>::ONE.fract(), Fx64::<8>::ZERO);
+    /// // A negative value has a negative fractional part.
+    /// let y = Fx64::<8>::from_raw(-0x0c80);
+    /// assert_eq!(y.round_to_int(Rounding::Trunc), -12);
+    /// assert_eq!(y.fract(), Fx64::<8>::from_raw(-0x80));
+    /// ```
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "the divisor is ONE = 2^F >= 1: never zero, never -1"
+    )]
+    pub const fn fract(self) -> Self {
+        Self(self.0 % Self::ONE.0)
     }
 
     /// The same value with `F2` fractional bits: exact towards more bits,

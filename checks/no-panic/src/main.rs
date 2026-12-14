@@ -62,6 +62,8 @@ macro_rules! dec32 {
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.checked_mul_add(b, a, m));
+        bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
@@ -87,8 +89,13 @@ macro_rules! dec32 {
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
+        bb(a.checked_div_euclid(b));
+        bb(a.checked_rem_euclid(b));
+        bb(a.fract());
         bb(a.checked_rescale::<0>(m));
         bb(a.checked_rescale::<9>(m));
+        bb(a.checked_mul(b, m));
+        bb(a.saturating_mul(b, m));
         bb(a.checked_mul_to::<$d, $d>(b, m));
         bb(a.checked_mul_to::<0, 9>(Dec32::from_raw(bb(1)), m));
         bb(a.checked_div_to::<$d, $d>(b, m));
@@ -115,6 +122,8 @@ macro_rules! fx32 {
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.checked_mul_add(b, a, m));
+        bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.saturating_mul(b, m));
         bb(a.checked_mul(b, m));
@@ -148,6 +157,9 @@ macro_rules! fx32 {
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
+        bb(a.checked_div_euclid(b));
+        bb(a.checked_rem_euclid(b));
+        bb(a.fract());
         bb(a.checked_rescale::<0>(m));
         bb(a.checked_rescale::<30>(m));
         bb(a.saturating_to_dec::<0>(m));
@@ -198,6 +210,8 @@ macro_rules! dec64 {
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.checked_mul_add(b, a, m));
+        bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
@@ -206,6 +220,9 @@ macro_rules! dec64 {
         bb(a.checked_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(a.round_to_int(m));
+        bb(a.checked_div_euclid(b));
+        bb(a.checked_rem_euclid(b));
+        bb(a.fract());
         bb(a.checked_rescale::<0>(m));
         bb(a.checked_rescale::<18>(m));
         bb(a.checked_to_fx::<0>(m));
@@ -253,6 +270,8 @@ macro_rules! fx64 {
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.checked_mul_add(b, a, m));
+        bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
@@ -261,6 +280,9 @@ macro_rules! fx64 {
         bb(a.checked_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(a.round_to_int(m));
+        bb(a.checked_div_euclid(b));
+        bb(a.checked_rem_euclid(b));
+        bb(a.fract());
         bb(a.checked_rescale::<0>(m));
         bb(a.checked_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));

@@ -233,6 +233,9 @@ fn dec1_mul_window() {
                     same.map(|v| v.raw() as i128),
                     Some(exact_round(prod, 10, mode))
                 );
+                // The product at one scale is the same value.
+                assert_eq!(x.checked_mul(y, mode), same);
+                assert_eq!(Some(x.saturating_mul(y, mode)), same);
                 let int: Option<Dec32<0>> = x.checked_mul_to(y, mode);
                 assert_eq!(
                     int.map(|v| v.raw() as i128),
