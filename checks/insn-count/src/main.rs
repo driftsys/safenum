@@ -152,6 +152,7 @@ operations! {
     dec32_mul_to: |a, b| D::from_raw(a).checked_mul_to::<4, 4>(D::from_raw(b), MODE);
     dec32_div: |a, b| D::from_raw(a).checked_div(D::from_raw(b), MODE);
     dec32_div_int: |a, b| D::from_raw(a).checked_div_int(b, MODE);
+    dec32_rem_euclid: |a, b| D::from_raw(a).checked_rem_euclid(D::from_raw(b));
     dec32_rescale: |a, b| (D::from_raw(a).checked_rescale::<2>(MODE), b);
     dec32_round_to_int: |a, b| (D::from_raw(a).round_to_int(MODE), b);
     dec32_fract: |a, b| (D::from_raw(a).fract(), b);
@@ -190,6 +191,7 @@ operations! {
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
     dec64_div: |a, b| D64::from_raw(wide(a, b)).checked_div(D64::from_raw(wide(b, a)), MODE);
     dec64_div_int: |a, b| D64::from_raw(wide(a, b)).checked_div_int(b as i64, MODE);
+    dec64_rem_euclid: |a, b| D64::from_raw(wide(a, b)).checked_rem_euclid(D64::from_raw(wide(b, a)));
     dec64_to_fx: |a, b| D64::from_raw(wide(a, b)).checked_to_fx::<32>(MODE);
     dec64_round_to_int: |a, b| D64::from_raw(wide(a, b)).round_to_int(MODE);
     dec64_fract: |a, b| D64::from_raw(wide(a, b)).fract();
