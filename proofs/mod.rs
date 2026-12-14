@@ -649,6 +649,72 @@ fn dec_add_sub_total() {
     assert!((a < b) == (a.raw() < b.raw()));
 }
 
+/// Sign and ordering helpers of one type, for every raw value (every pair,
+/// and every mode for the mean), against arithmetic on a wider integer: the
+/// sign and the two predicates; the clamped negation and absolute value;
+/// the distance, `Some` exactly when it fits and then exact, and its clamped
+/// form; the mean, exact when the sum is even and otherwise the neighbour of
+/// the half-way point that the mode names, never outside the operands.
+macro_rules! sign_ordering_proof {
+    ($name:ident, $ty:ty, $int:ty, $wide:ty) => {
+        #[kani::proof]
+        fn $name() {
+            let (a, b): ($int, $int) = (kani::any(), kani::any());
+            let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+            let (wa, wb) = (a as $wide, b as $wide);
+            let (min, max) = (<$int>::MIN as $wide, <$int>::MAX as $wide);
+
+            assert!(x.signum() == (a > 0) as $int - (a < 0) as $int);
+            assert!(x.is_zero() == (a == 0));
+            assert!(x.is_negative() == (a < 0));
+            let neg = x.saturating_neg().raw() as $wide;
+            assert!(neg == if a == <$int>::MIN { max } else { -wa });
+            let abs = x.saturating_abs().raw() as $wide;
+            assert!(
+                abs == if a == <$int>::MIN {
+                    max
+                } else if a < 0 {
+                    -wa
+                } else {
+                    wa
+                }
+            );
+
+            let dist = if wa >= wb { wa - wb } else { wb - wa };
+            match x.checked_abs_diff(y) {
+                Some(d) => assert!(d.raw() as $wide == dist),
+                None => assert!(dist > max),
+            }
+            let clamped = x.saturating_abs_diff(y).raw() as $wide;
+            assert!(clamped == if dist > max { max } else { dist });
+
+            let mode = any_mode();
+            let m = x.midpoint(y, mode).raw() as $wide;
+            let (sum, twice) = (wa + wb, 2 * m);
+            assert!(min <= m && m <= max);
+            assert!((wa <= m && m <= wb) || (wb <= m && m <= wa));
+            if sum % 2 == 0 {
+                assert!(twice == sum);
+            } else {
+                assert!(twice == sum - 1 || twice == sum + 1);
+                match mode {
+                    Rounding::Floor => assert!(twice < sum),
+                    Rounding::Ceil | Rounding::NearestTiesUp => assert!(twice > sum),
+                    Rounding::Trunc if sum > 0 => assert!(twice < sum),
+                    Rounding::Trunc => assert!(twice > sum),
+                    Rounding::NearestTiesAway if sum > 0 => assert!(twice > sum),
+                    Rounding::NearestTiesAway => assert!(twice < sum),
+                    Rounding::NearestTiesEven => assert!(m % 2 == 0),
+                }
+            }
+        }
+    };
+}
+sign_ordering_proof!(dec32_sign_ordering, Dec32<2>, i32, i64);
+sign_ordering_proof!(fx32_sign_ordering, Fx32<24>, i32, i64);
+sign_ordering_proof!(dec64_sign_ordering, Dec64<2>, i64, i128);
+sign_ordering_proof!(fx64_sign_ordering, Fx64<24>, i64, i128);
+
 /// Dec32<2> from an integer: `Some` exactly when `int * 100` fits, and then
 /// exact.
 #[kani::proof]

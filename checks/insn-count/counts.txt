@@ -26,6 +26,7 @@ dec32_mul_to               15       61       65
 dec32_dot4                 11       99      102
 dec32_mul_add               9       63       67
 dec32_div                   8      108      226
+dec32_midpoint             -1        3        9
 dec32_div_int               2       23       34
 dec32_rem_euclid            0       12       13
 dec32_rescale               9       24       30
@@ -38,7 +39,8 @@ dec32_exp                  10      312      514
 dec32_ln                   10      549      635
 dec32_pow                   8     1976     3102
 dec32_sin                   8      614      807
-dec32_atan2                10     1348     1829
+dec32_atan2                 8     1348     1829
+fx64_midpoint              10       18       18
 add64                       6       11       11
 fx64_mul                   11       62       67
 fx64_div                   10      355      368

@@ -747,6 +747,58 @@ pub(crate) const fn sqrt_round(n: u64, mode: Rounding) -> u64 {
     q + up as u64
 }
 
+/// The mean of two i32 values rounded per `mode`, without overflow.
+///
+/// `(a & b) + ((a ^ b) >> 1)` is the floor of the mean: the bits the two
+/// share, plus half of the bits that differ. The mean is that floor exactly,
+/// or that floor plus one half when the sum is odd; a half is a tie, so the
+/// three nearest modes differ here.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the floor of the mean lies between the operands; it is below the larger one when the sum is odd, so one more fits"
+)]
+pub(crate) const fn midpoint_i32(a: i32, b: i32, mode: Rounding) -> i32 {
+    let floor = (a & b) + ((a ^ b) >> 1);
+    if (a ^ b) & 1 == 0 {
+        return floor;
+    }
+    // The exact mean is floor + 1/2: positive when floor >= 0.
+    let up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil | Rounding::NearestTiesUp => true,
+        Rounding::Trunc => floor < 0,
+        Rounding::NearestTiesAway => floor >= 0,
+        Rounding::NearestTiesEven => floor & 1 != 0,
+    };
+    if up { floor + 1 } else { floor }
+}
+
+/// The mean of two i64 values rounded per `mode`, without overflow.
+///
+/// `(a & b) + ((a ^ b) >> 1)` is the floor of the mean: the bits the two
+/// share, plus half of the bits that differ. The mean is that floor exactly,
+/// or that floor plus one half when the sum is odd; a half is a tie, so the
+/// three nearest modes differ here.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the floor of the mean lies between the operands; it is below the larger one when the sum is odd, so one more fits"
+)]
+pub(crate) const fn midpoint_i64(a: i64, b: i64, mode: Rounding) -> i64 {
+    let floor = (a & b) + ((a ^ b) >> 1);
+    if (a ^ b) & 1 == 0 {
+        return floor;
+    }
+    // The exact mean is floor + 1/2: positive when floor >= 0.
+    let up = match mode {
+        Rounding::Floor => false,
+        Rounding::Ceil | Rounding::NearestTiesUp => true,
+        Rounding::Trunc => floor < 0,
+        Rounding::NearestTiesAway => floor >= 0,
+        Rounding::NearestTiesEven => floor & 1 != 0,
+    };
+    if up { floor + 1 } else { floor }
+}
+
 /// `xs[i]`, or `None` out of bounds: checked indexing usable in `const fn`.
 pub(crate) const fn at<T: Copy>(xs: &[T], i: usize) -> Option<T> {
     match xs.split_at_checked(i) {
@@ -1710,5 +1762,66 @@ mod tests {
         assert_eq!(shr_round(i64::MAX, 62, Trunc), 1);
         assert_eq!(shr_round(i64::MAX, 62, Ceil), 2);
         assert_eq!(shr_round(i64::MAX, 62, NearestTiesEven), 2);
+    }
+
+    /// The mean on every pair of a window around zero and at both ends of
+    /// the range, against the rounded quotient of the sum formed on 128 bits.
+    #[test]
+    fn midpoint_matches_the_rounded_half_sum() {
+        let want = |a: i128, b: i128, mode| {
+            let (sum, floor) = (a + b, (a + b).div_euclid(2));
+            if sum % 2 == 0 {
+                return floor;
+            }
+            // The mean is floor + 1/2.
+            match mode {
+                Floor => floor,
+                Ceil | NearestTiesUp => floor + 1,
+                Trunc => floor + i128::from(sum < 0),
+                NearestTiesAway => floor + i128::from(sum > 0),
+                NearestTiesEven => floor + floor.rem_euclid(2),
+            }
+        };
+        let near = |c: i128| (c - 9..=c + 9).collect::<Vec<i128>>();
+        for mode in MODES {
+            let mut small = near(0);
+            small.extend(near(i128::from(i32::MIN) + 9));
+            small.extend(near(i128::from(i32::MAX) - 9));
+            for &a in &small {
+                for &b in &small {
+                    let got = midpoint_i32(a as i32, b as i32, mode);
+                    assert_eq!(i128::from(got), want(a, b, mode), "{a} {b} {mode:?}");
+                }
+            }
+            let mut wide = near(0);
+            wide.extend(near(i128::from(i64::MIN) + 9));
+            wide.extend(near(i128::from(i64::MAX) - 9));
+            for &a in &wide {
+                for &b in &wide {
+                    let got = midpoint_i64(a as i64, b as i64, mode);
+                    assert_eq!(i128::from(got), want(a, b, mode), "{a} {b} {mode:?}");
+                }
+            }
+        }
+        // One case per mode, spelled out: the mean of 2 and 5 is 3.5, of
+        // -2 and -5 is -3.5, of 1 and 2 is 1.5, of -1 and 0 is -0.5.
+        let cases = [
+            (Floor, 3, -4, 1, -1),
+            (Ceil, 4, -3, 2, 0),
+            (Trunc, 3, -3, 1, 0),
+            (NearestTiesAway, 4, -4, 2, -1),
+            (NearestTiesEven, 4, -4, 2, 0),
+            (NearestTiesUp, 4, -3, 2, 0),
+        ];
+        for (mode, pos, neg, low, half) in cases {
+            assert_eq!(midpoint_i32(2, 5, mode), pos, "{mode:?}");
+            assert_eq!(midpoint_i32(-2, -5, mode), neg, "{mode:?}");
+            assert_eq!(midpoint_i32(1, 2, mode), low, "{mode:?}");
+            assert_eq!(midpoint_i32(-1, 0, mode), half, "{mode:?}");
+            assert_eq!(midpoint_i64(2, 5, mode), i64::from(pos), "{mode:?}");
+            assert_eq!(midpoint_i64(-5, -2, mode), i64::from(neg), "{mode:?}");
+            assert_eq!(midpoint_i64(2, 1, mode), i64::from(low), "{mode:?}");
+            assert_eq!(midpoint_i64(0, -1, mode), i64::from(half), "{mode:?}");
+        }
     }
 }

@@ -1419,6 +1419,63 @@ fn dec_neg_abs_min() {
     );
 }
 
+/// Sign and ordering helpers of one type, against arithmetic on 128 bits:
+/// the sign, the two predicates, the clamped negation and absolute value,
+/// the distance (checked and clamped) and the mean in every mode.
+macro_rules! sign_ordering {
+    ($name:ident, $ty:ty, $int:ty, $raw:expr) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                #[test]
+                fn sign(a in $raw) {
+                    let x = <$ty>::from_raw(a);
+                    prop_assert_eq!(x.signum() as i128, (a as i128).signum());
+                    prop_assert_eq!(x.is_zero(), a == 0);
+                    prop_assert_eq!(x.is_negative(), a < 0);
+                    let clamp = |v: i128| v.clamp(<$int>::MIN as i128, <$int>::MAX as i128);
+                    prop_assert_eq!(x.saturating_neg().raw() as i128, clamp(-(a as i128)));
+                    prop_assert_eq!(x.saturating_abs().raw() as i128, clamp((a as i128).abs()));
+                    prop_assert_eq!(x.checked_neg().is_some(), x.saturating_neg().raw() as i128 == -(a as i128));
+                }
+
+                #[test]
+                fn abs_diff(a in $raw, b in $raw) {
+                    let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+                    let want = (a as i128 - b as i128).abs();
+                    let fits = want <= <$int>::MAX as i128;
+                    prop_assert_eq!(x.checked_abs_diff(y).map(|v| v.raw() as i128), fits.then_some(want));
+                    prop_assert_eq!(x.saturating_abs_diff(y).raw() as i128, want.min(<$int>::MAX as i128));
+                    prop_assert_eq!(x.checked_abs_diff(y), y.checked_abs_diff(x));
+                }
+
+                #[test]
+                fn midpoint(a in $raw, b in $raw, m in mode()) {
+                    let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+                    let want = exact_round(a as i128 + b as i128, 2, m);
+                    prop_assert_eq!(x.midpoint(y, m).raw() as i128, want);
+                    prop_assert_eq!(x.midpoint(y, m), y.midpoint(x, m));
+                    prop_assert!(a.min(b) as i128 <= want && want <= a.max(b) as i128);
+                }
+
+                /// Neighbours and equal operands: the odd sums, where the
+                /// mode decides, at both ends of the range.
+                #[test]
+                fn midpoint_near(a in $raw, k in -3i128..=3, m in mode()) {
+                    let b = (a as i128 + k).clamp(<$int>::MIN as i128, <$int>::MAX as i128) as $int;
+                    let (x, y) = (<$ty>::from_raw(a), <$ty>::from_raw(b));
+                    let want = exact_round(a as i128 + b as i128, 2, m);
+                    prop_assert_eq!(x.midpoint(y, m).raw() as i128, want);
+                }
+            }
+        }
+    };
+}
+sign_ordering!(sign_dec32, Dec32<2>, i32, raw());
+sign_ordering!(sign_fx32, Fx32<24>, i32, raw());
+sign_ordering!(sign_dec64, Dec64<4>, i64, raw64());
+sign_ordering!(sign_fx64, Fx64<40>, i64, raw64());
+
 /// Arguments of an exponential: any raw value, and values in the window
 /// where the result is neither zero nor out of range.
 fn exp_arg(base: Base, den: u64) -> impl Strategy<Value = i32> {
@@ -4230,4 +4287,27 @@ fn euclid_and_dot_corners() {
     let (d, f) = ([Dec32::<0>::MIN; 4], [Fx32::<0>::MIN; 4]);
     assert_eq!(Dec32::checked_dot(&d, &d, Rounding::Floor), None);
     assert_eq!(Fx32::checked_dot(&f, &f, Rounding::Floor), None);
+}
+
+/// The sign helpers at zero and at the ends of the range, which random
+/// operands rarely draw.
+#[test]
+fn sign_corners() {
+    macro_rules! corners {
+        ($($ty:ty),*) => {$(
+            let (zero, min, max) = (<$ty>::ZERO, <$ty>::MIN, <$ty>::MAX);
+            assert!(zero.is_zero() && !zero.is_negative() && zero.signum() == 0);
+            assert!(!min.is_zero() && min.is_negative() && min.signum() == -1);
+            assert!(!max.is_zero() && !max.is_negative() && max.signum() == 1);
+            assert_eq!(min.saturating_neg(), max);
+            assert_eq!(min.saturating_abs(), max);
+            assert_eq!(zero.saturating_neg(), zero);
+            assert_eq!(min.checked_abs_diff(max), None);
+            assert_eq!(min.saturating_abs_diff(max), max);
+            assert_eq!(zero.checked_abs_diff(max), Some(max));
+            assert_eq!(max.midpoint(max, Rounding::Floor), max);
+            assert_eq!(min.midpoint(min, Rounding::Ceil), min);
+        )*};
+    }
+    corners!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
 }
