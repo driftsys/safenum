@@ -4169,3 +4169,21 @@ macro_rules! text_bytes_wide {
 }
 text_bytes_wide!(text_bytes_wide_10, 10u32);
 text_bytes_wide!(text_bytes_wide_18, 18u32);
+
+/// The corners of the Euclidean division that random operands do not
+/// draw: by zero there is neither quotient nor remainder, and the remainder
+/// of `MIN` by the value of raw `-1` is zero although the quotient does not
+/// fit.
+#[test]
+fn euclid_corners() {
+    macro_rules! corners {
+        ($($ty:ty),*) => {$(
+            let minus = <$ty>::from_raw(-1);
+            assert_eq!(<$ty>::MIN.checked_rem_euclid(minus), Some(<$ty>::ZERO));
+            assert_eq!(<$ty>::MIN.checked_div_euclid(minus), None);
+            assert_eq!(<$ty>::ONE.checked_rem_euclid(<$ty>::ZERO), None);
+            assert_eq!(<$ty>::ONE.checked_div_euclid(<$ty>::ZERO), None);
+        )*};
+    }
+    corners!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
+}
