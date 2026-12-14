@@ -241,24 +241,56 @@ the midpoint when \\( \rho \gt q \\), never a tie), and the three consequences
 hold: squares come back exactly, the function is monotonic, directed results
 bracket the root.
 
-The kernel is the digit-by-digit loop of [the square root](sqrt.md) on twice the
-width: one binary digit of \\( q \\) at a time from bit 63 down to bit 0, with
-\\( \mathit{rem} = N - Q^2 \\) and \\( \mathit{res} = Q \cdot 2^{k+1} \\) before
-bit \\( k \\) is decided. Its invariant and its proof do not mention the width.
-Since \\( Q \lt 2^{64} \\) is a multiple of \\( 2^{k+1} \\), \\( \mathit{res}
-\le 2^{126} \\) and the sum \\( \mathit{res} + 2^{2k} \\) fits 128 bits for
-every 128-bit \\( N \\). Each iteration is additions, a comparison and shifts on
-128-bit integers, without a multiplication or a division. As on 64 bits, the
-steps above the highest power of four that is at most \\( N \\) subtract nothing
-and are not run, and the steps of the high word are taken on that word alone:
-for \\( k \ge 32 \\) the sum \\( \mathit{res} + 2^{2k} \\) is a multiple of \\(
-2^{64} \\), so these steps are the root of \\( \lfloor N / 2^{64} \rfloor \\),
-by the 64-bit loop. The steps from bit 31 down run on 128 bits, from bit 31 when
-the high word is not zero and from the highest power of four of \\( N \\)
-otherwise (`sqrt_start`). \\( q \\) and \\( \mathit{rem} \\) are those of one
-loop from bit 63. There is one step per bit of the root, \\( \lceil b / 2 \rceil
-\\) for a radicand of \\( b \\) bits: 64 at most, 32 of them on 128 bits, none
-for zero. The time therefore depends on the magnitude of the input.
+The kernel does not run the digit-by-digit loop of [the square root](sqrt.md) on
+128 bits. A radicand of one word is the root of that word, by that loop. A
+larger one is first shifted left by an even count \\( 2k \\) until its high word
+is at least \\( 2^{62} \\); since \\( \lfloor \sqrt{N} \rfloor = \lfloor \lfloor
+\sqrt{4^k N} \rfloor / 2^k \rfloor \\), the root of \\( N \\) is the root of the
+shifted value shifted right by \\( k \\), and \\( \rho = N - q^2 \\) is then
+formed with one multiplication.
+
+**The step.** Let \\( b = 2^h \\) and \\( M = A b^2 + a_1 b + a_0 \\) with \\(
+a_1, a_0 \lt b \\) and \\( A \ge b^2 / 4 \\). Let \\( s' = \lfloor \sqrt{A}
+\rfloor \\), so that \\( s' \ge b / 2 \\), and \\( r' = A - s'^2 \le 2 s' \\).
+Divide: \\( r' b + a_1 = 2 s' q + u \\) with \\( 0 \le u \lt 2 s' \\), and let
+\\( s = s' b + q \\). Then
+
+\\[ M - s^2 = (r' b + a_1 - 2 s' q) b + a_0 - q^2 = u b + a_0 - q^2. \\]
+
+This is below \\( 2 s' b \le 2 s \\), since \\( u b + a_0 \le (2 s' - 1) b + b -
+1 \\): hence \\( M \lt (s + 1)^2 \\). And \\( q \le b \\), since \\( r' b + a_1
+\lt (2 s' + 1) b \\) and \\( 2 s' \ge b \\); so \\( (q - 1)^2 \lt b^2 \le 2 s' b
+\\), which gives \\( q^2 \lt 2 s' b + 2 q - 1 = 2 s - 1 \\) and \\( M - s^2 \ge
+-q^2 \gt -(2 s - 1) \\), hence \\( M \gt (s - 1)^2 \\). The root of \\( M \\) is
+therefore \\( s \\) when \\( u b + a_0 \ge q^2 \\) and \\( s
+
+- 1 \\) otherwise: one division and one comparison, with at most one correction.
+
+The division is taken on the halves, \\( \lfloor (r' b + a_1) / 2 \rfloor = r' b
+/ 2 + \lfloor a_1 / 2 \rfloor \\) by \\( s' \\): the quotient is the same, and
+\\( u \\) is twice the remainder plus the low bit of \\( a_1 \\). The halved
+dividend is below \\( b^2 \\), so it fits one word of \\( 2 h \\) bits.
+
+The step is used twice. With \\( h = 32 \\) (`isqrt_normalized`), \\( A \\) is
+the high word of the shifted radicand and the division is one of 64 bits by a
+divisor in \\( [2^{31}, 2^{32}) \\). The root of \\( A \\) is the step with \\(
+h = 16 \\) (`isqrt_rem_word`), whose division is one of 32 bits, from the root
+of the high half of \\( A \\), by the sixteen steps of the digit-by-digit loop
+on 32 bits (`isqrt_rem_half`). No operation is a division of 128 bits, and none
+runs on the whole width except the shifts, the comparison and the product that
+gives \\( \rho \\). No value of the code exceeds its type: \\( q \le b \\), \\(
+u \lt 2 b \\), and \\( s = b^2 \\) is reached only with \\( q = b \\), when \\(
+u = a_1 \lt b \\) makes the comparison fail and one is taken off. The operations
+whose bound rests on the quotient (the halved dividend, \\( q s' \\), the
+remainder, the square of the root) are written in their wrapping form, since no
+solver follows a bound through a division: that they do not wrap is this
+paragraph, checked by the tests and, on bounded radicands, by the harnesses that
+compare the root with its definition.
+
+The time depends on the input: a radicand of one word costs its loop, of \\(
+\lceil b / 2 \rceil \\) steps for \\( b \\) bits, and a larger one costs sixteen
+steps and two divisions, the 64-bit one being a library routine on a 32-bit
+processor.
 
 **W8 (reciprocal).** The raw integer of \\( 1 / x \\) is \\( \rho(S^2 / a) \\).
 The numerator is a constant of the format, \\( S^2 \le 2^{124} \\) in binary and

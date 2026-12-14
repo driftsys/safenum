@@ -161,9 +161,9 @@ Not proved, tested only:
   the solver. The tests reach every format and both ends of the range.
 - The **value** of a square root, a reciprocal, a hypotenuse or a mixed-format
   product or quotient of the 64-bit types beyond the small operands above, and
-  the absence of panic of the decimal ones on a full 64-bit operand: the root
-  runs up to 64 steps on a 128-bit radicand. The tests check the definition in
-  256 bits, in every format.
+  the absence of panic of the decimal ones on a full 64-bit operand: the root of
+  a 128-bit radicand takes two divisions and a 128-bit product. The tests check
+  the definition in 256 bits, in every format.
 - The definition of each mode at 64 bits. It is proved for 8-bit operands and
   tested for 64-bit ones.
 - The **value** of an exponential for a fractional argument, and of a logarithm
@@ -219,11 +219,11 @@ runs is either covered or recorded with its reason.
 Every line recorded today is of one kind: the fallback of a guard that replaced
 a possible panic.
 
-| Text of the line                                                                                       | What it is                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction                                |
-| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`                                | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail, a division by a root index that is not zero |
-| `}` in `src/filter.rs` and `src/filter64.rs`                                                           | the end of `if let Some(slot)` in the two moving averages: the index is always inside the window                                                    |
+| Text of the line                                                                                       | What it is                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction                                                                       |
+| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`                                | the same for a `match`: a scale outside the table, a logarithm of zero, an arctangent that cannot fail, a division by a root index or by the root of a high half, neither of which is zero |
+| `}` in `src/filter.rs` and `src/filter64.rs`                                                           | the end of `if let Some(slot)` in the two moving averages: the index is always inside the window                                                                                           |
 
 These branches exist so that the compiled code holds no panic
 ([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
