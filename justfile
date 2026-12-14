@@ -123,10 +123,13 @@ coverage:
         | while IFS=: read -r path lines; do
             file="src/$(basename "$path")"
             tests="$(grep -n '^#\[cfg(test)\]' "$file" | head -1 | cut -d: -f1)"
-            for line in ${lines//,/ }; do
-                if [ -z "$tests" ] || [ "$line" -lt "$tests" ]; then
-                    printf '%s | %s\n' "$file" "$(sed -n "${line}p" "$file" | sed -E 's/^ +//; s/ +$//')"
-                fi
+            # An entry is a line or a range of lines, `175-178`.
+            for entry in ${lines//,/ }; do
+                for line in $(seq "${entry%-*}" "${entry#*-}"); do
+                    if [ -z "$tests" ] || [ "$line" -lt "$tests" ]; then
+                        printf '%s | %s\n' "$file" "$(sed -n "${line}p" "$file" | sed -E 's/^ +//; s/ +$//')"
+                    fi
+                done
             done
         done | sort | uniq -c | awk '{ n = $1; $1 = ""; sub(/^ /, ""); print $0 " | " n }'
 

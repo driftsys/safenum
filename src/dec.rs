@@ -157,6 +157,52 @@ impl<const D: u32> Dec32<D> {
         }
     }
 
+    /// The exact product rounded to `D` digits, before the range check.
+    #[inline]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "both factors are i32 values: |a * b| <= 2^62, exact in i64"
+    )]
+    const fn mul_wide(self, rhs: Self, mode: Rounding) -> i64 {
+        let () = Self::SCALE_OK;
+        // |a * b| <= 2^62: exact in i64. The divisor is a constant.
+        div_round_by((self.0 as i64) * (rhs.0 as i64), Self::BY_SCALE, mode)
+    }
+
+    /// Product of two decimals at the same scale, rounded once per `mode`,
+    /// or `None` if it does not fit.
+    ///
+    /// The product is formed exactly on 64 bits and divided by `10^D` once.
+    /// It is [`Self::checked_mul_to`] with the three scales equal.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let price: Dec32<2> = "19.99".parse().unwrap();
+    /// let rate: Dec32<2> = "0.17".parse().unwrap();
+    /// // 3.3983 rounds to 3.40.
+    /// let tax = price.checked_mul(rate, Rounding::NearestTiesEven).unwrap();
+    /// assert_eq!(tax.to_string(), "3.40");
+    /// assert_eq!(Dec32::<2>::MAX.checked_mul(Dec32::MAX, Rounding::Floor), None);
+    /// ```
+    #[inline]
+    pub const fn checked_mul(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        Self::from_wide(self.mul_wide(rhs, mode))
+    }
+
+    /// Product of two decimals at the same scale, rounded once per `mode`
+    /// and clamped to `[MIN, MAX]`.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let big = Dec32::<2>::MAX;
+    /// assert_eq!(big.saturating_mul(big, Rounding::Floor), Dec32::MAX);
+    /// assert_eq!(big.saturating_mul(Dec32::MIN, Rounding::Floor), Dec32::MIN);
+    /// ```
+    #[inline]
+    pub const fn saturating_mul(self, rhs: Self, mode: Rounding) -> Self {
+        Self(sat_i32(self.mul_wide(rhs, mode)))
+    }
+
     /// Quotient by an integer, rounded per `mode`. `None` if `k == 0` or if
     /// the result does not fit (only `MIN / -1`).
     pub const fn checked_div_int(self, k: i32, mode: Rounding) -> Option<Self> {
@@ -1666,6 +1712,72 @@ mod tests {
         );
         assert_eq!(top.checked_to_fx::<10>(Ceil), Some(Fx32::MAX));
         assert_eq!(top.checked_to_fx::<10>(NearestTiesEven), Some(Fx32::MAX));
+    }
+
+    #[test]
+    fn mul_rounds_once_in_each_mode() {
+        // 0.25 * 0.50 = 0.125 and 0.75 * 0.50 = 0.375: ties at two digits.
+        let mul = |a: i32, b: i32, mode| d2(a).checked_mul(d2(b), mode).map(Dec32::raw);
+        let cases = [
+            (Floor, 12, -13, 37),
+            (Ceil, 13, -12, 38),
+            (Trunc, 12, -12, 37),
+            (NearestTiesAway, 13, -13, 38),
+            (NearestTiesEven, 12, -12, 38),
+            (NearestTiesUp, 13, -12, 38),
+        ];
+        for (mode, pos, neg, odd) in cases {
+            assert_eq!(mul(25, 50, mode), Some(pos), "{mode:?}");
+            assert_eq!(mul(-25, 50, mode), Some(neg), "{mode:?}");
+            assert_eq!(mul(25, -50, mode), Some(neg), "{mode:?}");
+            assert_eq!(mul(75, 50, mode), Some(odd), "{mode:?}");
+            // An exact product ignores the mode; one is the neutral element.
+            assert_eq!(mul(1999, 300, mode), Some(5997));
+            assert_eq!(D2::MAX.checked_mul(D2::ONE, mode), Some(D2::MAX));
+            assert_eq!(D2::MIN.checked_mul(D2::ONE, mode), Some(D2::MIN));
+            assert_eq!(mul(1999, 0, mode), Some(0));
+            // The same value as the product into a named format.
+            assert_eq!(
+                d2(1999).checked_mul(d2(17), mode),
+                d2(1999).checked_mul_to::<2, 2>(d2(17), mode)
+            );
+        }
+        // No intermediate rounding at another scale: 19.99 * 0.17 = 3.3983.
+        assert_eq!(mul(1999, 17, NearestTiesEven), Some(340));
+        assert_eq!(mul(1999, 17, Floor), Some(339));
+    }
+
+    #[test]
+    fn mul_range() {
+        for mode in MODES {
+            // 2^30 * 2.00 is one step above MAX; its opposite is MIN.
+            let (big, two) = (d2(1 << 30), d2(200));
+            assert_eq!(big.checked_mul(two, mode), None);
+            assert_eq!(big.saturating_mul(two, mode), D2::MAX);
+            assert_eq!(d2(-(1 << 30)).checked_mul(two, mode), Some(D2::MIN));
+            assert_eq!(d2(-(1 << 30)).saturating_mul(two, mode), D2::MIN);
+            assert_eq!(D2::MIN.checked_mul(d2(-100), mode), None);
+            assert_eq!(D2::MIN.saturating_mul(d2(-100), mode), D2::MAX);
+            assert_eq!(D2::MAX.saturating_mul(D2::MIN, mode), D2::MIN);
+            assert_eq!(D2::MIN.saturating_mul(D2::MIN, mode), D2::MAX);
+            // In range, the clamped form is the checked one.
+            assert_eq!(
+                Some(d2(25).saturating_mul(d2(-50), mode)),
+                d2(25).checked_mul(d2(-50), mode)
+            );
+        }
+        // MAX * 1.01 is beyond the range.
+        assert_eq!(D2::MAX.checked_mul(d2(101), Floor), None);
+        // 8589934.59 * 2.50 is MAX plus half a step: the mode decides
+        // whether the product fits.
+        let (a, b) = (d2(858_993_459), d2(250));
+        for mode in [Floor, Trunc] {
+            assert_eq!(a.checked_mul(b, mode), Some(D2::MAX));
+        }
+        for mode in [Ceil, NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(a.checked_mul(b, mode), None);
+            assert_eq!(a.saturating_mul(b, mode), D2::MAX);
+        }
     }
 
     #[test]
