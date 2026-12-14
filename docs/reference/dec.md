@@ -15,6 +15,8 @@ derived form was `Dec32(1234)`.)
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `from_raw`, `raw`                       | the raw integer, unchanged                                                                                                                         | never                                                                                                              |
 | `checked_from_int(int)`                 | the decimal equal to `int`                                                                                                                         | `None` if `int * 10^D` does not fit in `i32`                                                                       |
+| `checked_sum(&xs)`                      | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                                                                         | `None` if the total does not fit; never for a partial sum                                                          |
+| `checked_dot(&xs, &ys, mode)`           | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / 10^D, mode))`: one rounding, of the exact total                                                 | `None` if the lengths differ or the rounded total does not fit                                                     |
 | `checked_add`, `checked_sub`            | exact sum or difference                                                                                                                            | `None` if it does not fit in `i32`                                                                                 |
 | `saturating_add`, `saturating_sub`      | exact, clamped to `[MIN, MAX]`                                                                                                                     | clamps                                                                                                             |
 | `checked_neg`, `checked_abs`            | exact                                                                                                                                              | `None` for `Dec32::MIN`                                                                                            |
@@ -87,6 +89,14 @@ more digits are exact: there is no rounding inside them.
 - **`checked_rescale`** to fewer digits computes
   `round(raw / 10^(D - D2), mode)` and always fits. To more digits it multiplies
   by `10^(D2 - D)` and ignores `mode`.
+- **`checked_sum`** and **`checked_dot`** work on the exact total. The sum of
+  the products is accumulated with all its digits and rounded once, so the error
+  of a dot product is that of one product whatever the number of terms: less
+  than one step in the directed modes, at most half a step in the nearest ones.
+  A sum of `n` calls of `checked_mul` can be off by `n` times that. The total is
+  held in 128 bits, which no slice can fill, so a slice of any length is
+  accepted and only the final value is tested against the range: a partial sum
+  beyond the range is not refused, unlike a chain of `checked_add`.
 - **`checked_div_euclid`** and **`checked_rem_euclid`** are the Euclidean
   division of the integer types: `a = q * b + r` with `0 <= r < |b|`, whatever
   the signs. Both are exact and take no mode. The quotient is a count of whole
@@ -236,16 +246,17 @@ more digits are exact: there is no rounding inside them.
 
 - Harnesses `dec_add_sub_total`, `dec2_round_to_int_bounded`,
   `dec32_fract_exact`, `dec32_euclid_range`, `dec32_euclid_identity`,
-  `dec2_mul_add_value`, `dec2_from_int_exact`, `dec2_mul_int_exact`,
-  `dec2_div_int_total`, `dec_rescale_2_4`, `dec2_mul_to_bound` and
-  `dec2_mul_bound` (error bound per mode; the second also the clamped form),
-  `dec_mul_to_0_0_2_exact`, `dec_div_to_total` (no panic on either scaling path,
-  `None` on a zero divisor; the value of the quotient is established by the
-  tests), `dec2_parse_total` (no panic on any text of up to four bytes),
-  `display_field_total` (the fill, the zeros and the number make the width
-  exactly, for every length, width, zero flag and alignment) and
-  `decimal_len_total` (the number of digits of every `u64`, counted by the
-  function of `src/buffer.rs` that the byte buffer uses too).
+  `dec2_mul_add_value`, `dec2_dot_value` (the dot product of two pairs, every
+  `i32`), `dec2_from_int_exact`, `dec2_mul_int_exact`, `dec2_div_int_total`,
+  `dec_rescale_2_4`, `dec2_mul_to_bound` and `dec2_mul_bound` (error bound per
+  mode; the second also the clamped form), `dec_mul_to_0_0_2_exact`,
+  `dec_div_to_total` (no panic on either scaling path, `None` on a zero divisor;
+  the value of the quotient is established by the tests), `dec2_parse_total` (no
+  panic on any text of up to four bytes), `display_field_total` (the fill, the
+  zeros and the number make the width exactly, for every length, width, zero
+  flag and alignment) and `decimal_len_total` (the number of digits of every
+  `u64`, counted by the function of `src/buffer.rs` that the byte buffer uses
+  too).
 - Unit tests in `src/dec.rs` (known values, every edge of the `i32` range;
   `div_to_rounds_once` and `div_to_range` for the quotient) and, for the text,
   in `src/text.rs` (`display`, `parse_accepts`, `parse_rejects`,

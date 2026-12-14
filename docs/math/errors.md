@@ -47,6 +47,26 @@ Three practical consequences:
 is a whole number of steps, so adding it before the rounding costs nothing. What
 changes is where the mode applies (to the sum) and that only the sum has to fit.
 
+### One rounding in place of n
+
+A sum of products computed term by term, \\( \sum_i \operatorname{round}(x_i
+y_i) \\), carries one \\( \delta \\) per term: up to \\( n \\) steps in a
+directed mode and \\( n / 2 \\) in a nearest one. `checked_dot` forms each \\(
+x_i y_i \\) with all its digits, which is an integer at twice the scale, adds
+these integers exactly, and rounds the total once:
+
+\\[ \operatorname{round}\Bigl(\sum_i x_i y_i\Bigr) = \sum_i x_i y_i + \delta.
+\\]
+
+Nothing is lost before the rounding because nothing is rounded before it, so the
+error is one \\( \delta \\) whatever \\( n \\). On the 32-bit types the total is
+held in 128 bits, which no slice can fill: a product is at most \\( 2^{62} \\)
+and a slice holds fewer than \\( 2^{61} \\) values. On the 64-bit types a
+product reaches \\( 2^{126} \\), so the accumulator keeps the total modulo \\(
+2^{128} \\) and counts how often it went round: the total is in range exactly
+when that count is back to zero. Either way no bound on the length is needed.
+`checked_sum` adds the values themselves, which are not rounded at all.
+
 A bound for a whole computation is obtained by applying the table from the
 inputs to the output, with the worst-case magnitudes of the quantities involved.
 
@@ -115,6 +135,9 @@ resolved by the mode you chose.
 
 ## Rules of thumb
 
+- For a sum of products (a weighted sum, a filter tap line, a polynomial in
+  Horner form unrolled), use `checked_dot`: one rounding in place of one per
+  term.
 - Keep decimal quantities in `Dec32` as long as the operations are sums,
   comparisons, integer factors and decimal products. They are exact or rounded
   once.

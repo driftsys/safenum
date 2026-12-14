@@ -299,6 +299,98 @@ macro_rules! conversions {
     };
 }
 
+/// The exact sum of the products `xs[i] * ys[i]`, or `None` if it leaves an
+/// i128. It adds the high and the low halves of the products apart, so no
+/// partial sum can overflow: a different route from the library's count of
+/// wraps.
+fn exact_dot(xs: &[i128], ys: &[i128]) -> Option<i128> {
+    const MASK: i128 = (1 << 64) - 1;
+    let (mut high, mut low) = (0i128, 0i128);
+    for (&x, &y) in xs.iter().zip(ys) {
+        let p = x * y;
+        high += p >> 64;
+        low += p & MASK;
+    }
+    high += low >> 64;
+    low &= MASK;
+    // The sum is high * 2^64 + low with low below 2^64: it fits an i128
+    // exactly when high fits an i64.
+    i64::try_from(high).ok().map(|h| ((h as i128) << 64) | low)
+}
+
+// Sum and dot product: the exact total in 128 bits (or beyond, refused),
+// rounded once by the reference.
+macro_rules! sum_dot {
+    ($name:ident, $ty:ty, $raw:ident, $round:ident, $fit:ident) => {
+        mod $name {
+            use super::*;
+            const ONE: i128 = <$ty>::ONE.raw() as i128;
+
+            fn values(raws: &[i128]) -> Vec<$ty> {
+                raws.iter().map(|&r| <$ty>::from_raw(r as _)).collect()
+            }
+
+            // Whole range, values near one unit, and small ones: totals in
+            // range, beyond it, and partial sums that leave and come back.
+            fn term() -> impl Strategy<Value = i128> {
+                prop_oneof![
+                    $raw().prop_map(|r| r as i128),
+                    (-3i128..=3).prop_map(|d| ONE + d),
+                    (-3i128..=3).prop_map(|d| -ONE + d),
+                    -1000i128..1000,
+                ]
+            }
+
+            proptest! {
+                #[test]
+                fn sum(raws in proptest::collection::vec(term(), 0..9)) {
+                    let want = raws.iter().sum::<i128>();
+                    let got = <$ty>::checked_sum(&values(&raws));
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), $fit(want));
+                }
+
+                #[test]
+                fn dot(pairs in proptest::collection::vec((term(), term()), 0..9), m in mode()) {
+                    let (xs, ys): (Vec<i128>, Vec<i128>) = pairs.into_iter().unzip();
+                    let want = exact_dot(&xs, &ys).and_then(|total| $fit($round(total, ONE, m)));
+                    let got = <$ty>::checked_dot(&values(&xs), &values(&ys), m);
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), want);
+                    // The order of the terms and of the factors does not matter.
+                    let (rx, ry): (Vec<i128>, Vec<i128>) = (ys.iter().rev().copied().collect(), xs.iter().rev().copied().collect());
+                    prop_assert_eq!(<$ty>::checked_dot(&values(&rx), &values(&ry), m), got);
+                }
+
+                #[test]
+                fn lengths_must_agree(xs in proptest::collection::vec(term(), 0..5), ys in proptest::collection::vec(term(), 0..5), m in mode()) {
+                    if xs.len() != ys.len() {
+                        prop_assert_eq!(<$ty>::checked_dot(&values(&xs), &values(&ys), m), None);
+                    }
+                }
+
+                // Against ones, the dot product is the sum: nothing to round.
+                #[test]
+                fn dot_with_ones_is_the_sum(raws in proptest::collection::vec(term(), 0..9), m in mode()) {
+                    let xs = values(&raws);
+                    let ones = vec![<$ty>::ONE; xs.len()];
+                    prop_assert_eq!(<$ty>::checked_dot(&xs, &ones, m), <$ty>::checked_sum(&xs));
+                }
+            }
+        }
+    };
+}
+sum_dot!(sum_dot_dec0, Dec32<0>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec2, Dec32<2>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec9, Dec32<9>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx0, Fx32<0>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx24, Fx32<24>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_fx30, Fx32<30>, raw, exact_round_wide, fit32);
+sum_dot!(sum_dot_dec64_0, Dec64<0>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_dec64_4, Dec64<4>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_dec64_18, Dec64<18>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_0, Fx64<0>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_40, Fx64<40>, raw64, exact_round_wide, fit64);
+sum_dot!(sum_dot_fx64_62, Fx64<62>, raw64, exact_round_wide, fit64);
+
 /// `Some(w)` for a `w` inside an i32.
 fn fit32(w: i128) -> Option<i128> {
     (w == sat(w)).then_some(w)
@@ -4112,3 +4204,30 @@ macro_rules! text_bytes_wide {
 }
 text_bytes_wide!(text_bytes_wide_10, 10u32);
 text_bytes_wide!(text_bytes_wide_18, 18u32);
+
+/// The corners that random operands do not draw: the remainder of `MIN` by
+/// the value of raw `-1` is zero although the quotient does not fit, and a
+/// dot product on 64 bits whose exact total passes 128 bits is refused.
+#[test]
+fn euclid_and_dot_corners() {
+    macro_rules! min_by_minus_one {
+        ($($ty:ty),*) => {$(
+            let minus = <$ty>::from_raw(-1);
+            assert_eq!(<$ty>::MIN.checked_rem_euclid(minus), Some(<$ty>::ZERO));
+            assert_eq!(<$ty>::MIN.checked_div_euclid(minus), None);
+            assert_eq!(<$ty>::ONE.checked_rem_euclid(<$ty>::ZERO), None);
+            assert_eq!(<$ty>::ONE.checked_div_euclid(<$ty>::ZERO), None);
+        )*};
+    }
+    min_by_minus_one!(Dec32<2>, Fx32<24>, Dec64<4>, Fx64<40>);
+
+    let (d, f) = ([Dec64::<4>::MIN; 4], [Fx64::<40>::MIN; 4]);
+    assert_eq!(Dec64::checked_dot(&d, &d, Rounding::Floor), None);
+    assert_eq!(Fx64::checked_dot(&f, &f, Rounding::Floor), None);
+    // Two products of 2^126 fit 128 bits; the total is still far outside.
+    assert_eq!(Fx64::checked_dot(&f[..2], &f[..2], Rounding::Floor), None);
+    // On 32 bits the total always fits 128 bits; at scale one it can pass 64.
+    let (d, f) = ([Dec32::<0>::MIN; 4], [Fx32::<0>::MIN; 4]);
+    assert_eq!(Dec32::checked_dot(&d, &d, Rounding::Floor), None);
+    assert_eq!(Fx32::checked_dot(&f, &f, Rounding::Floor), None);
+}
