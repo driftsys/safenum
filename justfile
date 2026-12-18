@@ -230,6 +230,12 @@ insn-count-check:
     fi
     echo "insn-count-check: the counts match the recorded table."
 
+# The numbers of src/consts.rs, computed again: checks/consts/gen.py derives
+# each constant with 250 digits and compares the stored bits and the 37-digit
+# reference of the unit tests with what it finds (needs python3 and mpmath).
+consts-check:
+    python3 checks/consts/gen.py --check
+
 # The fuzz targets of checks/fuzz, one per operation family.
 fuzz_targets := "convert arith functions wide text"
 
