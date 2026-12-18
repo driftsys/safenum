@@ -60,13 +60,13 @@ instruction pays more for every division.
 | One multiplication, a shift               | binary product, rescaling, binary to decimal, interpolation, the 64-bit binary product                                         | 10 to 60                |
 | A hardware 32-bit division                | division by an integer, the reading of a moving average                                                                        | 20 to 40                |
 | Two 64-bit multiplications                | decimal product, decimal to binary                                                                                             | 60 to 70                |
-| A product by a 94-bit constant            | degrees and radians                                                                                                            | 55 to 65                |
+| A product by a 94-bit constant            | degrees and radians                                                                                                            | 20 to 35                |
 | A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250              |
 | A loop of up to 32 steps                  | square root, hypotenuse (one step per bit of the root)                                                                         | 300 to 330, 450 at most |
 | Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 300 to 800              |
 | Wide products and divisions               | arctangent (four software divisions), powers                                                                                   | 1,300 to 3,100          |
 | Four 64-bit multiplications               | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280              |
-| A product by a 198-bit constant           | the degrees and radians of the 64-bit types                                                                                    | 125 to 150              |
+| A product by a 134-bit constant           | the degrees and radians of the 64-bit types                                                                                    | 55 to 80                |
 | A reciprocal, then the same               | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400              |
 | Sums and shifts on 128 bits               | the 64-bit signal decoding, low-pass filter and integrator                                                                     | 30 to 45                |
 | A reciprocal, then a division of 128 bits | the 64-bit signal encoding; the reading of the 64-bit moving average                                                           | 90 to 320               |

@@ -104,7 +104,7 @@ On both types, with `S` the scale of the format and angles in radians:
 
 - **The degrees and the radians** are correctly rounded, as on 32 bits: the
   exact product of the raw integer by `180 / pi` or `pi / 180`, rounded once.
-  The factor is held on 192 fraction bits, which leaves its error `2^64` times
+  The factor is held on 128 fraction bits, which leaves its error five times
   below the distance from any product to a rounding boundary.
   [Degrees and radians](../math/angles.md) gives the distances.
 

@@ -13,8 +13,8 @@ independent one of the tests, at every scale (`D <= 18`, `F <= 62`), and
 compares each with the correctly rounded value.
 
 For src/angle.rs it derives the two factors, `180 / pi` and `pi / 180`, as
-`round(c * 2^88)` and `round(c * 2^192)`, and checks that the error of each is
-far below the distance from any product to a rounding boundary, which it finds
+`round(c * 2^88)` and `round(c * 2^128)`, and checks that the error of each is
+well below the distance from any product to a rounding boundary, which it finds
 from the continued fraction of the factor.
 
     python3 checks/consts/gen.py          print the table
@@ -170,31 +170,32 @@ def closest_boundary(c, bound):
 
 def compute_angles():
     """Each factor as (name, hi, lo, words, notes): `round(c * 2^88)` in two
-    words, `round(c * 2^192)` in four, and the margins that make the rounded
+    words, `round(c * 2^128)` in three, and the margins that make the rounded
     product the correctly rounded one."""
     rows = []
     for name, c in ANGLES:
         notes = []
         factors = []
-        for shift, bound, label in ((88, 1 << 31, "32 bits"), (192, 1 << 63, "64 bits")):
-            k = nearest(c * mpf(2) ** shift)
-            # The product by the factor is off by at most bound / 2^(shift + 1).
-            error = mpf(bound) / mpf(2) ** (shift + 1)
+        for shift, bound, label in ((88, 1 << 31, "32 bits"), (128, 1 << 63, "64 bits")):
+            exact = c * mpf(2) ** shift
+            k = nearest(exact)
+            # The product by the factor is off by at most this, at `bound`.
+            error = abs(k - exact) * bound / mpf(2) ** shift
             distance, raw = closest_boundary(c, bound)
-            assert error * 2**20 < distance, (name, label)
+            assert 4 * error < distance, (name, label)
             notes.append(f"{name} on {label}: closest to a boundary at raw = {raw}, "
-                         f"2^{float(log(distance, 2)):.1f} of a step away; the factor "
-                         f"moves the product by at most 2^{float(log(error, 2)):.0f}")
+                         f"2^{float(log(distance, 2)):.2f} of a step away; the factor "
+                         f"moves a product by at most 2^{float(log(error, 2)):.2f}")
             factors.append(k)
-        k88, k192 = factors
-        assert k88 >> 64 < 1 << 30 and k192 >> 192 < 1 << 6, name
-        words = [(k192 >> (64 * i)) & MASK for i in range(3)] + [k192 >> 192]
+        k88, k128 = factors
+        assert k88 >> 64 < 1 << 30 and k128 >> 128 < 1 << 6, name
+        words = [k128 & MASK, (k128 >> 64) & MASK, k128 >> 128]
         rows.append((name, k88 >> 64, k88 & MASK, words, notes))
     return rows
 
 
 def read_angles(path):
-    """What src/angle.rs holds: {name: [hi, lo]} and {name_WIDE: [w0..w3]}."""
+    """What src/angle.rs holds: {name: [hi, lo]} and {name_WIDE: [w0, w1, w2]}."""
     text = path.read_text(encoding="utf-8")
     return {
         m[1]: [int(w, 16) for w in re.findall(r"0x[0-9a-f]+|\b0\b", m[2])]

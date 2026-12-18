@@ -34,7 +34,7 @@ midpoint (`docs/math/functions.md`).
 | `checked_powi`                     | exact where small, else faithful | 637 (2530)       | not measured     |
 | `checked_pow`                      | faithful                         | 1809 (2843)      | 1855 (2890)      |
 | `checked_atan2`                    | faithful                         | 1332 (1818)      | 1348 (1829)      |
-| `checked_to_degrees`, `to_radians` | rounded once                     | 53 (55), 61 (63) | 53 (55), 61 (63) |
+| `checked_to_degrees`, `to_radians` | rounded once                     | 31 (34), 21 (23) | 31 (34), 21 (23) |
 
 `checked_mul` and `saturating_mul` keep the format of the operands, on the four
 types. Name the output with `checked_mul_to` when the formats differ.
@@ -43,15 +43,15 @@ types. Name the output with `checked_mul_to` when the formats differ.
 
 No mathematical function. `Fx64<32>` and `Dec64<4>` were measured.
 
-| Operation                          | Guarantee             | `Fx64`               | `Dec64`              |
-| ---------------------------------- | --------------------- | -------------------- | -------------------- |
-| `checked_add`, `checked_sub`       | exact                 | 11 (11)              | 11 (11)              |
-| `checked_mul`                      | rounded once          | 62 (67)              | 183 (186)            |
-| `checked_div`                      | rounded once          | 356 (368)            | 372 (383)            |
-| `checked_div_int`                  | rounded once          | not measured         | 130 (309)            |
-| `checked_rescale`                  | rounded once or exact | not measured         | 65 (66)              |
-| to the other base                  | rounded once          | 33 (38)              | 160 (162)            |
-| `checked_to_degrees`, `to_radians` | rounded once          | 126 (130), 142 (146) | 126 (130), 142 (146) |
+| Operation                          | Guarantee             | `Fx64`           | `Dec64`          |
+| ---------------------------------- | --------------------- | ---------------- | ---------------- |
+| `checked_add`, `checked_sub`       | exact                 | 11 (11)          | 11 (11)          |
+| `checked_mul`                      | rounded once          | 62 (67)          | 183 (186)        |
+| `checked_div`                      | rounded once          | 356 (368)        | 372 (383)        |
+| `checked_div_int`                  | rounded once          | not measured     | 130 (309)        |
+| `checked_rescale`                  | rounded once or exact | not measured     | 65 (66)          |
+| to the other base                  | rounded once          | 33 (38)          | 160 (162)        |
+| `checked_to_degrees`, `to_radians` | rounded once          | 75 (78), 55 (55) | 75 (78), 55 (55) |
 
 ## Signals and filters
 

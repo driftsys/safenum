@@ -6,7 +6,8 @@
 //! factor is irrational, so the exact product never falls on a rounding
 //! boundary, and `s` is large enough for the error of `K` to stay below
 //! the distance from the exact product to the nearest boundary, for every
-//! raw value: the result is the correctly rounded one. See
+//! raw value: the computed product lies between the same two boundaries
+//! as the exact one, and the result is the correctly rounded one. See
 //! `docs/math/angles.md` for the distances.
 //!
 //! The numbers below come from `checks/consts/gen.py`; `just consts-check`
@@ -24,14 +25,13 @@ struct Factor {
     lo: u64,
 }
 
-/// A factor `c` as `round(c * 2^192)`, in four words from the lowest,
-/// with `w3 < 2^6`.
+/// A factor `c` as `round(c * 2^128)`, in three words from the lowest,
+/// with `w2 < 2^6`.
 #[derive(Clone, Copy)]
 struct WideFactor {
     w0: u64,
     w1: u64,
     w2: u64,
-    w3: u64,
 }
 
 /// `180 / pi * 2^88`, rounded.
@@ -44,47 +44,30 @@ const RADIANS: Factor = Factor {
     hi: 0x477d1,
     lo: 0xa894a74e45707630,
 };
-/// `180 / pi * 2^192`, rounded.
+/// `180 / pi * 2^128`, rounded.
 const DEGREES_WIDE: WideFactor = WideFactor {
-    w0: 0x20a897df2fc0b733,
-    w1: 0xa5d4dfd03495f5cd,
-    w2: 0x4bb834c783ef70c2,
-    w3: 0x39,
+    w0: 0xa5d4dfd03495f5cd,
+    w1: 0x4bb834c783ef70c2,
+    w2: 0x39,
 };
-/// `pi / 180 * 2^192`, rounded.
+/// `pi / 180 * 2^128`, rounded.
 const RADIANS_WIDE: WideFactor = WideFactor {
-    w0: 0xc805bd77a80daf36,
-    w1: 0x70762fb374a42e26,
-    w2: 0x0477d1a894a74e45,
-    w3: 0,
+    w0: 0x70762fb374a42e27,
+    w1: 0x0477d1a894a74e45,
+    w2: 0,
 };
 
-const LOW64: u128 = (1 << 64) - 1;
-
-/// Does a magnitude with the fraction given by `half` (its first bit) and
-/// `rest` (whether a bit below is set) take the next integer? `negative`
-/// is the sign of the value and `odd` the parity of its integer part.
-const fn rounds_away(mode: Rounding, negative: bool, half: bool, rest: bool, odd: bool) -> bool {
-    if !half && !rest {
-        return false;
-    }
+/// Does the magnitude of a non-zero product take the next integer? The
+/// product is never an integer nor the middle of two, and neither is the
+/// computed one, which lies between the same two boundaries: a directed
+/// mode goes by the sign alone, and a nearest mode by `half`, the first
+/// bit of the fraction. No tie rule is needed.
+const fn rounds_away(mode: Rounding, negative: bool, half: bool) -> bool {
     match mode {
         Rounding::Floor => negative,
         Rounding::Ceil => !negative,
         Rounding::Trunc => false,
-        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
-            if !half {
-                false
-            } else if rest {
-                true
-            } else {
-                match mode {
-                    Rounding::NearestTiesAway => true,
-                    Rounding::NearestTiesEven => odd,
-                    _ => !negative,
-                }
-            }
-        }
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => half,
     }
 }
 
@@ -94,39 +77,39 @@ const fn rounds_away(mode: Rounding, negative: bool, half: bool, rest: bool, odd
     reason = "mag <= 2^31 and hi < 2^30: the product is below 2^61, and the high word of mag * lo is below 2^31; q < 2^38, so q + 1 fits and has an opposite"
 )]
 const fn scale(raw: i32, k: Factor, mode: Rounding) -> i64 {
+    if raw == 0 {
+        return 0;
+    }
     let mag = raw.unsigned_abs() as u64;
-    // mag * K = mid * 2^64 + low.lo.
-    let low = U128::mul(mag, k.lo);
-    let mid = mag * k.hi + low.hi;
+    // mag * K = mid * 2^64 + (the low word of mag * k.lo).
+    let mid = mag * k.hi + U128::mul(mag, k.lo).hi;
     // The point is at bit 88, which is bit 24 of mid.
     let q = mid >> 24;
     let half = mid & (1 << 23) != 0;
-    let rest = mid & ((1 << 23) - 1) != 0 || low.lo != 0;
-    let away = rounds_away(mode, raw < 0, half, rest, q & 1 != 0);
-    let out = (q + away as u64).cast_signed();
-    if raw < 0 { -out } else { out }
+    let out = (q + rounds_away(mode, raw.is_negative(), half) as u64).cast_signed();
+    if raw.is_negative() { -out } else { out }
 }
 
-/// `raw * K / 2^192` rounded per `mode`, in magnitude below `2^70`.
+/// `raw * K / 2^128` rounded per `mode`, in magnitude below `2^70`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "mag <= 2^63 and each word is below 2^64: a product is at most 2^127 - 2^63, and the carry added to it is below 2^64; w3 < 2^6 keeps q below 2^70, so q + 1 fits and has an opposite"
+    reason = "mag <= 2^63 and each word is below 2^64: a product is at most 2^127 - 2^63, and the carry added to it is below 2^64; w2 < 2^6 keeps q below 2^70, so q + 1 fits and has an opposite"
 )]
 const fn scale_wide(raw: i64, k: WideFactor, mode: Rounding) -> i128 {
+    if raw == 0 {
+        return 0;
+    }
     let mag = raw.unsigned_abs() as u128;
-    // One product per word, each taking the carry of the one below: t0,
-    // t1 and t2 leave their low word to the fraction, and the last one is
-    // the integer part.
+    // One product per word, each taking the carry of the one below: the
+    // low word of t1 is the top of the fraction, and the last sum is the
+    // integer part.
     let t0 = mag * (k.w0 as u128);
     let t1 = mag * (k.w1 as u128) + (t0 >> 64);
-    let t2 = mag * (k.w2 as u128) + (t1 >> 64);
-    let q = mag * (k.w3 as u128) + (t2 >> 64);
-    // The point is at bit 192: the fraction is the low words of t2, t1, t0.
-    let half = t2 & (1 << 63) != 0;
-    let rest = t2 & ((1 << 63) - 1) != 0 || t1 & LOW64 != 0 || t0 & LOW64 != 0;
-    let away = rounds_away(mode, raw < 0, half, rest, q & 1 != 0);
-    let out = (q + away as u128).cast_signed();
-    if raw < 0 { -out } else { out }
+    let q = mag * (k.w2 as u128) + (t1 >> 64);
+    // The point is at bit 128: the first fraction bit is bit 63 of t1.
+    let half = t1 & (1 << 63) != 0;
+    let out = (q + rounds_away(mode, raw.is_negative(), half) as u128).cast_signed();
+    if raw.is_negative() { -out } else { out }
 }
 
 /// `raw * 180 / pi`, correctly rounded per `mode`.
@@ -191,50 +174,19 @@ mod tests {
 
     #[test]
     fn rounds_away_table() {
-        // (negative, half, rest, odd), then one column per mode.
+        // (negative, half), then one column per mode.
         let table = [
-            ((false, false, false, false), [false; 6]),
-            ((true, false, false, true), [false; 6]),
-            (
-                (false, false, true, false),
-                [false, true, false, false, false, false],
-            ),
-            (
-                (true, false, true, false),
-                [true, false, false, false, false, false],
-            ),
-            (
-                (false, true, true, false),
-                [false, true, false, true, true, true],
-            ),
-            (
-                (true, true, true, false),
-                [true, false, false, true, true, true],
-            ),
-            // Ties: away, to even, up.
-            (
-                (false, true, false, false),
-                [false, true, false, true, false, true],
-            ),
-            (
-                (false, true, false, true),
-                [false, true, false, true, true, true],
-            ),
-            (
-                (true, true, false, false),
-                [true, false, false, true, false, false],
-            ),
-            (
-                (true, true, false, true),
-                [true, false, false, true, true, false],
-            ),
+            ((false, false), [false, true, false, false, false, false]),
+            ((false, true), [false, true, false, true, true, true]),
+            ((true, false), [true, false, false, false, false, false]),
+            ((true, true), [true, false, false, true, true, true]),
         ];
-        for ((negative, half, rest, odd), want) in table {
+        for ((negative, half), want) in table {
             for (mode, w) in MODES.into_iter().zip(want) {
                 assert_eq!(
-                    rounds_away(mode, negative, half, rest, odd),
+                    rounds_away(mode, negative, half),
                     w,
-                    "{mode:?} {negative} {half} {rest} {odd}"
+                    "{mode:?} {negative} {half}"
                 );
             }
         }
@@ -249,10 +201,10 @@ mod tests {
             assert!(k.hi < 1 << 30);
         }
         for (k, c) in [(DEGREES_WIDE, &to_degrees), (RADIANS_WIDE, &to_radians)] {
-            let exact = c.add(&Big::from_u64(1).shl(FRAC - 193)).shr(FRAC - 192);
-            let words = Big(std::vec![k.w0, k.w1, k.w2]).add(&Big::from_u64(k.w3).shl(192));
+            let exact = c.add(&Big::from_u64(1).shl(FRAC - 129)).shr(FRAC - 128);
+            let words = Big(std::vec![k.w0, k.w1]).add(&Big::from_u64(k.w2).shl(128));
             assert_eq!(words, exact);
-            assert!(k.w3 < 1 << 6);
+            assert!(k.w2 < 1 << 6);
         }
     }
 
