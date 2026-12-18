@@ -16,7 +16,7 @@ fx32_exp2                  10      353      392
 fx32_ln                    10      540      625
 fx32_log2                   8      510      619
 fx32_powi                  10      668     2729
-fx32_pow                    8     1921     3045
+fx32_pow                    8     1765     2842
 fx32_sin                    8      613      795
 fx32_cos                    8      549      801
 fx32_atan2                 10     1332     1818
@@ -37,7 +37,7 @@ dec32_sqrt                 11      295      369
 dec32_recip                 4       15       24
 dec32_exp                  10      312      514
 dec32_ln                   10      549      635
-dec32_pow                   8     1976     3102
+dec32_pow                   8     1819     2900
 dec32_sin                   8      614      807
 dec32_atan2                 8     1348     1829
 fx64_midpoint              10       18       18
@@ -58,7 +58,7 @@ fx64_ln                    13      691      719
 fx64_log2                  13      672      704
 fx64_log10                 11      685      715
 fx64_powi                  13     1194     1864
-fx64_pow                   10     1773     1880
+fx64_pow                   10     1757     1865
 dec64_mul                  11      180      184
 dec64_mul_add              10      197      201
 dec64_div                  10      371      383
@@ -78,7 +78,7 @@ dec64_log2                 12      729      750
 dec64_ln                   12      694      716
 dec64_log10                10      703      731
 dec64_powi                 12      714     2111
-dec64_pow                   8     1514     4288
+dec64_pow                   8     1445     1973
 signal_decode               0        5        9
 signal_encode               4       67      104
 low_pass_update             9       12       14
