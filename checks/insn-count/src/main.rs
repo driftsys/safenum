@@ -122,6 +122,11 @@ fn positive(a: i32) -> i32 {
     (a & i32::MAX) | 1
 }
 
+/// An integer exponent in `-64..=63`.
+fn large(b: i32) -> i32 {
+    b >> 25
+}
+
 operations! {
     // The cost of the loop and of the marks alone, to subtract.
     baseline: |a, b| (a, b);
@@ -147,7 +152,13 @@ operations! {
     fx32_ln: |a, b| (F::from_raw(positive(a)).checked_ln(MODE), b);
     fx32_log2: |a, b| (F::from_raw(positive(a)).checked_log2(MODE), b);
     fx32_powi: |a, b| F::from_raw(small(a)).checked_powi(b & 7, MODE);
+    fx32_powi_large: |a, b| F::from_raw(small(a)).checked_powi(large(b), MODE);
     fx32_pow: |a, b| F::from_raw(positive(small(a))).checked_pow(F::from_raw(small(b)), MODE);
+    // The exponents 1/2 and 3/4, which look for an exact root before the
+    // general method, and the nearest value to 1/10, which does not.
+    fx32_pow_half: |a, b| (F::from_raw(positive(small(a))).checked_pow(F::from_raw(1 << 15), MODE), b);
+    fx32_pow_3_4: |a, b| (F::from_raw(positive(small(a))).checked_pow(F::from_raw(3 << 14), MODE), b);
+    fx32_pow_tenth: |a, b| (F::from_raw(positive(small(a))).checked_pow(F::from_raw(6554), MODE), b);
     fx32_sin: |a, b| (F::from_raw(a).sin(MODE), b);
     fx32_cos: |a, b| (F::from_raw(a).cos(MODE), b);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
@@ -172,7 +183,14 @@ operations! {
     dec32_recip: |a, b| (D::from_raw(a).checked_recip(MODE), b);
     dec32_exp: |a, b| (D::from_raw(small(a)).checked_exp(MODE), b);
     dec32_ln: |a, b| (D::from_raw(positive(a)).checked_ln(MODE), b);
+    dec32_powi: |a, b| D::from_raw(small(a)).checked_powi(b & 7, MODE);
+    dec32_powi_large: |a, b| D::from_raw(small(a)).checked_powi(large(b), MODE);
     dec32_pow: |a, b| D::from_raw(positive(small(a))).checked_pow(D::from_raw(small(b)), MODE);
+    // The exponents 1/2, 3/4, 1/5 and 1/10: each looks for an exact root.
+    dec32_pow_half: |a, b| (D::from_raw(positive(small(a))).checked_pow(D::from_raw(5000), MODE), b);
+    dec32_pow_3_4: |a, b| (D::from_raw(positive(small(a))).checked_pow(D::from_raw(7500), MODE), b);
+    dec32_pow_fifth: |a, b| (D::from_raw(positive(small(a))).checked_pow(D::from_raw(2000), MODE), b);
+    dec32_pow_tenth: |a, b| (D::from_raw(positive(small(a))).checked_pow(D::from_raw(1000), MODE), b);
     dec32_sin: |a, b| (D::from_raw(a).sin(MODE), b);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
 
@@ -198,10 +216,14 @@ operations! {
     fx64_log2: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log2(MODE);
     fx64_log10: |a, b| F64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
     fx64_powi: |a, b| F64::from_raw(wide(a >> 16, b)).checked_powi(b & 7, MODE);
+    fx64_powi_large: |a, b| F64::from_raw(wide(a >> 16, b)).checked_powi(large(b), MODE);
     // The low part is positive too: `wide` joins its parts with an exclusive
     // or, so a negative one would make the base negative, which is refused
     // before any work.
     fx64_pow: |a, b| F64::from_raw(wide(positive(a) >> 16, positive(b))).checked_pow(F64::from_raw(wide(b >> 16, a)), MODE);
+    fx64_pow_half: |a, b| F64::from_raw(wide(positive(a) >> 16, positive(b))).checked_pow(F64::from_raw(1 << 31), MODE);
+    fx64_pow_3_4: |a, b| F64::from_raw(wide(positive(a) >> 16, positive(b))).checked_pow(F64::from_raw(3 << 30), MODE);
+    fx64_pow_tenth: |a, b| F64::from_raw(wide(positive(a) >> 16, positive(b))).checked_pow(F64::from_raw(429_496_730), MODE);
 
     dec64_mul: |a, b| D64::from_raw(wide(a, b)).checked_mul(D64::from_raw(wide(b, a)), MODE);
     dec64_mul_add: |a, b| D64::from_raw(wide(a, b)).checked_mul_add(D64::from_raw(wide(b, a)), D64::from_raw(wide(a, a)), MODE);
@@ -222,9 +244,14 @@ operations! {
     dec64_ln: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_ln(MODE);
     dec64_log10: |a, b| D64::from_raw(wide(positive(a), positive(b))).checked_log10(MODE);
     dec64_powi: |a, b| D64::from_raw((a >> 14) as i64).checked_powi(b & 7, MODE);
+    dec64_powi_large: |a, b| D64::from_raw((a >> 14) as i64).checked_powi(large(b), MODE);
     // The last bit is set after the shift: a base of zero takes the short
     // path.
     dec64_pow: |a, b| D64::from_raw(((positive(a) >> 14) | 1) as i64).checked_pow(D64::from_raw((b >> 14) as i64), MODE);
+    dec64_pow_half: |a, b| (D64::from_raw(((positive(a) >> 14) | 1) as i64).checked_pow(D64::from_raw(5000), MODE), b);
+    dec64_pow_3_4: |a, b| (D64::from_raw(((positive(a) >> 14) | 1) as i64).checked_pow(D64::from_raw(7500), MODE), b);
+    dec64_pow_fifth: |a, b| (D64::from_raw(((positive(a) >> 14) | 1) as i64).checked_pow(D64::from_raw(2000), MODE), b);
+    dec64_pow_tenth: |a, b| (D64::from_raw(((positive(a) >> 14) | 1) as i64).checked_pow(D64::from_raw(1000), MODE), b);
 
     signal_decode: |a, b| match Linear::<2>::new(Dec32::from_raw(positive(b) >> 20), Dec32::from_raw(a >> 12)) {
         Some(coding) => coding.checked_decode((a >> 16) as i64),
