@@ -891,14 +891,15 @@ const fn root_search(n: u64, c: u32) -> Option<u64> {
         return None;
     };
     let mut r = 1u64 << top;
-    let mut mask = r >> 1;
-    while mask != 0 {
+    // The loop ends on the bit of weight one, whatever `top` is.
+    let mut mask = r;
+    while mask > 1 {
+        mask >>= 1;
         if let Some(v) = pow_u64(r + mask, c)
             && v <= n
         {
             r += mask;
         }
-        mask >>= 1;
     }
     match pow_u64(r, c) {
         Some(v) if v == n => Some(r),
@@ -913,10 +914,6 @@ const fn root_search(n: u64, c: u32) -> Option<u64> {
 /// `c` odd, that root is taken by `v` exact square roots, which a residue
 /// test precedes, and then a search for the `c`-th root when `c` is not
 /// one. See `docs/math/pow.md`.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "p is not zero: at most 63 trailing zeros; b is in 2..64: at most 5 trailing zeros; k > 0 in the loop"
-)]
 pub(crate) const fn root(p: u64, b: u64) -> Option<u64> {
     if p <= 1 {
         return Some(p);
@@ -937,9 +934,10 @@ pub(crate) const fn root(p: u64, b: u64) -> Option<u64> {
     if v != 0 && !is_even_power_residue(s, v) {
         return None;
     }
-    let mut k = v;
-    while k > 0 {
-        k -= 1;
+    // One square root for each factor two of `b`.
+    let mut even = b;
+    while even > c {
+        even >>= 1;
         let (q, rem) = isqrt_rem(s);
         if rem != 0 {
             return None;

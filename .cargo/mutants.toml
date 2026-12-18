@@ -53,4 +53,7 @@ exclude_re = [
   # goes round, so `<=` changes nothing else).
   "replace < with > in Sum::add",
   "replace < with <= in Sum::add",
+  # Equivalent: one more turn of the search for a root tries a bit of
+  # weight zero, which leaves the root as it is.
+  "replace > with >= in root_search",
 ]
