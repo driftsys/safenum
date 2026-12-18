@@ -614,7 +614,7 @@ pub(crate) const POW10: [u32; 10] = [
 /// logarithm, and exact when `a` is a power of two.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; n > 0 in the loop"
+    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; the table of coefficients is not empty, and n > 0 in the loop"
 )]
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
@@ -653,21 +653,32 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
     let p2 = U128::mul(p1, inv2);
     let one = U128 { hi: 1 << 30, lo: 0 };
     let neg = p2.lt(one);
-    // |r2| * 2^124, below 2^113.
-    let r = if neg { one.sub(p2) } else { p2.sub(one) }.shl(30);
+    // |r2| in units of 2^-94, below 2^83: one word and nineteen bits.
+    let r = if neg { one.sub(p2) } else { p2.sub(one) };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "|r2| < 2^-11.977 in units of 2^-94 is below 2^83: its high word is below 2^19"
+    )]
+    let (r_lo, r_hi) = (r.lo, r.hi as u32);
     // log2(1 + r2) = r2 * (q1 - r2 * (q2 - ...)): on magnitudes, each term
-    // is subtracted for a positive r2 and added for a negative one.
-    let mut h = U128 { hi: 0, lo: 0 };
-    let mut n = WIDE_POLY.len();
+    // is subtracted for a positive r2 and added for a negative one. The
+    // factor is in units of 2^-124 and stays below 2^126, so each product
+    // by |r2|, brought back to those units, is a shift by 94 bits of a
+    // product by a value of 96 bits. The sum starts at the last
+    // coefficient: there is nothing to multiply before it.
+    let mut n = WIDE_POLY.len() - 1;
+    let Some(mut h) = at(&WIDE_POLY, n) else {
+        return int;
+    };
     while n > 0 {
         n -= 1;
         let Some(q) = at(&WIDE_POLY, n) else {
             return int;
         };
-        let t = h.mul_shr(r, 124);
+        let t = h.mul_shr94(r_lo, r_hi);
         h = if neg { q.add(t) } else { q.sub(t) };
     }
-    let p = h.mul_shr(r, 124);
+    let p = h.mul_shr94(r_lo, r_hi);
     // log2(m) = -log2(inv1) - log2(inv2) + log2(1 + r2), in (0, 1). The
     // second table is in two's complement: the sums wrap to the value.
     let sum = t1.add(t2);
@@ -908,7 +919,13 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let (d, below_one) = log2_ratio(a, scale);
     // log2(x) / scale in units of 2^-(120 + bits), times |exp| * 2^(30 -
     // bits): the exponent in units of 2^-150.
-    let l = d.mul_shr(scale.recip, 127);
+    // The inverse of a binary scale is 2^127 exactly: the product by it,
+    // shifted, is the logarithm itself.
+    let l = if scale.fives == 0 {
+        d
+    } else {
+        d.mul_shr(scale.recip, 127)
+    };
     let (k, frac) = exponent(l, ya << (30 - scale.bits), below_one == positive);
     exp2_round(k, frac, scale.value, false, mode)
 }
@@ -1203,6 +1220,88 @@ mod tests {
         // The measured worst case recorded in the book: 635 units.
         assert!(worst.cmp(&Big::real(630)) == Ordering::Greater);
         assert!(worst.cmp(&Big::real(640)) == Ordering::Less);
+    }
+
+    /// The logarithm as it was before the products of its polynomial were
+    /// narrowed: |r2| shifted to units of 2^-124, eight full products of
+    /// 128 bits by 128 bits from a sum of zero, and one more.
+    fn log2_wide_by_full_products(a: u32) -> U128 {
+        let e = (a | 1).ilog2();
+        let int = U128 {
+            hi: (e as u64) << 56,
+            lo: 0,
+        };
+        if a.is_power_of_two() {
+            return int;
+        }
+        let m = a << (30 - e);
+        let i = ((m >> 25) & 31) as usize;
+        let p1 = m as u64 * LOG2_INV[i] as u64;
+        let j = (((p1 as i64 - (1 << 62) + (1 << 50)) >> 51) + 32) as usize;
+        let p2 = U128::mul(p1, WIDE_INV2[j]);
+        let one = U128 { hi: 1 << 30, lo: 0 };
+        let neg = p2.lt(one);
+        let r = if neg { one.sub(p2) } else { p2.sub(one) }.shl(30);
+        let mut h = U128 { hi: 0, lo: 0 };
+        for q in WIDE_POLY.iter().rev() {
+            let t = h.mul_shr(r, 124);
+            h = if neg { q.add(t) } else { q.sub(t) };
+        }
+        let p = h.mul_shr(r, 124);
+        let sum = WIDE_TABLE1[i].add(WIDE_TABLE2[j]);
+        let frac = if neg { sum.sub(p) } else { sum.add(p) };
+        int.add(frac.shr(4))
+    }
+
+    /// The narrow products change no bit of the logarithm: it is the one
+    /// of the full products, for every small argument, both sides of every
+    /// boundary of the two reductions, and arguments of every magnitude.
+    #[test]
+    fn kernel_is_the_one_of_the_full_products() {
+        let check = |a: u32| {
+            assert_eq!(
+                log2_wide(a),
+                log2_wide_by_full_products(a),
+                "log2_wide({a})"
+            );
+        };
+        for a in 1..=200_000 {
+            check(a);
+        }
+        for e in 5..=30u32 {
+            for i in 0..32u32 {
+                let lo = (32 + i) << (e - 5);
+                for a in [lo, lo + 1, lo + (1 << (e - 5)) - 1] {
+                    check(a);
+                }
+            }
+        }
+        // Both sides of each boundary of the second reduction, where r2 is
+        // largest and changes sign.
+        for inv1 in LOG2_INV {
+            for j in -33i64..=32 {
+                for half in [0, 1] {
+                    let edge = (((1i64 << 62) + (2 * j + half) * (1 << 50)) / inv1 as i64) as u32;
+                    if (1 << 30..1 << 31).contains(&edge) {
+                        for a in edge - 3..=edge + 3 {
+                            check(a);
+                        }
+                    }
+                }
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2_000_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = (x >> 33) as u32;
+            check((a >> (x % 31) as u32) | 1);
+            check(a | 1 << 30);
+        }
+        check(i32::MAX as u32);
+        check(1 << 31);
+        check((1 << 31) - 2);
     }
 
     #[test]

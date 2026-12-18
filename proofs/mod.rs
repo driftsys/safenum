@@ -3234,6 +3234,41 @@ fn wide_mul_high_small_limbs() {
     assert!(got <= want && want - got <= 2);
 }
 
+/// The narrow product of the 32-bit logarithm never panics, for every
+/// 128-bit value and every multiplier of 96 bits.
+#[kani::proof]
+fn wide_mul_shr94_total() {
+    let a = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let _ = a.mul_shr94(kani::any(), kani::any());
+}
+
+/// The narrow product is the product shifted by 94 bits, on operands
+/// whose limbs are 8-bit values placed at the bottom or at the top of each
+/// limb, the high limb of the first one below 2^62. (As for
+/// `wide_mul_high_small_limbs`, the solver gets no answer on free limbs;
+/// the unit test covers those.)
+#[kani::proof]
+fn wide_mul_shr94_small_limbs() {
+    let (ta, tb): (bool, bool) = (kani::any(), kani::any());
+    let a = U128 {
+        hi: (kani::any::<u8>() as u64) << if ta { 54 } else { 0 },
+        lo: (kani::any::<u8>() as u64) << if ta { 0 } else { 56 },
+    };
+    let r_lo = (kani::any::<u8>() as u64) << if tb { 56 } else { 0 };
+    let r_hi = (kani::any::<u8>() as u32) << if tb { 0 } else { 24 };
+    let got = a.mul_shr94(r_lo, r_hi);
+    // The product, on its three words of 64 bits and the one above.
+    let (ah, al) = (a.hi as u128, a.lo as u128);
+    let (rh, rl) = (r_hi as u128, r_lo as u128);
+    let mid = ah * rl + al * rh + ((al * rl) >> 64);
+    let want = ((ah * rh) << 34) + (mid >> 30);
+    let got = ((got.hi as u128) << 64) | got.lo as u128;
+    assert!(got == want);
+}
+
 /// The 64-bit exponentials at their exact points, for every integer
 /// argument of an 8-bit range and every mode: `2^n` is the exact power
 /// when it is representable, `None` above the range and zero or one step

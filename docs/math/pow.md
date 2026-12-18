@@ -105,7 +105,10 @@ So no exact value and no tie ever reaches the approximation.
    1 + r_2 \\) exactly on 96 bits, with \\( \lvert r_2 \rvert < 2^{-11.977} \\).
    Then \\[ \log_2 m = -\log_2 c_i - \log_2 c'_j + \log_2 (1 + r_2), \\] with
    the last term from the Taylor polynomial of degree 8, evaluated by Horner's
-   rule with 128-bit products.
+   rule. The sum is kept on 128 bits, in units of \\( 2^{-124} \\), and stays
+   below \\( 2^{126} \\); \\( \lvert r_2 \rvert \\) is an integer below \\(
+   2^{83} \\) in units of \\( 2^{-94} \\). Each step is the exact product of the
+   two, shifted right by 94 bits and truncated.
 2. **Exponent.** \\( \log_2 S \\) is subtracted (an integer in binary, a table
    in decimal), and the difference is multiplied by \\( e \\). The product is
    exact. It is split into an integer \\( k \\) and a fraction kept on 64 bits.
@@ -194,12 +197,13 @@ in decimal up to nine divisions by five. The exact path then takes at most 13
 multiplications of 64-bit integers for each of the two powers (a power that fits
 has an exponent of at most 63, and one that does not overflows by the seventh
 squaring), the reduction of the scale again, and the rounded division. The
-approximate path is two products for the reductions, nine products of 128 bits
-by 128 bits for the polynomial (each is four 64-bit by 64-bit products, that is
-sixteen 32-bit by 32-bit multiplications), two products for the exponent, and
-the kernel of the exponentials. There is no division after the reduction. The
-constants are tables of 32 and 65 values of 128 bits, 65 values of 64 bits, 8
-coefficients and 10 decimal constants: about 2.4 kilobytes.
+approximate path is two products for the reductions, eight products of 128 bits
+by 96 bits for the polynomial (each is twelve 32-bit by 32-bit multiplications:
+the multiplier has three words, and a product of 128 bits by 128 bits would take
+sixteen), two products for the exponent, and the kernel of the exponentials.
+There is no division after the reduction. The constants are tables of 32 and 65
+values of 128 bits, 65 values of 64 bits, 8 coefficients and 10 decimal
+constants: about 2.4 kilobytes.
 
 Monotonicity is not claimed.
 
@@ -343,8 +347,10 @@ counts: 200 bytes.
   path; `trivial_cases` the fixed cases;
   `small_powers_beside_one_step_outward_in_the_finest_formats` pins the table
   above.
-- Unit test `mul_shr_is_the_shifted_product` in `src/wide.rs` for the 128-bit
-  product.
+- Unit tests `mul_shr_is_the_shifted_product` and
+  `mul_shr94_is_the_shifted_product` in `src/wide.rs` for the 128-bit products;
+  `kernel_is_the_one_of_the_full_products` in `src/pow.rs`: the logarithm is,
+  bit for bit, the one that full products of 128 bits by 128 bits give.
 - Unit tests `powi_known_values` (`src/fx.rs`, `src/dec.rs`): values from exact
   rational arithmetic, and from an independent high-precision computation for
   the large exponents; ties, both signs, both ends of the range.
