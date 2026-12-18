@@ -3,8 +3,8 @@
 //! against a high-precision value of the true result.
 
 use super::big::{
-    Big, FRAC, atan2_ref, atan2_ref_wide, degrees_ref, pow_ref, powr_ref, radians_ref, sin_cos_ref,
-    sin_cos_turns_ref, split_real,
+    Big, FRAC, atan2_ref, atan2_ref_wide, degrees_ref, pi, pow_ref, powr_ref, radians_ref,
+    recip_real, sin_cos_ref, sin_cos_turns_ref, split_real,
 };
 use safenum::Rounding;
 use std::cmp::Ordering;
@@ -527,6 +527,94 @@ pub fn check_trig_wide(
         return Err(format!("{got} has the sign opposite to the true result"));
     }
     check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+}
+
+/// The angle of the point `(x, y)` in eighths of a turn, where it is a
+/// whole number of them (an axis or a diagonal); `None` elsewhere and at
+/// the origin.
+pub fn turn_eighths(y: i64, x: i64) -> Option<i64> {
+    let k = match (y.unsigned_abs(), x.unsigned_abs()) {
+        (0, 0) => return None,
+        (0, _) => 4 * (x < 0) as i64,
+        (_, 0) => 2,
+        (a, b) if a == b => 1 + 2 * (x < 0) as i64,
+        _ => return None,
+    };
+    Some(if y < 0 { -k } else { k })
+}
+
+/// The contract of `checked_atan2_turns` for the ordinate `y` and the
+/// abscissa `x`, two raw values of a format of scale `den`:
+///
+/// * `None` for `y = x = 0`, and only there;
+/// * on an axis or a diagonal, the whole number of eighths of a turn,
+///   rounded once per mode;
+/// * elsewhere the result is faithful, with the bound of the arctangent
+///   in radians, and never of the sign opposite to the ordinate.
+fn check_angle_turns(
+    got: Option<i64>,
+    y: i64,
+    x: i64,
+    den: u64,
+    mode: Rounding,
+    wide: bool,
+) -> Result<(), String> {
+    if y == 0 && x == 0 {
+        return if got.is_none() {
+            Ok(())
+        } else {
+            Err(format!("{got:?} for the origin"))
+        };
+    }
+    if let Some(k) = turn_eighths(y, x) {
+        let want = round_i128(k as i128 * den as i128, 8, mode);
+        return if got.map(i128::from) == Some(want) {
+            Ok(())
+        } else {
+            Err(format!("{got:?}, expected exactly {want}"))
+        };
+    }
+    let (negative, radians) = if wide {
+        atan2_ref_wide(y, x, den)
+    } else {
+        atan2_ref(y, x, den)
+    };
+    let v = radians.mul_real(&recip_real(&pi().shl(1)));
+    if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
+        return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
+    if wide {
+        check_faithful_wide(got, negative, &v, mode, &atan_eta_wide(den))
+    } else {
+        let narrow = match got.map(i32::try_from) {
+            Some(Ok(r)) => Some(r),
+            Some(Err(_)) => return Err(format!("{got:?} does not fit")),
+            None => None,
+        };
+        check_faithful_signed(narrow, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
+    }
+}
+
+/// Does `got` honour the contract of `checked_atan2_turns`, on 32 bits?
+pub fn check_atan2_turns(
+    got: Option<i32>,
+    y: i32,
+    x: i32,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    check_angle_turns(got.map(i64::from), y as i64, x as i64, den, mode, false)
+}
+
+/// [`check_atan2_turns`] for the 64-bit types.
+pub fn check_atan2_turns_wide(
+    got: Option<i64>,
+    y: i64,
+    x: i64,
+    den: u64,
+    mode: Rounding,
+) -> Result<(), String> {
+    check_angle_turns(got, y, x, den, mode, true)
 }
 
 /// The exact sine (or cosine) of `raw / den` turns, in steps of the format,

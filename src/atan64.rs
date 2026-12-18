@@ -5,7 +5,9 @@
 //! derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{Reciprocal, at};
+use crate::atan::eighths;
+use crate::convert::{Reciprocal, at, div_round_wide_run};
+use crate::int128::fit_i64;
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
 
@@ -168,6 +170,8 @@ const ATAN_TAIL: [u64; 5] = [
 /// The tail is in units of 2^-67 and fills the high limb, which counts in
 /// units of 2^-64: the shift that brings it to 2^-128.
 const TAIL_SHIFT: u32 = 3;
+/// `1 / (2 pi) * 2^130`, rounded down.
+const INV_TAU: U128 = w(0xa2f9836e4e441529, 0xfc2757d1f534ddc0);
 /// `pi / 2 * 2^126`, rounded down.
 const HALF_PI: U128 = w(0x6487ed5110b4611a, 0x62633145c06e0e68);
 
@@ -388,7 +392,17 @@ const fn atan2(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
         return None;
     };
     let (low, best, high) = interval(lo, hi, over != 0, x.is_negative(), scale, by);
-    let negative = y.is_negative();
+    rounded(y.is_negative(), (low, best, high), mode)
+}
+
+/// An angle in steps of the format, from the interval of its magnitude in
+/// units of 2^-62 of a step and its sign, rounded per `mode`: `None` when
+/// it does not fit.
+const fn rounded(
+    negative: bool,
+    (low, best, high): (U128, U128, U128),
+    mode: Rounding,
+) -> Option<i64> {
     // The magnitude, rounded the other way for a negative result.
     let mode = match (negative, mode) {
         (true, Rounding::Floor) => Rounding::Ceil,
@@ -411,6 +425,55 @@ const fn atan2(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
     }
 }
 
+/// `scale * atan2(lo, hi) / (2 pi)`, the angle in turns of the point `(hi,
+/// lo)` moved to its octant, in units of 2^-62 of a step: a lower end, a
+/// best value and an upper end, with the arguments of [`interval`].
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the angle is at most half a turn, 2^125 units, and scale <= 2^62 by the precondition: the product is below 2^124, and the allowance at most 6"
+)]
+pub(crate) const fn interval_turns(
+    lo: u64,
+    hi: u64,
+    swap: bool,
+    flip: bool,
+    scale: u64,
+    by: Reciprocal,
+) -> (U128, U128, U128) {
+    // The angle in units of 2^-126 turn: that in radians, within 9 units,
+    // times a constant rounded down, is within 4 units.
+    let a = angle(ratio(lo, hi, by), swap, flip)
+        .mul_shr(INV_TAU, 127)
+        .shr(3);
+    // The scale times the angle, less than one unit short.
+    let best = U128::mul(scale, a.hi).add(w(0, U128::mul(scale, a.lo).hi));
+    let err = w(0, (scale >> ERR_SHIFT) + 2);
+    (sat_sub(best, err), best, best.add(err))
+}
+
+/// `atan2(y, x)` in turns, in steps of the format: `None` for `y = x = 0`.
+/// On an axis or a diagonal the result is a whole number of eighths of a
+/// turn, rounded once. Precondition: `scale <= 2^62`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "over <= ay, and ax + over is the larger magnitude, at most 2^63; k is at most 4 in magnitude and the scale at most 2^62, on 128 bits"
+)]
+const fn atan2_turns(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
+    if let Some(k) = eighths(y, x) {
+        // k / 8 turn, exactly: at most half the scale in magnitude.
+        return fit_i64(div_round_wide_run(k as i128 * scale as i128, 8, mode));
+    }
+    let (ay, ax) = (y.unsigned_abs(), x.unsigned_abs());
+    let over = ay.saturating_sub(ax);
+    let (lo, hi) = (ay - over, ax + over);
+    // No reciprocal of zero: the origin has no angle.
+    let Some(by) = Reciprocal::of(hi) else {
+        return None;
+    };
+    let interval = interval_turns(lo, hi, over != 0, x.is_negative(), scale, by);
+    rounded(y.is_negative(), interval, mode)
+}
+
 /// `atan2(y, x)` for two raw values of `Fx64<F>`, as a raw value of the
 /// same format. `f` is the F of an Fx64, at most 62.
 pub(crate) const fn fx_atan2(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i64> {
@@ -421,6 +484,20 @@ pub(crate) const fn fx_atan2(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i
 pub(crate) const fn dec_atan2(y: i64, x: i64, d: u32, mode: Rounding) -> Option<i64> {
     match 10u64.checked_pow(d) {
         Some(scale) if d <= 18 => atan2(y, x, scale, mode),
+        _ => None,
+    }
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Fx64<F>`, as a raw value
+/// of the same format. `f` is the F of an Fx64, at most 62.
+pub(crate) const fn fx_atan2_turns(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i64> {
+    atan2_turns(y, x, 1 << f, mode)
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Dec64<D>`.
+pub(crate) const fn dec_atan2_turns(y: i64, x: i64, d: u32, mode: Rounding) -> Option<i64> {
+    match 10u64.checked_pow(d) {
+        Some(scale) if d <= 18 => atan2_turns(y, x, scale, mode),
         _ => None,
     }
 }

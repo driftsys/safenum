@@ -8,9 +8,10 @@ mod common;
 mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    PowiSpec, angle_ref, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
-    check_faithful_wide, check_trig_turns_wide, check_trig_wide, exp_ref_wide, exp_window_wide,
-    log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
+    PowiSpec, angle_ref, check_atan2_turns_wide, check_atan2_wide, check_exp_wide, check_faithful,
+    check_faithful_signed, check_faithful_wide, check_trig_turns_wide, check_trig_wide,
+    exp_ref_wide, exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec,
+    powi_spec_wide,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding};
@@ -696,6 +697,97 @@ macro_rules! atan64 {
         }
     };
 }
+
+/// A coordinate for the angle in turns: those of the arctangent, and
+/// small ones, which meet on the axes and the diagonals.
+fn turn_coord64() -> impl Strategy<Value = i64> {
+    prop_oneof![3 => atan_arg64(), 1 => -3i64..=3]
+}
+
+macro_rules! atan_turns64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_atan2_turns(y in turn_coord64(), x in turn_coord64(), m in mode()) {
+                    let got = Fx64::<$f>::from_raw(y).checked_atan2_turns(Fx64::from_raw(x), m);
+                    prop_assert_eq!(check_atan2_turns_wide(got.map(|v| v.raw()), y, x, FX, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_atan2_turns(y in turn_coord64(), x in turn_coord64(), m in mode()) {
+                    let got = Dec64::<$d>::from_raw(y).checked_atan2_turns(Dec64::from_raw(x), m);
+                    prop_assert_eq!(check_atan2_turns_wide(got.map(|v| v.raw()), y, x, DEC, m), Ok(()));
+                }
+
+                /// On the axes and the diagonals the result is the whole
+                /// number of eighths of a turn, rounded once.
+                #[test]
+                fn eight_directions(a in 1i64..=i64::MAX, k in 0usize..8, m in mode()) {
+                    let (y, x) = [(0, a), (a, a), (a, 0), (a, -a), (0, -a), (-a, -a), (-a, 0), (-a, a)][k];
+                    let got = Fx64::<$f>::from_raw(y).checked_atan2_turns(Fx64::from_raw(x), m);
+                    prop_assert_eq!(check_atan2_turns_wide(got.map(|v| v.raw()), y, x, FX, m), Ok(()));
+                    let got = Dec64::<$d>::from_raw(y).checked_atan2_turns(Dec64::from_raw(x), m);
+                    prop_assert_eq!(check_atan2_turns_wide(got.map(|v| v.raw()), y, x, DEC, m), Ok(()));
+                }
+
+                /// `atan_turns(x)` is `atan2_turns(x, 1)`, and stays within
+                /// a quarter of a turn.
+                #[test]
+                fn atan_turns_of_one_argument(r in atan_arg64(), m in mode()) {
+                    let x = Fx64::<$f>::from_raw(r);
+                    let got = x.atan_turns(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2_turns(Fx64::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= FX / 4 + 1);
+                    let x = Dec64::<$d>::from_raw(r);
+                    let got = x.atan_turns(m);
+                    prop_assert_eq!(Some(got), x.checked_atan2_turns(Dec64::ONE, m));
+                    prop_assert!(got.raw().unsigned_abs() <= DEC / 4 + 1);
+                }
+
+                /// Away from the eight directions, the opposite ordinate
+                /// gives the opposite angle, with the directed modes
+                /// exchanged.
+                #[test]
+                fn symmetry(y in atan_arg64(), x in atan_arg64(), m in mode()) {
+                    let y = y.max(-i64::MAX);
+                    if common::faithful::turn_eighths(y as i64, x as i64).is_none() && (y, x) != (0, 0) {
+                        let a = Fx64::<$f>::from_raw(y).checked_atan2_turns(Fx64::from_raw(x), m);
+                        let b = Fx64::<$f>::from_raw(-y).checked_atan2_turns(Fx64::from_raw(x), mirror(m));
+                        prop_assert_eq!(a.map(|v| v.raw()), b.map(|v| -v.raw()));
+                        let a = Dec64::<$d>::from_raw(y).checked_atan2_turns(Dec64::from_raw(x), m);
+                        let b = Dec64::<$d>::from_raw(-y).checked_atan2_turns(Dec64::from_raw(x), mirror(m));
+                        prop_assert_eq!(a.map(|v| v.raw()), b.map(|v| -v.raw()));
+                    }
+                }
+
+                /// The angle depends on the quotient only.
+                #[test]
+                fn common_factor(y in -30_000i64..=30_000, x in -30_000i64..=30_000, k in 1i64..=60_000, m in mode()) {
+                    let a = Fx64::<$f>::from_raw(y).checked_atan2_turns(Fx64::from_raw(x), m);
+                    let b = Fx64::<$f>::from_raw(y * k).checked_atan2_turns(Fx64::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                    let a = Dec64::<$d>::from_raw(y).checked_atan2_turns(Dec64::from_raw(x), m);
+                    let b = Dec64::<$d>::from_raw(y * k).checked_atan2_turns(Dec64::from_raw(x * k), m);
+                    prop_assert_eq!(a, b);
+                }
+            }
+        }
+    };
+}
+
+atan_turns64!(atan_turns64_dec2_fx24, 2, 24);
+
+atan_turns64!(atan_turns64_dec0_fx0, 0, 0);
+
+atan_turns64!(atan_turns64_dec18_fx62, 18, 62);
+
+atan_turns64!(atan_turns64_dec9_fx32, 9, 32);
+
+atan_turns64!(atan_turns64_dec1_fx1, 1, 1);
 
 atan64!(atan64_dec2_fx24, 2, 24);
 

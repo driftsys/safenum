@@ -4,7 +4,7 @@
 //! division. See `docs/math/atan.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, to_i32};
+use crate::convert::{at, div_nz, shr_round, to_i32};
 use crate::pow::{Scale, dec_scale, fx_scale};
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
@@ -89,6 +89,12 @@ const ATAN_POLY: [u64; 4] = [
 const HALF_PI: U128 = U128 {
     hi: 0x6487ed5110b4611a,
     lo: 0x62633145c06e0e68,
+};
+
+/// `1 / (2 pi) * 2^130`, rounded down.
+const INV_TAU: U128 = U128 {
+    hi: 0xa2f9836e4e441529,
+    lo: 0xfc2757d1f534ddc0,
 };
 
 const ZERO: U128 = U128 { hi: 0, lo: 0 };
@@ -199,7 +205,17 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         return Some(0);
     }
     let (low, high) = angle(lo, hi, swap, x.is_negative(), scale);
-    let negative = y.is_negative();
+    rounded(y.is_negative(), low, high, mode)
+}
+
+/// An angle in steps of the format, from the interval of its magnitude in
+/// units of 2^-62 of a step and its sign, rounded per `mode`: `None` when
+/// it does not fit.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r is at most pi * 2^30, far from i64::MIN"
+)]
+const fn rounded(negative: bool, low: U128, high: U128, mode: Rounding) -> Option<i32> {
     // The magnitude, rounded the other way for a negative result.
     let mode = match (negative, mode) {
         (true, Rounding::Floor) => Rounding::Ceil,
@@ -221,6 +237,56 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     to_i32(r)
 }
 
+/// The angle of the point `(x, y)` in eighths of a turn, where it is a
+/// whole number of them: on an axis or on a diagonal. `None` elsewhere,
+/// and at the origin.
+#[expect(clippy::arithmetic_side_effects, reason = "k is at most 4")]
+pub(crate) const fn eighths(y: i64, x: i64) -> Option<i64> {
+    let k = if y == 0 {
+        if x.is_positive() {
+            0
+        } else if x.is_negative() {
+            4
+        } else {
+            return None;
+        }
+    } else if x == 0 {
+        2
+    } else if y.unsigned_abs() == x.unsigned_abs() {
+        if x.is_negative() { 3 } else { 1 }
+    } else {
+        return None;
+    };
+    Some(if y.is_negative() { -k } else { k })
+}
+
+/// `atan2(y, x)` in turns, in steps of the format: `None` for `y = x = 0`.
+/// On an axis or a diagonal the result is a whole number of eighths of a
+/// turn, rounded once; elsewhere it is the angle in radians times `1 / (2
+/// pi)`, as an interval.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "over <= ay, and ax + over is the larger magnitude, at most 2^31; k is at most 4 in magnitude and the scale below 2^31"
+)]
+const fn atan2_turns(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
+    if let Some(k) = eighths(y as i64, x as i64) {
+        // k / 8 turn, exactly: at most half the scale in magnitude.
+        return to_i32(shr_round(k * scale.value as i64, 3, mode));
+    }
+    let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
+    let over = ay.saturating_sub(ax);
+    let (lo, hi) = (ay - over, ax + over);
+    if hi == 0 {
+        return None;
+    }
+    let (low, high) = angle(lo, hi, over != 0, x.is_negative(), scale);
+    // The constant is rounded down, and so is each product: the upper end
+    // is short by less than two units.
+    let low = low.mul_shr(INV_TAU, 127).shr(3);
+    let high = high.mul_shr(INV_TAU, 127).shr(3).add(wide(2));
+    rounded(y.is_negative(), low, high, mode)
+}
+
 /// `atan2(y, x)` for two raw values of `Fx32<F>`, as a raw value of the
 /// same format.
 pub(crate) const fn fx_atan2(y: i32, x: i32, f: u32, mode: Rounding) -> Option<i32> {
@@ -231,6 +297,20 @@ pub(crate) const fn fx_atan2(y: i32, x: i32, f: u32, mode: Rounding) -> Option<i
 pub(crate) const fn dec_atan2(y: i32, x: i32, d: usize, mode: Rounding) -> Option<i32> {
     match dec_scale(d) {
         Some(scale) => atan2(y, x, scale, mode),
+        None => None,
+    }
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Fx32<F>`, as a raw value
+/// of the same format.
+pub(crate) const fn fx_atan2_turns(y: i32, x: i32, f: u32, mode: Rounding) -> Option<i32> {
+    atan2_turns(y, x, fx_scale(f), mode)
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Dec32<D>`.
+pub(crate) const fn dec_atan2_turns(y: i32, x: i32, d: usize, mode: Rounding) -> Option<i32> {
+    match dec_scale(d) {
+        Some(scale) => atan2_turns(y, x, scale, mode),
         None => None,
     }
 }
