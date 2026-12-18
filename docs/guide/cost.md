@@ -26,7 +26,8 @@ divisor, a result out of range, an exact case.
 
 The formats are `Fx32<16>`, `Dec32<4>`, `Fx64<32>` and `Dec64<4>`. The inputs of
 the exponentials and of the powers are kept inside their domain, and those of
-the square roots and of the logarithms are positive. The rows `_div_to_down` and
+the square roots and of the logarithms, and the bases of the powers with a
+fractional exponent, are positive. The rows `_div_to_down` and
 `dec64_mul_to_two` take the other path of an operation: a quotient with fewer
 bits or digits than its operands (`Fx64<32>` by `Fx64<8>` into `Fx64<8>`,
 `Dec64<4>` by `Dec64<1>` into `Dec64<1>`), and a decimal product whose step is
@@ -86,8 +87,8 @@ Three points follow for the choice of a format and of an operation.
 - **The 64-bit types cost three to six times the 32-bit ones** where they
   multiply or divide, and no more: their 128-bit divisions are done with a
   reciprocal, not one bit at a time. Their sums cost the same. The square root
-  is the exception: its loop has up to twice the steps, half of them on integers
-  twice as wide, each in four machine words, and costs about four times the
-  32-bit one. Take the root on 32 bits when the value and the precision allow.
+  costs about twice the 32-bit one: it takes the root of the high word, then one
+  division and one correction. A power with a fractional exponent costs about
+  the same on 64 bits as on 32.
 - **A mathematical function costs the same at every format.** Its kernel works
   at one precision, whatever `F` or `D` is.
