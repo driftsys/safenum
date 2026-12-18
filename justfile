@@ -445,7 +445,7 @@ ci-scope-test:
         [ "$got" = "$want" ] || { echo "ci-scope-test: $*: got $got, want $want" >&2; failed=1; }
     }
     #      tests mutants full
-    for path in src/lib.rs src/fx.rs tests/grid.rs tests/common/big.rs proofs/mod.rs \
+    for path in src/lib.rs src/fx.rs tests/grid_arith.rs tests/common/big.rs proofs/mod.rs \
         Cargo.toml Cargo.lock rust-toolchain.toml .cargo/mutants.toml justfile \
         .github/workflows/ci.yml .gitignore docs/example.rs checks/fuzz/src/lib.rs unknown/file; do
         expect true true true "$path"

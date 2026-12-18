@@ -53,9 +53,15 @@ Rules that hold for every change:
 - Six rounding modes. A new rounding path is tested with a table that has one
   column per mode.
 - A new or changed operation needs, in the same change: hand-computed unit tests
-  in its module, an oracle test (`tests/oracle.rs`), a grid test over the
-  parameter ranges (`tests/grid.rs`), a Kani harness (`proofs/mod.rs`), and its
-  entry in `docs/reference/` (which names those tests).
+  in its module, an oracle test (`tests/oracle_*.rs`), a grid test over the
+  parameter ranges (`tests/grid_*.rs`), a Kani harness (`proofs/mod.rs`), and
+  its entry in `docs/reference/` (which names those tests).
+- The oracle and grid tests are one file per topic (`arith`, `convert`, `roots`,
+  `text`, `signal`, `functions`, `wide`, `wide_functions`, `float`): add a test
+  to the file of its topic, not to a new catch-all. Each file is its own test
+  binary; keep each one small, because the mutation job compiles one per CPU at
+  a time and a runner has 16 GB. Helpers used by several files live in
+  `tests/common/strategy.rs` (oracle) and `tests/common/grid.rs` (grid).
 - Add Kani harnesses per parameter combination actually used, not per possible
   combination. List every harness in `docs/guide/proofs.md`, with its input
   domain.

@@ -30,9 +30,9 @@ Evidence comes in five layers. Each page names the specific items.
 
 - **Unit tests** in `src/*.rs`: values worked out by hand, every tie and sign,
   one column per rounding mode.
-- **`tests/oracle.rs`**: proptest against an exact `i128` definition of each
+- **`tests/oracle_*.rs`**: proptest against an exact `i128` definition of each
   rounding mode, on a few parameter combinations.
-- **`tests/grid.rs`**: a second, independent `i128` reference over every `D`,
+- **`tests/grid_*.rs`**: a second, independent `i128` reference over every `D`,
   every `F` and the extreme combinations of the two- and three-parameter
   operations, with error bounds, saturation direction and monotonicity asserted
   on every sample.

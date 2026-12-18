@@ -2,7 +2,7 @@
 //!
 //! One harness per parameter combination actually used, not per possible
 //! combination: the working pair is `Dec32<2>` <-> `Fx32<24>`. The other
-//! combinations are covered by the tests (`tests/grid.rs` sweeps them all).
+//! combinations are covered by the tests (`tests/grid_*.rs` sweep them all).
 //! Each harness is referenced from the matching page in `docs/`.
 
 use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
