@@ -8,8 +8,8 @@ names the specific tests and proofs behind each operation.
 | Layer      | Where                 | What it establishes                                                                                                                  |
 | ---------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Unit       | `src/*.rs`            | Values worked out by hand: every mode, every sign, every tie, every edge of the range                                                |
-| Oracle     | `tests/oracle.rs`     | Random inputs against an exact 128-bit statement of each rounding mode                                                               |
-| Grid       | `tests/grid.rs`       | A second, independently written 128-bit reference, over every `D`, every `F` and the extreme combinations of three-format operations |
+| Oracle     | `tests/oracle_*.rs`   | Random inputs against an exact 128-bit statement of each rounding mode                                                               |
+| Grid       | `tests/grid_*.rs`     | A second, independently written 128-bit reference, over every `D`, every `F` and the extreme combinations of three-format operations |
 | Exhaustive | `tests/exhaustive.rs` | Every input on small ranges: all 16-bit by 8-bit divisions, all short texts for the parser, a whole format for the round trip        |
 | Proof      | `proofs/mod.rs`       | Kani model checking: for chosen formats, a property holds for every 32-bit input                                                     |
 | Mutation   | `just mutants`        | Every single-token change to the source that can alter a result is detected by the tests                                             |
@@ -264,9 +264,9 @@ in `checks/fuzz/corpus`, one file per target with one input per line, and every
 run starts from them; `just fuzz-record arith` records them again after a run.
 
 A run that fails is not fixed in place. Its input becomes a hand-written case in
-`tests/oracle.rs` or in the unit tests of the module, the case is seen to fail,
-and only then is the code corrected, so the failure stays tested without the
-fuzzer.
+the oracle tests (`tests/oracle_*.rs`) or in the unit tests of the module, the
+case is seen to fail, and only then is the code corrected, so the failure stays
+tested without the fuzzer.
 
 Not covered by a target: the filters and signals, interpolation, the integer
 power `powi`, the cross-scale `mul_to` and `div_to`, the functions of the 64-bit
