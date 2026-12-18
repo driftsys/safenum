@@ -10,6 +10,9 @@
 //! the unit tests check every constant at every scale (`D <= 18`,
 //! `F <= 62`) against 37 decimal digits, and the closest of them stays a
 //! thousandth of a step away from a middle.
+//!
+//! The numbers below come from `checks/consts/gen.py`, which computes each
+//! constant with 250 digits; `just consts-check` compares this file with it.
 
 use crate::{Dec32, Dec64, Fx32, Fx64};
 

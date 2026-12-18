@@ -68,9 +68,12 @@ the unit test below checks each of the 1558 values.
   against `std::f64::consts`, at six decimal and six binary formats; the widest
   formats by value; use in a `const` item.
 - Doctests on `PI` of each type, with the formats that do not compile.
-- The 37-digit reference was produced with 250 digits of working precision; the
-  same computation checked beforehand that the stored bits give the nearest
-  value at every scale.
+- `checks/consts/gen.py` (`just consts-check`, run in CI): computes each
+  constant with 250 digits of working precision, and compares the stored bits
+  and the 37-digit reference of the unit tests with what it finds. It also
+  replays both roundings on integers at every scale against the correctly
+  rounded value. Add a constant there first, then copy its line into
+  `src/consts.rs`.
 
 There is no Kani harness: a constant has no input to quantify over, and the unit
 test is exhaustive over the scales.

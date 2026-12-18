@@ -98,6 +98,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: just check
       - run: just shellcheck
+      # The numbers of src/consts.rs against a 250-digit computation.
+      - name: install mpmath
+        run: |
+          set -o pipefail
+          python3 -m pip install --user mpmath==1.4.1
+          python3 -c 'import mpmath; print(mpmath.__version__)'
+      - run: just consts-check
       - run: just ci-scope-test
       - name: lint commits
         if: github.event_name == 'pull_request'
