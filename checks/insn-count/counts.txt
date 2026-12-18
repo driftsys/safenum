@@ -27,6 +27,7 @@ fx32_sin_cos               34     1085     1250
 fx32_sin_turns            103      607      786
 fx32_sin_cos_turns        143     1077     1267
 fx32_atan2                 60     1353     1819
+fx32_atan2_turns           56     1378     2020
 fx32_to_degrees             9       32       35
 fx32_to_radians             3       21       24
 fx32_lerp                  13       19       23
@@ -58,6 +59,7 @@ dec32_sin_cos              39     1092     1255
 dec32_sin_turns            91      611      800
 dec32_sin_cos_turns       131     1138     1281
 dec32_atan2                78     1369     1830
+dec32_atan2_turns          74     1392     2028
 dec32_to_degrees            9       32       35
 dec32_to_radians            3       21       24
 fx64_midpoint              14       19       19
@@ -71,6 +73,7 @@ fx64_sin_cos             2057     2074     2092
 fx64_sin_turns            989     1024     1049
 fx64_sin_cos_turns       1956     1972     1988
 fx64_atan2               1051     1366     1957
+fx64_atan2_turns           99     1362     1717
 fx64_to_degrees            69       76       79
 fx64_to_radians            51       56       56
 fx64_lerp                  34       48       57
@@ -102,6 +105,7 @@ dec64_sin_cos            2003     2017     2035
 dec64_sin_turns          1136     1202     1307
 dec64_sin_cos_turns      2100     2146     2260
 dec64_atan2              1056     1370     1960
+dec64_atan2_turns         103     1366     1725
 dec64_to_degrees           69       76       79
 dec64_to_radians           51       56       56
 dec64_lerp                 80       95      107

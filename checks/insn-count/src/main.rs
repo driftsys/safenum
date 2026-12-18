@@ -165,6 +165,7 @@ operations! {
     fx32_sin_turns: |a, b| (F::from_raw(a).sin_turns(MODE), b);
     fx32_sin_cos_turns: |a, b| F::from_raw(a).sin_cos_turns(MODE);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
+    fx32_atan2_turns: |a, b| F::from_raw(a).checked_atan2_turns(F::from_raw(b), MODE);
     fx32_to_degrees: |a, b| (F::from_raw(a).checked_to_degrees(MODE), b);
     fx32_to_radians: |a, b| (F::from_raw(a).to_radians(MODE), b);
     fx32_lerp: |a, b| F::from_raw(a).checked_lerp(F::from_raw(b), Fx32::<16>::from_raw(a & 0xffff), MODE);
@@ -201,6 +202,7 @@ operations! {
     dec32_sin_turns: |a, b| (D::from_raw(a).sin_turns(MODE), b);
     dec32_sin_cos_turns: |a, b| D::from_raw(a).sin_cos_turns(MODE);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
+    dec32_atan2_turns: |a, b| D::from_raw(a).checked_atan2_turns(D::from_raw(b), MODE);
     dec32_to_degrees: |a, b| (D::from_raw(a).checked_to_degrees(MODE), b);
     dec32_to_radians: |a, b| (D::from_raw(a).to_radians(MODE), b);
 
@@ -215,6 +217,7 @@ operations! {
     fx64_sin_turns: |a, b| (F64::from_raw(wide(a, b)).sin_turns(MODE), b);
     fx64_sin_cos_turns: |a, b| F64::from_raw(wide(a, b)).sin_cos_turns(MODE);
     fx64_atan2: |a, b| F64::from_raw(wide(a, b)).checked_atan2(F64::from_raw(wide(b, a)), MODE);
+    fx64_atan2_turns: |a, b| F64::from_raw(wide(a, b)).checked_atan2_turns(F64::from_raw(wide(b, a)), MODE);
     fx64_to_degrees: |a, b| (F64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
     fx64_to_radians: |a, b| (F64::from_raw(wide(a, b)).to_radians(MODE), b);
     fx64_lerp: |a, b| F64::from_raw(wide(a, b)).checked_lerp(F64::from_raw(wide(b, a)), Fx64::<16>::from_raw((a & 0xffff) as i64), MODE);
@@ -254,6 +257,7 @@ operations! {
     dec64_sin_turns: |a, b| (D64::from_raw(wide(a, b)).sin_turns(MODE), b);
     dec64_sin_cos_turns: |a, b| D64::from_raw(wide(a, b)).sin_cos_turns(MODE);
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
+    dec64_atan2_turns: |a, b| D64::from_raw(wide(a, b)).checked_atan2_turns(D64::from_raw(wide(b, a)), MODE);
     dec64_to_degrees: |a, b| (D64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
     dec64_to_radians: |a, b| (D64::from_raw(wide(a, b)).to_radians(MODE), b);
     dec64_lerp: |a, b| D64::from_raw(wide(a, b)).checked_lerp(D64::from_raw(wide(b, a)), Dec64::<4>::from_raw((a & 0x1fff) as i64), MODE);

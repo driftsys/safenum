@@ -2657,6 +2657,86 @@ fn atan_angle_small() {
     assert!(high.hi < top);
 }
 
+/// The eight directions are recognised exactly, for every pair of 64-bit
+/// coordinates: a count of eighths of a turn in `-3..=4`, with the sign of
+/// the ordinate, on an axis or a diagonal and nowhere else.
+#[kani::proof]
+fn atan_turns_eighths_total() {
+    let (y, x): (i64, i64) = (kani::any(), kani::any());
+    let on = (y == 0 || x == 0 || y.unsigned_abs() == x.unsigned_abs()) && (y != 0 || x != 0);
+    match crate::atan::eighths(y, x) {
+        Some(k) => {
+            assert!(on && k >= -3 && k <= 4);
+            assert!(k == 0 || k == 4 || (k < 0) == (y < 0));
+            assert!((k == 0 || k == 4) == (y == 0));
+        }
+        None => assert!(!on),
+    }
+}
+
+/// The fixed cases of the arctangent in turns, in the working formats and
+/// every mode: `None` at the origin, and on the eight directions the whole
+/// number of eighths of a turn, for every magnitude. An eighth of a turn
+/// is 12.5 steps of `Dec32<2>`: either neighbour.
+#[kani::proof]
+fn atan_turns_fixed_cases() {
+    let mode = any_mode();
+    let a: i32 = kani::any();
+    kani::assume(a > 0);
+    // One direction, by its count of eighths of a turn.
+    let k: i32 = kani::any();
+    kani::assume(k >= -3 && k <= 4);
+    let (y, x) = match k {
+        0 => (0, a),
+        1 => (a, a),
+        2 => (a, 0),
+        3 => (a, -a),
+        4 => (0, -a),
+        -3 => (-a, -a),
+        -2 => (-a, 0),
+        _ => (-a, a),
+    };
+    if kani::any() {
+        let r = Fx32::<24>::from_raw(y).checked_atan2_turns(Fx32::from_raw(x), mode);
+        assert!(r.map(|v| v.raw()) == Some(k << 21));
+        assert!(
+            Fx32::<24>::ZERO
+                .checked_atan2_turns(Fx32::ZERO, mode)
+                .is_none()
+        );
+    } else {
+        // 12.5 steps to the eighth: either neighbour for an odd count.
+        let r = Dec32::<2>::from_raw(y).checked_atan2_turns(Dec32::from_raw(x), mode);
+        assert!(matches!(r, Some(v) if 2 * v.raw() >= 25 * k - 1 && 2 * v.raw() <= 25 * k + 1));
+        assert!(k % 2 != 0 || r.map(|v| 2 * v.raw()) == Some(25 * k));
+        assert!(
+            Dec32::<2>::ZERO
+                .checked_atan2_turns(Dec32::ZERO, mode)
+                .is_none()
+        );
+    }
+}
+
+/// The arctangent in turns never panics and stays within half a turn, for
+/// every pair of 4-bit coordinates, in the working formats and every
+/// mode; `None` at the origin only.
+#[kani::proof]
+#[kani::unwind(6)]
+fn atan_turns_small() {
+    let (y, x): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(y >= -15 && y <= 15 && x >= -15 && x <= 15);
+    let mode = any_mode();
+    let (r, half) = if kani::any() {
+        (crate::atan::fx_atan2_turns(y, x, 24, mode), 1 << 23)
+    } else {
+        (crate::atan::dec_atan2_turns(y, x, 2, mode), 50)
+    };
+    match r {
+        Some(r) => assert!((y != 0 || x != 0) && r >= -half && r <= half),
+        None => assert!(y == 0 && x == 0),
+    }
+}
+
 /// The low-pass filter, from any state it can be in: with every sample and
 /// the state between two bounds, the output and the next state stay between
 /// them. By induction the output never leaves the range of the initial
@@ -4259,6 +4339,72 @@ fn atan64_interval_small() {
     };
     let (low, best, high) = atan64::interval(lo, hi, kani::any(), kani::any(), scale, by);
     assert!(!best.lt(low) && !high.lt(low));
+    assert!(high.hi < top);
+}
+
+/// The fixed cases of the 64-bit arctangent in turns, in the working
+/// formats and every mode: `None` at the origin, and on the eight
+/// directions the whole number of eighths of a turn, for every magnitude.
+#[kani::proof]
+fn atan64_turns_fixed_cases() {
+    let mode = any_mode();
+    let a: i64 = kani::any();
+    kani::assume(a > 0);
+    // One direction, by its count of eighths of a turn.
+    let k: i64 = kani::any();
+    kani::assume(k >= -3 && k <= 4);
+    let (y, x) = match k {
+        0 => (0, a),
+        1 => (a, a),
+        2 => (a, 0),
+        3 => (a, -a),
+        4 => (0, -a),
+        -3 => (-a, -a),
+        -2 => (-a, 0),
+        _ => (-a, a),
+    };
+    if kani::any() {
+        let r = Fx64::<32>::from_raw(y).checked_atan2_turns(Fx64::from_raw(x), mode);
+        assert!(r.map(|v| v.raw()) == Some(k << 29));
+        assert!(
+            Fx64::<32>::ZERO
+                .checked_atan2_turns(Fx64::ZERO, mode)
+                .is_none()
+        );
+    } else {
+        // 12.5 steps to the eighth: either neighbour for an odd count.
+        let r = Dec64::<2>::from_raw(y).checked_atan2_turns(Dec64::from_raw(x), mode);
+        assert!(matches!(r, Some(v) if 2 * v.raw() >= 25 * k - 1 && 2 * v.raw() <= 25 * k + 1));
+        assert!(k % 2 != 0 || r.map(|v| 2 * v.raw()) == Some(25 * k));
+        assert!(
+            Dec64::<2>::ZERO
+                .checked_atan2_turns(Dec64::ZERO, mode)
+                .is_none()
+        );
+    }
+}
+
+/// The kernel of the 64-bit arctangent in turns never panics, for every
+/// pair of 4-bit coordinates in every octant, at the scales of the
+/// working formats: the interval is ordered and stays within half a turn.
+#[kani::proof]
+#[kani::unwind(7)]
+fn atan64_turns_interval_small() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 15 && lo <= hi);
+    // A step is 2^62 units, so the high word of half a turn is an eighth
+    // of the scale: 2^29 for 2^32 and 12.5 for 100.
+    let (scale, top) = if kani::any() {
+        (1u64 << 32, (1 << 29) + 1)
+    } else {
+        (100, 13)
+    };
+    let Some(by) = Reciprocal::of(hi) else {
+        return;
+    };
+    let (low, best, high) = atan64::interval_turns(lo, hi, kani::any(), kani::any(), scale, by);
+    assert!(!best.lt(low) && !high.lt(best));
     assert!(high.hi < top);
 }
 
