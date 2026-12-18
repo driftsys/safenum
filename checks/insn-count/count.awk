@@ -7,7 +7,7 @@
 {
     symbol = $NF
     if (symbol == "mark") {
-        if (current != "" && !in_mark) {
+        if (current != "" && !in_mark && !left) {
             calls[current]++
             total[current] += n
             if (!(current in least) || n < least[current]) least[current] = n
@@ -15,9 +15,13 @@
             if (!(current in seen)) { seen[current] = 1; order[++count] = current }
         }
         in_mark = 1
+        left = 0
         n = 0
         next
     }
+    # Back in the caller of the measured functions: what follows the last
+    # mark of one is its return, not a call.
+    if (symbol == "_start" || symbol ~ /insn_count3run$/) left = 1
     if (in_mark) {
         # The first instruction after a mark names the measured function.
         current = symbol
