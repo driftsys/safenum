@@ -150,6 +150,9 @@ operations! {
     fx32_pow: |a, b| F::from_raw(positive(small(a))).checked_pow(F::from_raw(small(b)), MODE);
     fx32_sin: |a, b| (F::from_raw(a).sin(MODE), b);
     fx32_cos: |a, b| (F::from_raw(a).cos(MODE), b);
+    fx32_sin_cos: |a, b| F::from_raw(a).sin_cos(MODE);
+    fx32_sin_turns: |a, b| (F::from_raw(a).sin_turns(MODE), b);
+    fx32_sin_cos_turns: |a, b| F::from_raw(a).sin_cos_turns(MODE);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
     fx32_to_degrees: |a, b| (F::from_raw(a).checked_to_degrees(MODE), b);
     fx32_to_radians: |a, b| (F::from_raw(a).to_radians(MODE), b);
@@ -176,6 +179,9 @@ operations! {
     dec32_ln: |a, b| (D::from_raw(positive(a)).checked_ln(MODE), b);
     dec32_pow: |a, b| D::from_raw(positive(small(a))).checked_pow(D::from_raw(small(b)), MODE);
     dec32_sin: |a, b| (D::from_raw(a).sin(MODE), b);
+    dec32_sin_cos: |a, b| D::from_raw(a).sin_cos(MODE);
+    dec32_sin_turns: |a, b| (D::from_raw(a).sin_turns(MODE), b);
+    dec32_sin_cos_turns: |a, b| D::from_raw(a).sin_cos_turns(MODE);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
     dec32_to_degrees: |a, b| (D::from_raw(a).checked_to_degrees(MODE), b);
     dec32_to_radians: |a, b| (D::from_raw(a).to_radians(MODE), b);
@@ -187,6 +193,9 @@ operations! {
     fx64_to_dec: |a, b| F64::from_raw(wide(a, b)).checked_to_dec::<4>(MODE);
     fx64_sin: |a, b| (F64::from_raw(wide(a, b)).sin(MODE), b);
     fx64_cos: |a, b| (F64::from_raw(wide(a, b)).cos(MODE), b);
+    fx64_sin_cos: |a, b| F64::from_raw(wide(a, b)).sin_cos(MODE);
+    fx64_sin_turns: |a, b| (F64::from_raw(wide(a, b)).sin_turns(MODE), b);
+    fx64_sin_cos_turns: |a, b| F64::from_raw(wide(a, b)).sin_cos_turns(MODE);
     fx64_atan2: |a, b| F64::from_raw(wide(a, b)).checked_atan2(F64::from_raw(wide(b, a)), MODE);
     fx64_to_degrees: |a, b| (F64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
     fx64_to_radians: |a, b| (F64::from_raw(wide(a, b)).to_radians(MODE), b);
@@ -219,6 +228,9 @@ operations! {
     dec64_fract: |a, b| D64::from_raw(wide(a, b)).fract();
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
     dec64_sin: |a, b| (D64::from_raw(wide(a, b)).sin(MODE), b);
+    dec64_sin_cos: |a, b| D64::from_raw(wide(a, b)).sin_cos(MODE);
+    dec64_sin_turns: |a, b| (D64::from_raw(wide(a, b)).sin_turns(MODE), b);
+    dec64_sin_cos_turns: |a, b| D64::from_raw(wide(a, b)).sin_cos_turns(MODE);
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
     dec64_to_degrees: |a, b| (D64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
     dec64_to_radians: |a, b| (D64::from_raw(wide(a, b)).to_radians(MODE), b);

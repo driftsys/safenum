@@ -28,7 +28,10 @@ use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
 use crate::pow64;
 use crate::text::field;
-use crate::trig::{COS_POLY, SIN_POLY, dec_sin_cos, fx_sin_cos, magnitude, poly, reduce};
+use crate::trig::{
+    COS_POLY, SIN_POLY, dec_sin_cos, dec_sin_cos_turns, fx_sin_cos, fx_sin_cos_turns, magnitude,
+    poly, reduce,
+};
 use crate::trig64;
 use crate::wide::U128;
 use crate::{
@@ -2539,6 +2542,81 @@ fn trig_small_total() {
     assert!(r >= -1 && r <= 1);
 }
 
+/// The reduction of a binary angle in turns never panics and is exact:
+/// for every magnitude and every `F`, the count of quarter turns is below
+/// 2^35, the rest is at most one half, and it is zero exactly when the
+/// angle is a whole number of quarter turns.
+#[kani::proof]
+fn turns_fx_reduce_total() {
+    let a: u32 = kani::any();
+    let f: u32 = kani::any();
+    kani::assume(f <= 30);
+    let (q, _, g) = crate::trig::fx_quarters(a, f);
+    assert!(q <= 1 << 34);
+    assert!(g.hi < 1 << 63 || (g.hi == 1 << 63 && g.lo == 0));
+    let whole = ((a as u64) << 2) & ((1 << f) - 1) == 0;
+    assert!(g.is_zero() == whole);
+}
+
+/// The reduction of a decimal angle in turns never panics, in the working
+/// format `Dec32<2>` and at the largest scale: the count of quarter turns
+/// is at most four, the rest at most one half, and it is zero exactly when
+/// the angle is a whole number of quarter turns.
+#[kani::proof]
+fn turns_dec_reduce_total() {
+    let a: u32 = kani::any();
+    let (scale, inv) = if kani::any() {
+        (100, crate::trig::INV_POW10[2])
+    } else {
+        (1_000_000_000, crate::trig::INV_POW10[9])
+    };
+    let (q, _, g) = crate::trig::dec_quarters(a, scale, inv);
+    assert!(q <= 4);
+    assert!(g.hi < 1 << 63 || (g.hi == 1 << 63 && g.lo == 0));
+    let whole = (4 * (a % scale) as u64) % scale as u64 == 0;
+    assert!(g.is_zero() == whole);
+}
+
+/// A whole number of quarter turns gives 0, 1 or -1 exactly, in every
+/// mode: every binary format with a quarter, and `Dec32<2>`, for every
+/// count of quarters that fits.
+#[kani::proof]
+fn turns_quarters_exact() {
+    let k = kani::any::<i8>() as i32;
+    let cosine: bool = kani::any();
+    let mode = any_mode();
+    // sin, cos, -sin, -cos of zero.
+    let unit = match (k + cosine as i32).rem_euclid(4) {
+        1 => 1,
+        3 => -1,
+        _ => 0,
+    };
+    let f: u32 = kani::any();
+    kani::assume(f >= 2 && f <= 30);
+    if let Some(raw) = k.checked_mul(1 << (f - 2)) {
+        assert!(fx_sin_cos_turns(raw, f, cosine, mode) == unit << f);
+    }
+    assert!(dec_sin_cos_turns(25 * k, 2, cosine, mode) == 100 * unit);
+}
+
+/// The sine and the cosine of an angle in turns never panic and stay
+/// within one, for every 8-bit raw argument with three fraction bits
+/// (eighths of a turn) and with one decimal (tenths), in every mode.
+#[kani::proof]
+#[kani::unwind(12)]
+fn turns_small_total() {
+    let raw = kani::any::<i8>() as i32;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    if kani::any() {
+        let r = fx_sin_cos_turns(raw, 3, cosine, mode);
+        assert!(r >= -8 && r <= 8);
+    } else {
+        let r = dec_sin_cos_turns(raw, 1, cosine, mode);
+        assert!(r >= -10 && r <= 10);
+    }
+}
+
 /// The fixed cases of the arctangent, in the working formats and every
 /// mode: `None` at the origin, and zero for every point of the positive
 /// `x` axis.
@@ -4063,6 +4141,61 @@ fn trig64_small_total() {
         trig64::dec_sin_cos(raw, 0, cosine, mode)
     };
     assert!(r >= -1 && r <= 1);
+}
+
+/// The reduction of a 64-bit binary angle in turns never panics and is
+/// exact: for every magnitude and every `F`, the rest is at most one half,
+/// and it is zero exactly when the angle is a whole number of quarter
+/// turns.
+#[kani::proof]
+fn turns64_fx_reduce_total() {
+    let a: u64 = kani::any();
+    let f: u32 = kani::any();
+    kani::assume(f <= 62);
+    let (_, _, g) = trig64::fx_quarters(a, f);
+    assert!(g.hi < 1 << 63 || (g.hi == 1 << 63 && g.lo == 0));
+    let whole = ((a as u128) << 2) & ((1 << f) - 1) == 0;
+    assert!(g.is_zero() == whole);
+}
+
+/// A whole number of quarter turns gives 0, 1 or -1 exactly on 64 bits,
+/// in every mode: every binary format with a quarter, and `Dec64<2>`, for
+/// every count of quarters that fits.
+#[kani::proof]
+fn turns64_quarters_exact() {
+    let k = kani::any::<i8>() as i64;
+    let cosine: bool = kani::any();
+    let mode = any_mode();
+    // sin, cos, -sin, -cos of zero.
+    let unit = match (k + cosine as i64).rem_euclid(4) {
+        1 => 1,
+        3 => -1,
+        _ => 0,
+    };
+    let f: u32 = kani::any();
+    kani::assume(f >= 2 && f <= 62);
+    if let Some(raw) = k.checked_mul(1 << (f - 2)) {
+        assert!(trig64::fx_sin_cos_turns(raw, f, cosine, mode) == unit << f);
+    }
+    assert!(trig64::dec_sin_cos_turns(25 * k, 2, cosine, mode) == 100 * unit);
+}
+
+/// The 64-bit sine and cosine of an angle in turns never panic and stay
+/// within one, for every 8-bit raw argument with three fraction bits
+/// (eighths of a turn) and with one decimal (tenths), in every mode.
+#[kani::proof]
+#[kani::unwind(10)]
+fn turns64_small_total() {
+    let raw = kani::any::<i8>() as i64;
+    let mode = any_mode();
+    let cosine: bool = kani::any();
+    if kani::any() {
+        let r = trig64::fx_sin_cos_turns(raw, 3, cosine, mode);
+        assert!(r >= -8 && r <= 8);
+    } else {
+        let r = trig64::dec_sin_cos_turns(raw, 1, cosine, mode);
+        assert!(r >= -10 && r <= 10);
+    }
 }
 
 /// The fixed cases of the 64-bit arctangent, in the working formats and

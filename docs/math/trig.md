@@ -205,6 +205,89 @@ relative \\( 2^{-48} \\) at the closest approach in `Fx32<24>`), and the result
 that is close to one stays strictly below one: `Ceil` returns one, `Floor` one
 step less.
 
+## One reduction for both: `sin_cos`
+
+`sin_cos` returns the sine and the cosine of one angle, in that order. The
+reduction is done once and the kernel is applied to the same \\( q \\) and \\( g
+\\) for each: the two values are those of `sin` and `cos`, bit for bit, in every
+mode, and every property of this page holds for each.
+
+```rust
+use safenum::{Fx32, Rounding};
+
+let x = Fx32::<16>::from_raw(123_456);
+let (sin, cos) = x.sin_cos(Rounding::NearestTiesEven);
+assert_eq!(sin, x.sin(Rounding::NearestTiesEven));
+assert_eq!(cos, x.cos(Rounding::NearestTiesEven));
+```
+
+## Angles in turns
+
+`sin_turns`, `cos_turns` and `sin_cos_turns` take the angle in turns: they
+return \\( \sin(2 \pi x) \\) and \\( \cos(2 \pi x) \\). A phase accumulator, an
+encoder count or a fraction of a period is such an angle, and its reduction
+needs no approximation of \\( \pi \\).
+
+```rust
+use safenum::{Dec32, Rounding};
+
+let d = |s: &str| s.parse::<Dec32<6>>().unwrap();
+// An eighth of a turn: 0.70710678...
+assert_eq!(d("0.125").sin_turns(Rounding::Floor), d("0.707106"));
+assert_eq!(d("0.125").cos_turns(Rounding::Ceil), d("0.707107"));
+// The quarter turns are exact, in every mode.
+assert_eq!(d("0.25").sin_cos_turns(Rounding::Floor), (d("1"), d("0")));
+assert_eq!(d("0.5").sin_cos_turns(Rounding::Ceil), (d("0"), d("-1")));
+// A whole number of turns changes nothing.
+assert_eq!(
+    d("1000.125").sin_turns(Rounding::Floor),
+    d("0.125").sin_turns(Rounding::Floor)
+);
+```
+
+**The reduction.** The angle is \\( 4 \lvert a \rvert / S \\) quarter turns, a
+rational number.
+
+- In binary, \\( S = 2^F \\): the count \\( q \\) and the rest \\( g \\) are
+  bits of \\( 4 \lvert a \rvert \\). The reduction is exact.
+- In decimal, the whole turns are removed by the remainder of \\( \lvert a
+  \rvert \\) by \\( S \\), which is exact, and the quarters by two comparisons.
+  What is left is \\( t / S \\) quarter turn with \\( 0 \le t < S \\). If \\( t
+  = 0 \\) the rest is zero, exactly. Otherwise \\( t / S \\) is the product of
+  \\( t \\) by \\( \lfloor 2^{128} / S \rfloor \\), one constant per scale: it
+  is below the true quotient by less than \\( 2^{-98} \\), and never zero.
+
+So the rest is zero exactly when the angle is a whole number of quarter turns,
+and elsewhere its error is at most that of an angle in radians, \\( 2^{-97} \\).
+The sign of \\( g \\) is the true one: the true rest is a multiple of \\( 1 / S
+\\), so it is zero, one half, or more than \\( 2^{-31} \\) away from both. At
+one half the two signs describe the same angle.
+
+**Exact points.** At a whole number of quarter turns the result is 0, 1 or -1
+and is returned without the kernel, in every mode. No other angle has a
+representable result, nor one halfway between two values. By Niven's theorem,
+the sine of a rational number of turns is rational only when it is 0, \\( \pm
+\tfrac{1}{2} \\) or \\( \pm 1 \\), and the values \\( \pm \tfrac{1}{2} \\) are
+taken at twelfths of a turn only: the denominator of such an angle is a multiple
+of 3, which no binary and no decimal scale is. Every other result is irrational.
+
+**The bound.** Elsewhere the kernel is that of the angle in radians, on a rest
+with a smaller error, with the leading term of the sine always computed (the
+general case of the derivation). The stated bound, the derived bound \\( \eta
+\le 2^{-57} S \\), the range \\( \lvert r \rvert \le S \\), the sign and the
+symmetries hold as above. The property that the sine does not exceed its
+argument is one of radians and does not apply.
+
+**Periodicity.** `sin_cos_turns` of \\( x + n \\) is that of \\( x \\), bit for
+bit, for every integer \\( n \\) such that both are values of the format (in
+decimal, on the same side of zero). In a binary format with two fraction bits or
+more, `cos_turns` of \\( x \\) is `sin_turns` of \\( x + \tfrac{1}{4} \\), bit
+for bit.
+
+**Cost.** The binary reduction is two shifts in place of two products. The
+decimal one is a division of 32 bits by the scale and two products. The
+constants are ten more 128-bit inverses: 160 bytes.
+
 ## Measured worst case
 
 Against a reference computed with 256 fractional bits, on the sample of the unit
@@ -254,3 +337,14 @@ Monotonicity is not claimed for these functions.
 - Kani harnesses `trig_poly_total`, `trig_reduce_total`, `trig_magnitude_total`,
   `trig_zero` and `trig_small_total`: see
   [Proofs and their limits](../guide/proofs.md).
+- The pair and the turns. Unit tests in `src/trig.rs`: `inverse_powers_of_ten`
+  recomputes the constants; `binary_turns_reduce_exactly` and
+  `decimal_turns_reduce_within_the_bound` check the two reductions against big
+  integers; `quarter_turns_are_exact` (every format, every mode, both signs,
+  many turns away); `turns_round_once_in_every_mode` (one column per mode);
+  `the_pair_is_the_two_calls`. Oracle tests `turns_*`: the contract against the
+  reference in turns, the pairs against the separate calls, the period, the
+  symmetries and the quarter shift. Grid test `grid_turns`: every `F` and every
+  `D`, every mode, beside each twelfth and each sixteenth of a turn. Kani
+  harnesses `turns_fx_reduce_total`, `turns_dec_reduce_total`,
+  `turns_quarters_exact` and `turns_small_total`.

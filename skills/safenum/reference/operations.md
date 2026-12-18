@@ -14,27 +14,30 @@ midpoint (`docs/math/functions.md`).
 
 ## 32-bit types
 
-| Operation                          | Guarantee                        | `Fx32`           | `Dec32`          |
-| ---------------------------------- | -------------------------------- | ---------------- | ---------------- |
-| `checked_add`, `checked_sub`       | exact                            | 3 (9)            | 3 (9)            |
-| `checked_mul_int`                  | exact                            | a few            | a few            |
-| `checked_div_int`                  | rounded once                     | 23 (34)          | 23 (34)          |
-| `checked_mul`, `checked_mul_to`    | rounded once                     | 10 (12)          | 61 (65)          |
-| `checked_mul_add`                  | rounded once, on the sum         | 16 (18)          | 63 (67)          |
-| `checked_div`, `checked_div_to`    | rounded once                     | 116 (240)        | 108 (226)        |
-| `checked_rescale`                  | rounded once or exact            | 9 (12)           | 24 (30)          |
-| `round_to_int`                     | rounded once                     | a few            | 22 (27)          |
-| to the other base                  | rounded once                     | 8 (10)           | 67 (70)          |
-| `checked_lerp`                     | rounded once                     | 19 (22)          | not measured     |
-| `checked_recip`                    | rounded once                     | 99 (120)         | 15 (24)          |
-| `checked_sqrt`, `checked_hypot`    | rounded once                     | 586 (596)        | 586 (595)        |
-| `checked_exp`, `checked_exp2`      | faithful                         | 337 (510)        | 312 (514)        |
-| `checked_ln`, `checked_log2`       | faithful                         | 540 (625)        | 549 (635)        |
-| `sin`, `cos`                       | faithful                         | 613 (801)        | 614 (807)        |
-| `checked_powi`                     | exact where small, else faithful | 637 (2530)       | not measured     |
-| `checked_pow`                      | faithful                         | 1809 (2843)      | 1855 (2890)      |
-| `checked_atan2`                    | faithful                         | 1332 (1818)      | 1348 (1829)      |
-| `checked_to_degrees`, `to_radians` | rounded once                     | 31 (34), 21 (23) | 31 (34), 21 (23) |
+| Operation                          | Guarantee                                     | `Fx32`           | `Dec32`          |
+| ---------------------------------- | --------------------------------------------- | ---------------- | ---------------- |
+| `checked_add`, `checked_sub`       | exact                                         | 3 (9)            | 3 (9)            |
+| `checked_mul_int`                  | exact                                         | a few            | a few            |
+| `checked_div_int`                  | rounded once                                  | 23 (34)          | 23 (34)          |
+| `checked_mul`, `checked_mul_to`    | rounded once                                  | 10 (12)          | 61 (65)          |
+| `checked_mul_add`                  | rounded once, on the sum                      | 16 (18)          | 63 (67)          |
+| `checked_div`, `checked_div_to`    | rounded once                                  | 116 (240)        | 108 (226)        |
+| `checked_rescale`                  | rounded once or exact                         | 9 (12)           | 24 (30)          |
+| `round_to_int`                     | rounded once                                  | a few            | 22 (27)          |
+| to the other base                  | rounded once                                  | 8 (10)           | 67 (70)          |
+| `checked_lerp`                     | rounded once                                  | 19 (22)          | not measured     |
+| `checked_recip`                    | rounded once                                  | 99 (120)         | 15 (24)          |
+| `checked_sqrt`, `checked_hypot`    | rounded once                                  | 586 (596)        | 586 (595)        |
+| `checked_exp`, `checked_exp2`      | faithful                                      | 337 (510)        | 312 (514)        |
+| `checked_ln`, `checked_log2`       | faithful                                      | 540 (625)        | 549 (635)        |
+| `sin`, `cos`                       | faithful                                      | 600 (783)        | 601 (789)        |
+| `sin_cos`                          | faithful, the two values of `sin` and `cos`   | 1068 (1249)      | 1076 (1254)      |
+| `sin_turns`, `cos_turns`           | faithful; exact at the quarter turns          | 598 (785)        | 602 (799)        |
+| `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 1060 (1266)      | 1121 (1280)      |
+| `checked_powi`                     | exact where small, else faithful              | 637 (2530)       | not measured     |
+| `checked_pow`                      | faithful                                      | 1809 (2843)      | 1855 (2890)      |
+| `checked_atan2`                    | faithful                                      | 1332 (1818)      | 1348 (1829)      |
+| `checked_to_degrees`, `to_radians` | rounded once                                  | 31 (34), 21 (23) | 31 (34), 21 (23) |
 
 `checked_mul` and `saturating_mul` keep the format of the operands, on the four
 types. Name the output with `checked_mul_to` when the formats differ.

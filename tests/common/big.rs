@@ -422,6 +422,23 @@ pub fn sin_cos_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) 
     (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
 }
 
+/// `sin(2 pi raw / den) * scale` or, with `cosine`, the cosine: the angle
+/// `raw / den` is in turns. Whether the result is negative, and its
+/// magnitude as a fixed-point real, exact at a whole number of quarter
+/// turns.
+pub fn sin_cos_turns_ref(raw: i64, den: u64, scale: u64, cosine: bool) -> (bool, Big) {
+    // The angle in quarter turns, less its whole turns: k + r / den.
+    let m = raw.unsigned_abs() as u128 * 4 % (den as u128 * 4);
+    let (k, r) = ((m / den as u128) as u64, (m % den as u128) as u64);
+    let angle = Big::real(r).div_u64(den).mul_real(&pi().shr(1));
+    let (sin, cos) = sin_cos_real(&angle);
+    // cos(x) = sin(x + pi / 2); by quarter turns: sin, cos, -sin, -cos.
+    let quarter = (k + cosine as u64) % 4;
+    let magnitude = if quarter.is_multiple_of(2) { sin } else { cos };
+    let negative = (quarter >= 2) != (!cosine && raw < 0);
+    (negative && !magnitude.is_zero(), magnitude.mul_u64(scale))
+}
+
 /// `atan(u)` for a fixed-point real `u` below one, from the alternating
 /// series `sum (-1)^k u^(2k + 1) / (2k + 1)`.
 fn atan_series(u: &Big) -> Big {
