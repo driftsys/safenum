@@ -849,18 +849,18 @@ pub(crate) const fn scale_root(twos: u32, fives: u32, b: u64) -> Option<u64> {
     }
     #[expect(clippy::cast_possible_truncation, reason = "b is below 64")]
     let b = b as u32;
-    match (
+    // The power of five fits: it is at most the product. The root is below
+    // 2^32, so the shift loses no bit.
+    if let (Some(0), Some(0), Some(i), Some(j)) = (
         twos.checked_rem(b),
         fives.checked_rem(b),
         twos.checked_div(b),
         fives.checked_div(b),
-    ) {
-        // The root is below 2^32, so the shift loses no bit.
-        (Some(0), Some(0), Some(i), Some(j)) => match pow_u64(5, j) {
-            Some(odd) => odd.checked_shl(i),
-            None => None,
-        },
-        _ => None,
+    ) && let Some(odd) = pow_u64(5, j)
+    {
+        odd.checked_shl(i)
+    } else {
+        None
     }
 }
 
@@ -886,23 +886,24 @@ pub(crate) const fn is_even_power_residue(n: u64, v: u32) -> bool {
 const fn root_search(n: u64, c: u32) -> Option<u64> {
     // floor(log2(r)) = floor(floor(log2(n)) / c).
     // `n | 1` has the leading bit of `n` and is visibly not zero.
-    let Some(top) = (n | 1).ilog2().checked_div(c) else {
-        return None;
-    };
-    let mut r = 1u64 << top;
-    let mut mask = r >> 1;
-    while mask != 0 {
-        if let Some(v) = pow_u64(r + mask, c)
-            && v <= n
-        {
-            r += mask;
+    if let Some(top) = (n | 1).ilog2().checked_div(c) {
+        let mut r = 1u64 << top;
+        let mut mask = r >> 1;
+        while mask != 0 {
+            if let Some(v) = pow_u64(r + mask, c)
+                && v <= n
+            {
+                r += mask;
+            }
+            mask >>= 1;
         }
-        mask >>= 1;
+        if let Some(v) = pow_u64(r, c)
+            && v == n
+        {
+            return Some(r);
+        }
     }
-    match pow_u64(r, c) {
-        Some(v) if v == n => Some(r),
-        _ => None,
-    }
+    None
 }
 
 /// The integer `s` with `s^b = p`, if there is one, for `b >= 2`.
