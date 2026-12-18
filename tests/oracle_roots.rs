@@ -4,10 +4,12 @@
 //! This file: the square root, the reciprocal, the hypotenuse and interpolation on the 32-bit types.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::{exact_round, fit, is_rounded_sqrt};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
+use strategy::*;
 
 macro_rules! recip_hypot {
     ($name:ident, $d:literal, $f:literal) => {

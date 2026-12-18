@@ -4,10 +4,12 @@
 //! This file: the exact and the rounded arithmetic of the 32-bit types.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::{exact_round, exact_round_wide, fit, fit64, is_rounded_quotient, sat, sat64};
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding, div_round};
+use strategy::*;
 
 /// The exact sum of the products `xs[i] * ys[i]`, or `None` if it leaves an
 /// i128. It adds the high and the low halves of the products apart, so no

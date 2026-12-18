@@ -4,15 +4,17 @@
 //! This file: the faithful functions of the 64-bit types.
 
 mod common;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     PowiSpec, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
     check_faithful_wide, check_trig_wide, exp_ref_wide, exp_window_wide, log_eta, log_eta_wide,
     pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
-use common::strategy::*;
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding};
+use strategy::*;
 
 /// Arguments of a 64-bit exponential: any raw value, and values in the
 /// window where the result is neither zero nor out of range.

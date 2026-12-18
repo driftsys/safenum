@@ -4,14 +4,16 @@
 //! This file: the faithful functions of the 32-bit types.
 
 mod common;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
     exp_window, log_eta,
 };
-use common::strategy::*;
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
+use strategy::*;
 
 /// Arguments of an exponential: any raw value, and values in the window
 /// where the result is neither zero nor out of range.

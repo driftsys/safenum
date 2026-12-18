@@ -4,10 +4,12 @@
 //! This file: the conversions between the two bases and the changes of scale.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::{display_ref, exact_round, fit, parse_ref, sat};
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
+use strategy::*;
 
 macro_rules! conversions {
     ($name:ident, $d:literal, $f:literal) => {

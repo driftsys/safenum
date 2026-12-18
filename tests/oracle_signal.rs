@@ -4,13 +4,15 @@
 //! This file: signals and filters, on 32 and 64 bits.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::{MODES, exact_round, fit, fit64};
 use proptest::prelude::*;
 use safenum::{
     Dec32, Dec64, Fx32, Fx64, Integrator, Linear, LowPass, MovingAverage, Rounding, Signal,
     SignalDef,
 };
+use strategy::*;
 
 /// Raw integers of a bus field: small, of 32 bits either way, and extreme.
 fn bus_raw() -> impl Strategy<Value = i64> {

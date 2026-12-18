@@ -6,9 +6,11 @@
 #![cfg(feature = "float")]
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
+use strategy::*;
 
 /// The float conversions (feature `float`), against exact integer checks
 /// and, where one operation of the hardware is correctly rounded, against it.

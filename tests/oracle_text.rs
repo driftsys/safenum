@@ -4,13 +4,15 @@
 //! This file: decimal text: display, parsing and the byte buffer.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::{
     binary_text, check_text, decimal_text_ref, display_ref, exact_round, exact_round_wide, fit,
     fit64, fx32_parse_ref, fx64_parse_ref, parse_ref,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, FxDisplay, Rounding};
+use strategy::*;
 
 macro_rules! fx_display {
     ($name:ident, $f:literal, $digits:literal) => {

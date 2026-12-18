@@ -4,7 +4,8 @@
 //! This file: the arithmetic, the conversions, the roots and interpolation of the 64-bit types.
 
 mod common;
-use common::strategy::*;
+#[path = "common/strategy.rs"]
+mod strategy;
 use common::wide::{FAR, U256, exact_round_256, is_rounded_sqrt_256, sqrt_ref_256};
 use common::{
     display_ref, exact_round, exact_round_wide, fit, fit64, interp_ref_wide,
@@ -12,6 +13,7 @@ use common::{
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding};
+use strategy::*;
 
 /// The rounded quotient of the definition: the one integer beside the exact
 /// quotient that the definition of the mode accepts, and the only one.

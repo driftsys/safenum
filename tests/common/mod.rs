@@ -9,7 +9,6 @@ pub mod big;
 pub mod faithful;
 #[cfg(feature = "float")]
 pub mod float;
-pub mod strategy;
 pub mod wide;
 
 use safenum::{ParseDecError, Rounding};

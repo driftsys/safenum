@@ -1,7 +1,11 @@
+// Not a module of `common`: the fuzz targets include `common` and have no
+// proptest. Each oracle file includes this one by path.
+#![allow(dead_code)]
+
 //! Strategies and small references shared by the oracle tests
 //! (`tests/oracle_*.rs`).
 
-use super::MODES;
+use crate::common::MODES;
 use proptest::prelude::*;
 use safenum::Rounding;
 
