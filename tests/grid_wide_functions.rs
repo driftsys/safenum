@@ -25,8 +25,8 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, log_ref};
 use faithful::{
-    check_atan2_wide, check_exp_wide, check_faithful_wide, check_trig_wide, exp_ref_wide,
-    exp_window_wide, log_eta_wide, pow_spec_wide, powi_spec_wide,
+    angle_ref, check_atan2_wide, check_exp_wide, check_faithful_wide, check_trig_wide,
+    exp_ref_wide, exp_window_wide, log_eta_wide, pow_spec_wide, powi_spec_wide,
 };
 use safenum::{Dec64, Fx64, Rounding};
 use shared::*;
@@ -817,6 +817,108 @@ fn grid_pow64() {
     );
     each!(
         dec_pow_chk64,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Angles of the 64-bit range: the grid with a few random values, and the
+/// values beside the largest one whose degrees fit.
+fn angle_args64(seed: u64) -> Vec<i64> {
+    let mut v = grid64(seed);
+    v.extend((-3..=3).flat_map(|e| [160_978_210_179_491_619 + e, -160_978_210_179_491_619 + e]));
+    v
+}
+
+fn angle_chk64(
+    what: &str,
+    raw: i64,
+    degrees: impl Fn(Rounding) -> (Option<i64>, i64),
+    radians: impl Fn(Rounding) -> i64,
+) {
+    let fit = |x: i128| i64::try_from(x).ok();
+    let clamp = |x: i128| x.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    for m in MODES {
+        let deg = angle_ref(raw, true, m);
+        assert_eq!(
+            degrees(m),
+            (fit(deg), clamp(deg)),
+            "{what} to_degrees {raw} {m:?}"
+        );
+        assert_eq!(
+            radians(m) as i128,
+            angle_ref(raw, false, m),
+            "{what} to_radians {raw} {m:?}"
+        );
+    }
+    // Floor and Ceil are one step apart around every other mode, and
+    // equal only at zero.
+    let (lo, hi) = (radians(Floor), radians(Ceil));
+    assert_eq!(hi - lo, (raw != 0) as i64, "{what} to_radians {raw}");
+    assert_eq!(
+        radians(Trunc),
+        if raw < 0 { hi } else { lo },
+        "{what} to_radians {raw}"
+    );
+    let near = radians(NearestTiesEven);
+    assert!(near == lo || near == hi, "{what} to_radians {raw}");
+    assert_eq!(
+        (radians(NearestTiesAway), radians(NearestTiesUp)),
+        (near, near),
+        "{what} to_radians {raw}"
+    );
+}
+
+fn fx64_angle_chk<const F: u32>() {
+    for raw in angle_args64(F as u64 * 2221 + 23) {
+        let x = Fx64::<F>::from_raw(raw);
+        angle_chk64(
+            &format!("Fx64<{F}>"),
+            raw,
+            |m| {
+                (
+                    x.checked_to_degrees(m).map(|y| y.raw()),
+                    x.saturating_to_degrees(m).raw(),
+                )
+            },
+            |m| x.to_radians(m).raw(),
+        );
+    }
+}
+
+fn dec64_angle_chk<const D: u32>() {
+    for raw in angle_args64(D as u64 * 4447 + 29) {
+        let x = Dec64::<D>::from_raw(raw);
+        angle_chk64(
+            &format!("Dec64<{D}>"),
+            raw,
+            |m| {
+                (
+                    x.checked_to_degrees(m).map(|y| y.raw()),
+                    x.saturating_to_degrees(m).raw(),
+                )
+            },
+            |m| x.to_radians(m).raw(),
+        );
+    }
+}
+
+/// The 64-bit degrees and radians in every format and every mode, against
+/// the correctly rounded product; and the six results of one call against
+/// each other.
+#[test]
+fn grid_angle64() {
+    each!(
+        fx64_angle_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_angle_chk,
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]

@@ -19,7 +19,9 @@ fx32_powi                  10      668     2729
 fx32_pow                    8     1921     3045
 fx32_sin                    8      613      795
 fx32_cos                    8      549      801
-fx32_atan2                 10     1332     1818
+fx32_atan2                 15     1332     1818
+fx32_to_degrees            14       53       55
+fx32_to_radians            10       61       63
 fx32_lerp                  11       19       22
 dec32_mul                  11       61       65
 dec32_mul_to               15       61       65
@@ -39,7 +41,9 @@ dec32_exp                  10      312      514
 dec32_ln                   10      549      635
 dec32_pow                   8     1976     3102
 dec32_sin                   8      614      807
-dec32_atan2                 8     1348     1829
+dec32_atan2                15     1348     1829
+dec32_to_degrees           14       53       55
+dec32_to_radians            8       61       63
 fx64_midpoint              10       18       18
 add64                       6       11       11
 fx64_mul                   11       62       67
@@ -47,7 +51,9 @@ fx64_div                   10      355      368
 fx64_to_dec                 9       33       38
 fx64_sin                    9     1083     1129
 fx64_cos                   11     1071     1125
-fx64_atan2                 11     1345     1956
+fx64_atan2                 12     1345     1956
+fx64_to_degrees            11      126      130
+fx64_to_radians            11      142      146
 fx64_lerp                  10       47       56
 fx64_interp                 9      407      432
 fx64_display               11       39       44
@@ -69,7 +75,9 @@ dec64_round_to_int         11       65       66
 dec64_fract                 9       40       40
 dec64_rescale               9       65       66
 dec64_sin                  10     1025     1072
-dec64_atan2                10     1349     1959
+dec64_atan2                12     1349     1959
+dec64_to_degrees           11      126      130
+dec64_to_radians           10      142      146
 dec64_lerp                 10       94      106
 dec64_exp                  10      660      986
 dec64_exp2                 10      934     1060

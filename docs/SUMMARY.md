@@ -18,6 +18,7 @@
   - [The square root](math/sqrt.md)
   - [Linear interpolation](math/interpolation.md)
   - [Reciprocal and hypotenuse](math/recip-hypot.md)
+  - [Degrees and radians](math/angles.md)
   - [The exponentials](math/exp.md)
   - [The logarithms](math/log.md)
   - [The exponentials on 64 bits](math/wide-exp.md)

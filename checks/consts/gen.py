@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The source of the numbers in src/consts.rs.
+"""The source of the numbers in src/consts.rs and in src/angle.rs.
 
 Computes each constant with 250 digits and derives the two values that
 src/consts.rs holds for it:
@@ -11,6 +11,11 @@ src/consts.rs holds for it:
 It then replays, on integers, the two roundings of the library and the
 independent one of the tests, at every scale (`D <= 18`, `F <= 62`), and
 compares each with the correctly rounded value.
+
+For src/angle.rs it derives the two factors, `180 / pi` and `pi / 180`, as
+`round(c * 2^88)` and `round(c * 2^192)`, and checks that the error of each is
+far below the distance from any product to a rounding boundary, which it finds
+from the continued fraction of the factor.
 
     python3 checks/consts/gen.py          print the table
     python3 checks/consts/gen.py --check  compare it with src/consts.rs
@@ -136,6 +141,84 @@ def read_source(path):
     return held, refs
 
 
+# The factors of src/angle.rs: name, value, in the order of that file.
+ANGLES = [("DEGREES", 180 / pi), ("RADIANS", pi / 180)]
+
+
+def closest_boundary(c, bound):
+    """How close `raw * c` comes to a rounding boundary, for `0 < raw <= bound`.
+
+    A boundary is an integer or the middle of two, so the distance is half
+    that of `raw * 2c` to an integer. The raw values that set a record for
+    it are the denominators of the convergents of `2c`: the last one not
+    above `bound` gives the smallest distance. Returns it with that raw value.
+    """
+    theta = 2 * c
+    x = theta
+    h0, h1 = 1, int(floor(x))
+    k0, k1 = 0, 1
+    best = None
+    while True:
+        x = 1 / (x - floor(x))
+        a = int(floor(x))
+        h0, h1 = h1, a * h1 + h0
+        k0, k1 = k1, a * k1 + k0
+        if k1 > bound:
+            return best
+        best = (abs(k1 * theta - h1) / 2, k1)
+
+
+def compute_angles():
+    """Each factor as (name, hi, lo, words, notes): `round(c * 2^88)` in two
+    words, `round(c * 2^192)` in four, and the margins that make the rounded
+    product the correctly rounded one."""
+    rows = []
+    for name, c in ANGLES:
+        notes = []
+        factors = []
+        for shift, bound, label in ((88, 1 << 31, "32 bits"), (192, 1 << 63, "64 bits")):
+            k = nearest(c * mpf(2) ** shift)
+            # The product by the factor is off by at most bound / 2^(shift + 1).
+            error = mpf(bound) / mpf(2) ** (shift + 1)
+            distance, raw = closest_boundary(c, bound)
+            assert error * 2**20 < distance, (name, label)
+            notes.append(f"{name} on {label}: closest to a boundary at raw = {raw}, "
+                         f"2^{float(log(distance, 2)):.1f} of a step away; the factor "
+                         f"moves the product by at most 2^{float(log(error, 2)):.0f}")
+            factors.append(k)
+        k88, k192 = factors
+        assert k88 >> 64 < 1 << 30 and k192 >> 192 < 1 << 6, name
+        words = [(k192 >> (64 * i)) & MASK for i in range(3)] + [k192 >> 192]
+        rows.append((name, k88 >> 64, k88 & MASK, words, notes))
+    return rows
+
+
+def read_angles(path):
+    """What src/angle.rs holds: {name: [hi, lo]} and {name_WIDE: [w0..w3]}."""
+    text = path.read_text(encoding="utf-8")
+    return {
+        m[1]: [int(w, 16) for w in re.findall(r"0x[0-9a-f]+|\b0\b", m[2])]
+        for m in re.finditer(r"const (\w+): (?:Wide)?Factor = (?:Wide)?Factor \{(.*?)\};", text, re.S)
+    }
+
+
+def check_angles(root):
+    held = read_angles(root / "src" / "angle.rs")
+    rows = compute_angles()
+    failed = False
+    want = {}
+    for name, hi, lo, words, _ in rows:
+        want[name] = [hi, lo]
+        want[name + "_WIDE"] = words
+    for name in sorted(set(want) | set(held)):
+        if held.get(name) != want.get(name):
+            show = lambda ws: None if ws is None else [hex(w) for w in ws]
+            print(f"consts-check: {name}: src/angle.rs holds {show(held.get(name))}, "
+                  f"computed {show(want.get(name))}", file=sys.stderr)
+            failed = True
+    return failed, rows
+
+
 def main():
     rows, closest = compute()
     if "--check" not in sys.argv[1:]:
@@ -144,10 +227,15 @@ def main():
         print("closest to a tie (distance in steps):", file=sys.stderr)
         for margin, where in closest:
             print(f"  {margin:.6f}  {where}", file=sys.stderr)
+        for name, hi, lo, words, notes in compute_angles():
+            print(f"{name} | hi {hi:#x} | lo {lo:#018x}")
+            print(f"{name}_WIDE | " + " | ".join(f"w{i} {w:#018x}" for i, w in enumerate(words)))
+            for note in notes:
+                print(f"  {note}", file=sys.stderr)
         return 0
-    source = pathlib.Path(__file__).resolve().parents[2] / "src" / "consts.rs"
-    held, refs = read_source(source)
-    failed = False
+    root = pathlib.Path(__file__).resolve().parents[2]
+    held, refs = read_source(root / "src" / "consts.rs")
+    failed, angles = check_angles(root)
     for name, bits, shift, n37, _ in rows:
         if held.get(name) != (bits, shift):
             print(f"consts-check: {name}: src/consts.rs holds {held.get(name)}, "
@@ -166,6 +254,8 @@ def main():
     print(f"consts-check: {len(rows)} constants agree with src/consts.rs, at every "
           f"scale; the closest to a tie is {closest[0][0]:.4f} of a step away "
           f"({closest[0][1]})")
+    print(f"consts-check: {2 * len(angles)} factors agree with src/angle.rs, and each "
+          f"rounds every product correctly")
     return 0
 
 

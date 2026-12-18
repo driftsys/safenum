@@ -8,7 +8,7 @@ mod common;
 mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    PowiSpec, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
+    PowiSpec, angle_ref, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
     check_faithful_wide, check_trig_wide, exp_ref_wide, exp_window_wide, log_eta, log_eta_wide,
     pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
@@ -759,3 +759,61 @@ trig64_narrow!(trig64_narrow_dec0_fx0, 0, 0);
 trig64_narrow!(trig64_narrow_dec9_fx30, 9, 30);
 
 trig64_narrow!(trig64_narrow_dec4_fx16, 4, 16);
+
+/// Angles to convert on 64 bits: any raw value, the small ones, and the
+/// values beside the largest one whose degrees fit (`i64::MAX * pi / 180`).
+fn angle_arg64() -> impl Strategy<Value = i64> {
+    prop_oneof![
+        3 => raw64(),
+        1 => -2000i64..=2000,
+        1 => (-40i64..=40).prop_map(|e| 160_978_210_179_491_619 + e),
+        1 => (-40i64..=40).prop_map(|e| -160_978_210_179_491_619 + e),
+    ]
+}
+
+macro_rules! angle64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                /// The degrees and the radians are the correctly rounded
+                /// products, and the degrees are refused or clamped when
+                /// they do not fit.
+                #[test]
+                fn fx_degrees_radians(r in angle_arg64(), m in mode()) {
+                    let x = Fx64::<$f>::from_raw(r);
+                    let deg = angle_ref(r, true, m);
+                    prop_assert_eq!(x.checked_to_degrees(m).map(|y| y.raw() as i128), common::fit64(deg));
+                    prop_assert_eq!(x.saturating_to_degrees(m).raw() as i128, common::sat64(deg));
+                    prop_assert_eq!(x.to_radians(m).raw() as i128, angle_ref(r, false, m));
+                }
+
+                #[test]
+                fn dec_degrees_radians(r in angle_arg64(), m in mode()) {
+                    let x = Dec64::<$d>::from_raw(r);
+                    let deg = angle_ref(r, true, m);
+                    prop_assert_eq!(x.checked_to_degrees(m).map(|y| y.raw() as i128), common::fit64(deg));
+                    prop_assert_eq!(x.saturating_to_degrees(m).raw() as i128, common::sat64(deg));
+                    prop_assert_eq!(x.to_radians(m).raw() as i128, angle_ref(r, false, m));
+                }
+
+                /// A value of the 32-bit range converts as on 32 bits.
+                #[test]
+                fn agrees_with_32_bits(r in raw(), m in mode()) {
+                    let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                    prop_assert_eq!(n.to_radians(m).raw() as i64, w.to_radians(m).raw());
+                    prop_assert_eq!(
+                        n.saturating_to_degrees(m).raw() as i64,
+                        w.saturating_to_degrees(m).raw().clamp(i32::MIN as i64, i32::MAX as i64)
+                    );
+                }
+            }
+        }
+    };
+}
+
+angle64!(angle64_dec2_fx24, 2, 24);
+
+angle64!(angle64_dec0_fx0, 0, 0);
+
+angle64!(angle64_dec9_fx62, 9, 62);
