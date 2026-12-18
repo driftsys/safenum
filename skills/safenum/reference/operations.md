@@ -30,14 +30,14 @@ midpoint (`docs/math/functions.md`).
 | `checked_sqrt`, `checked_hypot`    | rounded once                                  | 586 (596)        | 586 (595)        |
 | `checked_exp`, `checked_exp2`      | faithful                                      | 337 (510)        | 312 (514)        |
 | `checked_ln`, `checked_log2`       | faithful                                      | 540 (625)        | 549 (635)        |
-| `sin`, `cos`                       | faithful                                      | 600 (783)        | 601 (789)        |
-| `sin_cos`                          | faithful, the two values of `sin` and `cos`   | 1068 (1249)      | 1076 (1254)      |
-| `sin_turns`, `cos_turns`           | faithful; exact at the quarter turns          | 598 (785)        | 602 (799)        |
-| `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 1060 (1266)      | 1121 (1280)      |
+| `sin`, `cos`                       | faithful                                      | 610 (784)        | 610 (790)        |
+| `sin_cos`                          | faithful, the two values of `sin` and `cos`   | 1085 (1250)      | 1092 (1255)      |
+| `sin_turns`, `cos_turns`           | faithful; exact at the quarter turns          | 607 (786)        | 611 (800)        |
+| `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 1077 (1267)      | 1138 (1281)      |
 | `checked_powi`                     | exact where small, else faithful              | 637 (2530)       | not measured     |
 | `checked_pow`                      | faithful                                      | 1809 (2843)      | 1855 (2890)      |
 | `checked_atan2`                    | faithful                                      | 1332 (1818)      | 1348 (1829)      |
-| `checked_to_degrees`, `to_radians` | rounded once                                  | 31 (34), 21 (23) | 31 (34), 21 (23) |
+| `checked_to_degrees`, `to_radians` | rounded once                                  | 32 (35), 21 (24) | 32 (35), 21 (24) |
 
 `checked_mul` and `saturating_mul` keep the format of the operands, on the four
 types. Name the output with `checked_mul_to` when the formats differ.
@@ -54,7 +54,7 @@ No mathematical function. `Fx64<32>` and `Dec64<4>` were measured.
 | `checked_div_int`                  | rounded once          | not measured     | 130 (309)        |
 | `checked_rescale`                  | rounded once or exact | not measured     | 65 (66)          |
 | to the other base                  | rounded once          | 33 (38)          | 160 (162)        |
-| `checked_to_degrees`, `to_radians` | rounded once          | 75 (78), 55 (55) | 75 (78), 55 (55) |
+| `checked_to_degrees`, `to_radians` | rounded once          | 76 (79), 56 (56) | 76 (79), 56 (56) |
 
 ## Signals and filters
 
