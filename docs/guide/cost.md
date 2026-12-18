@@ -116,7 +116,7 @@ Three points follow for the choice of a format and of an operation.
   reciprocal, not one bit at a time. Their sums cost the same. The square root
   costs about twice the 32-bit one: it takes the root of the high word, then one
   division and one correction. A power with a fractional exponent costs about
-  the same on 64 bits as on 32.
+  half more on 64 bits than on 32.
 - **A power costs the most for the simplest exponents.** A square root written
   as `checked_pow` with the exponent 1/2 costs three to four times a power with
   an arbitrary exponent, and over ten times `checked_sqrt`: it searches for an
