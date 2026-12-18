@@ -25,8 +25,8 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta, pow_spec,
-    powi_spec,
+    angle_ref, check_atan2, check_faithful, check_faithful_signed, check_trig, exp_window, log_eta,
+    pow_spec, powi_spec,
 };
 use safenum::{Dec32, Fx32, Rounding};
 use shared::*;
@@ -824,4 +824,108 @@ fn grid_atan() {
         ]
     );
     each!(dec_atan_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+/// Angles of the 32-bit range: the grid, a few random values, and the
+/// values beside the largest one whose degrees fit.
+fn angle_args(seed: u64) -> Vec<i32> {
+    // The grid, then the first random values that follow it.
+    let mut v: Vec<i32> = singles(seed)
+        .into_iter()
+        .take(grid().len() + 2000)
+        .collect();
+    v.extend((-3..=3).flat_map(|e| [37_480_660 + e, -37_480_660 + e]));
+    v
+}
+
+/// The six results of a conversion against each other: `Floor` and `Ceil`
+/// are one step apart around every other mode, and equal only at zero.
+fn angle_modes_chk(what: &str, raw: i32, call: impl Fn(Rounding) -> i128) {
+    let (lo, hi) = (call(Floor), call(Ceil));
+    assert_eq!(hi - lo, (raw != 0) as i128, "{what}");
+    assert_eq!(call(Trunc), if raw < 0 { hi } else { lo }, "{what}");
+    let near = call(NearestTiesEven);
+    assert!(near == lo || near == hi, "{what}");
+    assert_eq!(call(NearestTiesAway), near, "{what}");
+    assert_eq!(call(NearestTiesUp), near, "{what}");
+}
+
+fn angle_chk(
+    what: &str,
+    raw: i32,
+    degrees: impl Fn(Rounding) -> (Option<i32>, i32),
+    radians: impl Fn(Rounding) -> i32,
+) {
+    for m in MODES {
+        let deg = angle_ref(raw as i64, true, m);
+        let want = fits(deg).then_some(deg as i32);
+        assert_eq!(
+            degrees(m),
+            (want, sat(deg)),
+            "{what} to_degrees {raw} {m:?}"
+        );
+        assert_eq!(
+            radians(m) as i128,
+            angle_ref(raw as i64, false, m),
+            "{what} to_radians {raw} {m:?}"
+        );
+    }
+    angle_modes_chk(&format!("{what} to_radians {raw}"), raw, |m| {
+        radians(m) as i128
+    });
+    // The clamped degrees agree with the unclamped ones where they fit.
+    if degrees(Floor).0.is_some() && degrees(Ceil).0.is_some() {
+        angle_modes_chk(&format!("{what} to_degrees {raw}"), raw, |m| {
+            degrees(m).1 as i128
+        });
+    }
+}
+
+fn fx_angle_chk<const F: u32>() {
+    for raw in angle_args(F as u64 * 2221 + 17) {
+        let x = Fx32::<F>::from_raw(raw);
+        angle_chk(
+            &format!("Fx32<{F}>"),
+            raw,
+            |m| {
+                (
+                    x.checked_to_degrees(m).map(|y| y.raw()),
+                    x.saturating_to_degrees(m).raw(),
+                )
+            },
+            |m| x.to_radians(m).raw(),
+        );
+    }
+}
+
+fn dec_angle_chk<const D: u32>() {
+    for raw in angle_args(D as u64 * 4447 + 19) {
+        let x = Dec32::<D>::from_raw(raw);
+        angle_chk(
+            &format!("Dec32<{D}>"),
+            raw,
+            |m| {
+                (
+                    x.checked_to_degrees(m).map(|y| y.raw()),
+                    x.saturating_to_degrees(m).raw(),
+                )
+            },
+            |m| x.to_radians(m).raw(),
+        );
+    }
+}
+
+/// The degrees and the radians in every format and every mode, against
+/// the correctly rounded product; and the six results of one call against
+/// each other.
+#[test]
+fn grid_angle() {
+    each!(
+        fx_angle_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_angle_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }

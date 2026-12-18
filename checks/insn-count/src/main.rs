@@ -162,6 +162,8 @@ operations! {
     fx32_sin: |a, b| (F::from_raw(a).sin(MODE), b);
     fx32_cos: |a, b| (F::from_raw(a).cos(MODE), b);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
+    fx32_to_degrees: |a, b| (F::from_raw(a).checked_to_degrees(MODE), b);
+    fx32_to_radians: |a, b| (F::from_raw(a).to_radians(MODE), b);
     fx32_lerp: |a, b| F::from_raw(a).checked_lerp(F::from_raw(b), Fx32::<16>::from_raw(a & 0xffff), MODE);
 
     dec32_mul: |a, b| D::from_raw(a).checked_mul(D::from_raw(b), MODE);
@@ -193,6 +195,8 @@ operations! {
     dec32_pow_tenth: |a, b| (D::from_raw(positive(small(a))).checked_pow(D::from_raw(1000), MODE), b);
     dec32_sin: |a, b| (D::from_raw(a).sin(MODE), b);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
+    dec32_to_degrees: |a, b| (D::from_raw(a).checked_to_degrees(MODE), b);
+    dec32_to_radians: |a, b| (D::from_raw(a).to_radians(MODE), b);
 
     fx64_midpoint: |a, b| F64::from_raw(wide(a, b)).midpoint(F64::from_raw(wide(b, a)), MODE);
     add64: |a, b| F64::from_raw(wide(a, b)).checked_add(F64::from_raw(wide(b, a)));
@@ -202,6 +206,8 @@ operations! {
     fx64_sin: |a, b| (F64::from_raw(wide(a, b)).sin(MODE), b);
     fx64_cos: |a, b| (F64::from_raw(wide(a, b)).cos(MODE), b);
     fx64_atan2: |a, b| F64::from_raw(wide(a, b)).checked_atan2(F64::from_raw(wide(b, a)), MODE);
+    fx64_to_degrees: |a, b| (F64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
+    fx64_to_radians: |a, b| (F64::from_raw(wide(a, b)).to_radians(MODE), b);
     fx64_lerp: |a, b| F64::from_raw(wide(a, b)).checked_lerp(F64::from_raw(wide(b, a)), Fx64::<16>::from_raw((a & 0xffff) as i64), MODE);
     fx64_interp: |a, b| {
         let xs = [F64::from_raw(i64::MIN), F64::from_raw(wide(b, a) | 1), F64::from_raw(i64::MAX)];
@@ -236,6 +242,8 @@ operations! {
     dec64_rescale: |a, b| D64::from_raw(wide(a, b)).checked_rescale::<2>(MODE);
     dec64_sin: |a, b| (D64::from_raw(wide(a, b)).sin(MODE), b);
     dec64_atan2: |a, b| D64::from_raw(wide(a, b)).checked_atan2(D64::from_raw(wide(b, a)), MODE);
+    dec64_to_degrees: |a, b| (D64::from_raw(wide(a, b)).checked_to_degrees(MODE), b);
+    dec64_to_radians: |a, b| (D64::from_raw(wide(a, b)).to_radians(MODE), b);
     dec64_lerp: |a, b| D64::from_raw(wide(a, b)).checked_lerp(D64::from_raw(wide(b, a)), Dec64::<4>::from_raw((a & 0x1fff) as i64), MODE);
     dec64_exp: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp(MODE), b);
     dec64_exp2: |a, b| (D64::from_raw((a >> 14) as i64).checked_exp2(MODE), b);

@@ -98,7 +98,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: just check
       - run: just shellcheck
-      # The numbers of src/consts.rs against a 250-digit computation.
+      # The numbers of src/consts.rs and src/angle.rs against a 250-digit
+      # computation.
       - name: install mpmath
         run: |
           set -o pipefail

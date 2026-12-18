@@ -71,6 +71,7 @@
     )
 )]
 
+mod angle;
 mod atan;
 mod atan64;
 mod buffer;
@@ -156,6 +157,7 @@ mod big;
 #[doc = include_str!("../docs/math/sqrt.md")]
 #[doc = include_str!("../docs/math/interpolation.md")]
 #[doc = include_str!("../docs/math/recip-hypot.md")]
+#[doc = include_str!("../docs/math/angles.md")]
 #[doc = include_str!("../docs/math/exp.md")]
 #[doc = include_str!("../docs/math/log.md")]
 #[doc = include_str!("../docs/math/pow.md")]

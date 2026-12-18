@@ -94,6 +94,9 @@ macro_rules! dec32 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_to_degrees(m));
+        bb(a.saturating_to_degrees(m));
+        bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
@@ -170,6 +173,9 @@ macro_rules! fx32 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_to_degrees(m));
+        bb(a.saturating_to_degrees(m));
+        bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
@@ -255,6 +261,9 @@ macro_rules! dec64 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_to_degrees(m));
+        bb(a.saturating_to_degrees(m));
+        bb(a.to_radians(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
@@ -323,6 +332,9 @@ macro_rules! fx64 {
         bb(a.cos(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_to_degrees(m));
+        bb(a.saturating_to_degrees(m));
+        bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.display::<0>(m).scaled());

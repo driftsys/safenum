@@ -24,6 +24,8 @@ fx32_pow_tenth            974     2433     3053
 fx32_sin                   39      622      796
 fx32_cos                   39      557      802
 fx32_atan2                 60     1353     1819
+fx32_to_degrees             9       32       35
+fx32_to_radians             3       21       24
 fx32_lerp                  13       19       23
 dec32_mul                  46       62       66
 dec32_mul_to               46       62       66
@@ -50,6 +52,8 @@ dec32_pow_fifth          3062     4659     5379
 dec32_pow_tenth          2354     3953     4704
 dec32_sin                  42      623      808
 dec32_atan2                78     1369     1830
+dec32_to_degrees            9       32       35
+dec32_to_radians            3       21       24
 fx64_midpoint              14       19       19
 add64                       7       12       12
 fx64_mul                   45       63       68
@@ -58,6 +62,8 @@ fx64_to_dec                23       34       39
 fx64_sin                 1071     1100     1130
 fx64_cos                 1065     1087     1126
 fx64_atan2               1051     1366     1957
+fx64_to_degrees            69       76       79
+fx64_to_radians            51       56       56
 fx64_lerp                  34       48       57
 fx64_interp                50      414      433
 fx64_display               27       39       45
@@ -84,6 +90,8 @@ dec64_fract                34       40       41
 dec64_rescale              48       66       67
 dec64_sin                1008     1041     1073
 dec64_atan2              1056     1370     1960
+dec64_to_degrees           69       76       79
+dec64_to_radians           51       56       56
 dec64_lerp                 80       95      107
 dec64_exp                  29      670      987
 dec64_exp2                878      949     1061

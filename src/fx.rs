@@ -1,6 +1,7 @@
 use crate::int128::{fit_i64, shr_round_wide};
 use crate::{
     Dec32, Rounding,
+    angle::{degrees, radians},
     atan::fx_atan2,
     convert::{
         at, div_round, fits_i32, interp_round, midpoint_i32, sat_i32, shr_round, sqrt_round, to_i32,
@@ -1019,6 +1020,60 @@ impl<const F: u32> Fx32<F> {
             Some(raw) => Self(raw),
             None => Self(0),
         }
+    }
+
+    /// `self`, an angle in radians, in degrees: `self * 180 / pi`, rounded
+    /// once per `mode`. `None` if the result does not fit: it is about 57.3
+    /// times `self`.
+    ///
+    /// The result is correctly rounded: it is the value that `mode` gives
+    /// for the exact product, for every input. The factor is irrational,
+    /// so no product but that of zero is a value of the format or a tie.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let one = Fx32::<16>::ONE;
+    /// // 180 / pi, that is 3754936.21 steps.
+    /// assert_eq!(one.checked_to_degrees(Rounding::Floor).unwrap().raw(), 3_754_936);
+    /// assert_eq!(one.checked_to_degrees(Rounding::Ceil).unwrap().raw(), 3_754_937);
+    /// assert_eq!(one.checked_neg().unwrap().checked_to_degrees(Rounding::Floor).unwrap().raw(), -3_754_937);
+    /// assert_eq!(Fx32::<16>::MAX.checked_to_degrees(Rounding::Floor), None);
+    /// assert_eq!(Fx32::<16>::MAX.saturating_to_degrees(Rounding::Floor), Fx32::MAX);
+    /// ```
+    #[inline]
+    pub const fn checked_to_degrees(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        Self::from_wide(degrees(self.0, mode))
+    }
+
+    /// [`checked_to_degrees`](Self::checked_to_degrees), clamped to
+    /// `[MIN, MAX]` when the result does not fit.
+    #[inline]
+    pub const fn saturating_to_degrees(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(sat_i32(degrees(self.0, mode)))
+    }
+
+    /// `self`, an angle in degrees, in radians: `self * pi / 180`, rounded
+    /// once per `mode`. It never fails: the result is smaller than `self`
+    /// in magnitude.
+    ///
+    /// The result is correctly rounded, as that of
+    /// [`checked_to_degrees`](Self::checked_to_degrees).
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let half_turn = Fx32::<16>::checked_from_int(180).unwrap();
+    /// // pi, that is 205887.42 steps.
+    /// assert_eq!(half_turn.to_radians(Rounding::Floor).raw(), 205_887);
+    /// assert_eq!(half_turn.to_radians(Rounding::Ceil).raw(), 205_888);
+    /// assert_eq!(half_turn.checked_neg().unwrap().to_radians(Rounding::Trunc).raw(), -205_887);
+    /// assert_eq!(Fx32::<16>::ZERO.to_radians(Rounding::Ceil), Fx32::ZERO);
+    /// ```
+    #[inline]
+    pub const fn to_radians(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(radians(self.0, mode))
     }
 
     /// Linear interpolation from `self` (at `t = 0`) to `to` (at `t = 1`):

@@ -76,11 +76,13 @@ integer so that `checked_mul_int` applies it exactly.
 
 On both types, with `S` the scale of the format and angles in radians:
 
-| Function                 | Result                                                                                                         | Fails                                                                          |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `sin(mode)`, `cos(mode)` | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                        | never                                                                          |
-| `checked_atan2(x, mode)` | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step) | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians) |
-| `atan(mode)`             | the angle of the point `(1, x)`, faithful, same bound                                                          | never                                                                          |
+| Function                                                  | Result                                                                                                         | Fails                                                                               |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `sin(mode)`, `cos(mode)`                                  | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                        | never                                                                               |
+| `checked_atan2(x, mode)`                                  | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step) | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians)      |
+| `atan(mode)`                                              | the angle of the point `(1, x)`, faithful, same bound                                                          | never                                                                               |
+| `checked_to_degrees(mode)`, `saturating_to_degrees(mode)` | `round(raw * 180 / pi, mode)`: radians to degrees, correctly rounded                                           | `None`, or the bound, if it does not fit (the result is about 57.3 times the input) |
+| `to_radians(mode)`                                        | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                           | never                                                                               |
 
 - **The sine and the cosine** are faithful, as on 32 bits: a nearest mode is
   within `1/2 + 2^-45` of a step of the true value; `Floor` is never above it
@@ -99,6 +101,12 @@ On both types, with `S` the scale of the format and angles in radians:
   quadrant only, and `atan` is never above its argument in magnitude.
   [The 64-bit arctangent](../math/wide-atan.md) derives the bound and gives the
   one known case where a nearest mode takes the further neighbour.
+
+- **The degrees and the radians** are correctly rounded, as on 32 bits: the
+  exact product of the raw integer by `180 / pi` or `pi / 180`, rounded once.
+  The factor is held on 128 fraction bits, which leaves its error five times
+  below the distance from any product to a rounding boundary.
+  [Degrees and radians](../math/angles.md) gives the distances.
 
 - **A value that fits 32 bits** gives, through the 64-bit type of the same
   format, the result of the 32-bit function or its neighbour: both are faithful
@@ -429,3 +437,8 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `interp64_never_panics`, `interp64_same_as_32_bits`; grid tests `grid_lerp64`
   (every weight format of both types) and `grid_interp64`; exhaustive tests
   `lerp64_small_windows` and `interp64_small_tables`.
+- `checked_to_degrees`, `saturating_to_degrees`, `to_radians`: harnesses
+  `wide_angle_total`, `angle_small`; unit tests of `src/angle.rs` (the factors
+  recomputed by the reference, the rounding table with one column per mode, the
+  products closest to a tie, the ends of the range); `just consts-check` for the
+  margins; oracle tests `angle64_*`; grid test `grid_angle64`.

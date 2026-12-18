@@ -35,6 +35,10 @@ bits for general \\( n \\), so a power cannot be correctly rounded within the
 cost rules below. The [integer power](pow.md) is therefore exact where its exact
 value is small, and faithful elsewhere.
 
+The conversions between [degrees and radians](angles.md) are correctly rounded
+too. They are not algebraic: their factor is irrational, so no product falls on
+a rounding boundary, and the factor is held with enough bits to tell the side.
+
 This is the same guarantee as multiplication and division. It is affordable
 because the question "on which side of a rounding boundary is \\( y \\)?" has an
 exact integer answer: for the square root, compare an integer with a square.

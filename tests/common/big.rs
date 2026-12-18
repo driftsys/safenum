@@ -527,3 +527,25 @@ pub fn atan2_ref_wide(y: i64, x: i64, scale: u64) -> (bool, Big) {
     let angle = if x < 0 { pi().sub(&first) } else { first };
     (y < 0, angle.mul_u64(scale))
 }
+
+/// `mag * 180 / pi`, as a fixed-point real.
+pub fn degrees_ref(mag: u64) -> Big {
+    static FACTOR: OnceLock<Big> = OnceLock::new();
+    FACTOR
+        .get_or_init(|| recip_real(&pi()).mul_u64(180))
+        .mul_u64(mag)
+}
+
+/// `mag * pi / 180`, as a fixed-point real.
+pub fn radians_ref(mag: u64) -> Big {
+    pi().mul_u64(mag).div_u64(180)
+}
+
+/// A fixed-point real below 2^128 as its integer part, how its fraction
+/// compares with one half, and whether the fraction is zero.
+pub fn split_real(x: &Big) -> (u128, Ordering, bool) {
+    let int = x.shr(FRAC);
+    let frac = x.sub(&int.shl(FRAC));
+    let half = Big::from_u64(1).shl(FRAC - 1);
+    (int.low_u128(), frac.cmp(&half), frac.is_zero())
+}

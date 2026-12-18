@@ -2,7 +2,10 @@
 //! The faithful-rounding contract of `docs/math/functions.md`, checked
 //! against a high-precision value of the true result.
 
-use super::big::{Big, FRAC, atan2_ref, atan2_ref_wide, pow_ref, powr_ref, sin_cos_ref};
+use super::big::{
+    Big, FRAC, atan2_ref, atan2_ref_wide, degrees_ref, pow_ref, powr_ref, radians_ref, sin_cos_ref,
+    split_real,
+};
 use safenum::Rounding;
 use std::cmp::Ordering;
 use std::format;
@@ -842,4 +845,28 @@ impl PowSpecWide {
             PowSpecWide::Faithful(negative, y) => check_power_wide(got, *negative, y, mode),
         }
     }
+}
+
+/// `raw * 180 / pi` (`to_degrees`) or `raw * pi / 180`, correctly rounded:
+/// the specification of the angle conversions, before any range check. The
+/// factor is irrational, so the product of a non-zero value is never an
+/// integer nor a tie, and the three nearest modes agree.
+pub fn angle_ref(raw: i64, to_degrees: bool, mode: Rounding) -> i128 {
+    let (negative, mag) = (raw < 0, raw.unsigned_abs());
+    let x = if to_degrees {
+        degrees_ref(mag)
+    } else {
+        radians_ref(mag)
+    };
+    let (int, half, exact) = split_real(&x);
+    assert!(exact == (raw == 0) && half != Ordering::Equal);
+    let away = !exact
+        && match mode {
+            Rounding::Floor => negative,
+            Rounding::Ceil => !negative,
+            Rounding::Trunc => false,
+            _ => half == Ordering::Greater,
+        };
+    let mag = (int + away as u128) as i128;
+    if negative { -mag } else { mag }
 }
