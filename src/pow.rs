@@ -885,25 +885,25 @@ pub(crate) const fn is_even_power_residue(n: u64, v: u32) -> bool {
 )]
 const fn root_search(n: u64, c: u32) -> Option<u64> {
     // floor(log2(r)) = floor(floor(log2(n)) / c).
-    // `n | 1` has the leading bit of `n` and is visibly not zero.
-    if let Some(top) = (n | 1).ilog2().checked_div(c) {
-        let mut r = 1u64 << top;
-        let mut mask = r >> 1;
-        while mask != 0 {
-            if let Some(v) = pow_u64(r + mask, c)
-                && v <= n
-            {
-                r += mask;
-            }
-            mask >>= 1;
-        }
-        if let Some(v) = pow_u64(r, c)
-            && v == n
+    // `n | 1` has the leading bit of `n` and is visibly not zero. The
+    // early return is unreachable: `c` is not zero.
+    let Some(top) = (n | 1).ilog2().checked_div(c) else {
+        return None;
+    };
+    let mut r = 1u64 << top;
+    let mut mask = r >> 1;
+    while mask != 0 {
+        if let Some(v) = pow_u64(r + mask, c)
+            && v <= n
         {
-            return Some(r);
+            r += mask;
         }
+        mask >>= 1;
     }
-    None
+    match pow_u64(r, c) {
+        Some(v) if v == n => Some(r),
+        _ => None,
+    }
 }
 
 /// The integer `s` with `s^b = p`, if there is one, for `b >= 2`.
