@@ -88,8 +88,9 @@ Let \\( a \\) and \\( b \\) be the magnitudes of the raw values of \\( y \\) and
    / 2 + \varphi \\) or \\( \pi - \varphi \\), by the sign of \\( x \\) and by
    which of \\( a \\) and \\( b \\) is the larger. The scale plays no part in
    \\( l / h \\): the two values have the same format.
-2. **Rotation.** With \\( i \\) the integer nearest to \\( 64 l / h \\) (one
-   division),
+2. **Rotation.** With \\( i \\) the integer nearest to \\( 64 l / h \\) (the
+   quotient \\( \lfloor 128 l / h \rfloor \\) is at most 128: eight steps of
+   comparison and subtraction give it, one bit a step),
 
    \\[ \varphi = \arctan \frac{i}{64} + \arctan u, \qquad u = \frac{64 l - i
    h}{64 h + i l}, \qquad \lvert u \rvert \le \frac{1}{128}. \\]
@@ -97,9 +98,12 @@ Let \\( a \\) and \\( b \\) be the magnitudes of the raw values of \\( y \\) and
    This is the formula of the tangent of a difference; \\( u \\) is an exact
    quotient of two integers. The 64 non-zero angles \\( \arctan(i / 64) \\) are
    tabulated on 64 bits.
-3. **Leading term.** \\( W = S \lvert u \rvert \\) steps is computed by long
-   division: the integer part, then 52 fractional bits in two divisions. The
-   remainder tells whether the quotient is exact.
+3. **Leading term.** \\( W = S \lvert u \rvert \\) steps is computed with 52
+   fractional bits by one division: the numerator, shifted left by 52 bits, is
+   below \\( 2^{112} \\), and it is divided by the reciprocal of the
+   denominator, which is computed without a division ([Division](division.md)).
+   The quotient is the floor, exactly, and the remainder tells whether it is
+   exact.
 4. **Correction.** \\( \arctan u = u (1 - z P(z)) \\) with \\( z = u^2 \le
    2^{-14} \\) and \\( P(z) = 1/3 - z/5 + z^2/7 - z^3/9 \\). The value of \\( u
    \\) for the correction is taken from \\( W \\) by the inverse of the scale (a
@@ -233,13 +237,14 @@ is rounded by almost half a unit.
 
 ## Cost
 
-Four 64-bit divisions (one for the index, three for the quotient), three 128-bit
-products (the inverse of the scale, the correction, the quarter turn), a square,
-four products in the polynomial (a fixed loop over its four coefficients), one
-by the polynomial, one for the table, and shifts. No loop depends on the
-arguments. The constants are the table of 65 angles, 4 coefficients and \\( \pi
-/ 2 \\): 568 bytes; the inverses of the powers of ten are shared with the
-powers.
+Eight steps of comparison for the index, one reciprocal and one division by it
+for the quotient (no division instruction and no software division), three
+128-bit products (the inverse of the scale, the correction, the quarter turn), a
+square, four products in the polynomial (a fixed loop over its four
+coefficients), one by the polynomial, one for the table, and shifts. No loop
+depends on the arguments. The constants are the table of 65 angles, 4
+coefficients and \\( \pi / 2 \\): 568 bytes; the inverses of the powers of ten
+are shared with the powers.
 
 Monotonicity is not claimed for these functions.
 
@@ -247,10 +252,13 @@ Monotonicity is not claimed for these functions.
 
 - Unit tests in `src/atan.rs`: every constant is recomputed by the reference
   (`tables_are_the_documented_values`); `small_starts_from_the_exact_quotient`
-  checks the leading term and its correction; `kernel_contains_the_true_value`
-  asserts that the interval contains the true value, its width, and the
-  measurements above; `fixed_cases`, `rounds_once_in_every_mode` (one column per
-  mode, every octant), `beside_zero_the_results_are_correctly_rounded` and
+  checks the leading term and its correction;
+  `small_is_the_one_of_the_long_division` compares it with the long division it
+  replaces, and `quotient7_is_the_quotient` the index with its division;
+  `kernel_contains_the_true_value` asserts that the interval contains the true
+  value, its width, and the measurements above; `fixed_cases`,
+  `rounds_once_in_every_mode` (one column per mode, every octant),
+  `beside_zero_the_results_are_correctly_rounded` and
   `the_range_ends_at_the_last_value` cover the fixed properties.
 - Unit tests `atan2_known_values` (`src/fx.rs`, `src/dec.rs`): values from an
   independent computation with 700 bits, in the six modes; the axes, the

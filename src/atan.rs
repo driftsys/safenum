@@ -4,7 +4,7 @@
 //! division. See `docs/math/atan.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, to_i32};
+use crate::convert::{Reciprocal, at, to_i32};
 use crate::pow::{Scale, dec_scale, fx_scale};
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
@@ -101,21 +101,28 @@ const fn wide(lo: u64) -> U128 {
 /// `n / dn <= 1/128`, `scale * n <= 2^60` and `0 < dn <= 2^38`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "scale * n <= 2^60 by the precondition; each product q * dn is at most its dividend; a remainder is below dn <= 2^38, so the two digits are below 2^26; w / 2^62 <= 2^60"
+    reason = "scale * n <= 2^60 by the precondition; w / 2^62 <= 2^60"
 )]
 const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
-    // The leading term scale * n / dn: its integer part, then 52
-    // fractional bits by long division.
+    // The leading term scale * n / dn with 52 fractional bits: one division
+    // of a 112-bit value by the reciprocal of dn. The early return is
+    // unreachable: dn is not zero.
     let p = scale.value as u64 * n;
-    let q0 = div_nz(p, dn);
-    let r0 = p - q0 * dn;
-    let q1 = div_nz(r0 << 26, dn);
-    let r1 = (r0 << 26) - q1 * dn;
-    let q2 = div_nz(r1 << 26, dn);
-    let r2 = (r1 << 26) - q2 * dn;
-    // The two parts have no bit in common.
-    let w = wide(q0).shl(62).add(wide((q1 << 26) + q2).shl(10));
-    let top = if r2 != 0 { w.add(wide(1 << 10)) } else { w };
+    let Some(by) = Reciprocal::of(dn) else {
+        return (ZERO, ZERO);
+    };
+    let (q, rem) = by.div_rem_wide((p as u128) << 52);
+    // The quotient is below 2^112: shifted by 10 bits it has its integer
+    // part from bit 62.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the two casts take the high and the low limb of q * 2^10"
+    )]
+    let w = U128 {
+        hi: (q >> 54) as u64,
+        lo: (q << 10) as u64,
+    };
+    let top = if rem != 0 { w.add(wide(1 << 10)) } else { w };
     // u = n / dn in units of 2^-64, from the leading term: w * 2^bits /
     // scale is u in units of 2^-(62 + bits).
     let u = w.mul_shr(scale.recip, 127).shl(2).shr(scale.bits).lo;
@@ -128,6 +135,27 @@ const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
         sat_sub(w, delta.add(err)),
         sat_sub(top, sat_sub(delta, err)),
     )
+}
+
+/// `floor(128 lo / hi)` for `lo <= hi <= 2^31`, `hi` not zero: at most 128,
+/// one bit for each step. Each step keeps the remainder below `hi`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r <= hi before a step and r < hi after its subtraction: twice r is below 2^32"
+)]
+pub(crate) const fn quotient7(lo: u64, hi: u64) -> u64 {
+    let mut r = lo;
+    let mut q = 0;
+    let mut bit = 128u64;
+    while bit != 0 {
+        if r >= hi {
+            r -= hi;
+            q |= bit;
+        }
+        r <<= 1;
+        bit >>= 1;
+    }
+    q
 }
 
 /// `scale * atan2(lo, hi)`, the angle of the point `(hi, lo)` moved to its
@@ -143,7 +171,7 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
     // i = round(64 lo / hi), and the rest of the rotation by atan(i / 64):
     // tan = (64 lo - i hi) / (64 hi + i lo), at most 1/128 in magnitude,
     // negative when the doubled quotient is odd.
-    let twice = div_nz(lo << 7, hi);
+    let twice = quotient7(lo, hi);
     let i = (twice + 1) >> 1;
     let n = (lo << 6).abs_diff(i * hi);
     let (rest_low, rest_high) = small(n, (hi << 6) + i * lo, scale);
@@ -319,6 +347,126 @@ mod tests {
         let third = (1u64 << 26) / 3;
         assert_eq!(low, wide(((third >> 10) << 10) - 2));
         assert_eq!(high, wide(((third >> 10) << 10) + (1 << 10)));
+    }
+
+    /// The leading term as it was before the reciprocal: the integer part,
+    /// then two digits of 26 bits by long division, and the last remainder.
+    fn leading_by_long_division(p: u64, dn: u64) -> (U128, bool) {
+        let q0 = p / dn;
+        let r0 = p - q0 * dn;
+        let q1 = (r0 << 26) / dn;
+        let r1 = (r0 << 26) - q1 * dn;
+        let q2 = (r1 << 26) / dn;
+        let r2 = (r1 << 26) - q2 * dn;
+        (wide(q0).shl(62).add(wide((q1 << 26) + q2).shl(10)), r2 != 0)
+    }
+
+    /// The interval of `small`, rebuilt from the long division: the
+    /// division by a reciprocal gives the same leading term and the same
+    /// flag, so the same interval, on the whole domain of the kernel.
+    #[test]
+    fn small_is_the_one_of_the_long_division() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            state >> 11
+        };
+        let mut seen = [false; 2];
+        for (fx, f) in [
+            (true, 0),
+            (true, 16),
+            (true, 30),
+            (false, 0),
+            (false, 4),
+            (false, 9),
+        ] {
+            let scale = format(fx, f);
+            for round in 0..20_000u64 {
+                // dn in 64..=2^38, n at most dn / 128 and scale * n <= 2^60.
+                let dn = match round % 4 {
+                    0 => 64 + next() % 4_096,
+                    1 => (1 << 38) - next() % 4_096,
+                    _ => 64 + next() % ((1 << 38) - 63),
+                };
+                let cap = (dn / 128).min((1 << 60) / scale.value as u64);
+                let n = match round % 3 {
+                    0 => cap,
+                    1 => next() % (cap + 1),
+                    _ => (next() % 64).min(cap),
+                };
+                let p = scale.value as u64 * n;
+                let (w, inexact) = leading_by_long_division(p, dn);
+                seen[inexact as usize] = true;
+                let top = if inexact { w.add(wide(1 << 10)) } else { w };
+                let u = w.mul_shr(scale.recip, 127).shl(2).shr(scale.bits).lo;
+                let z = U128::mul(u, u).hi;
+                let t = U128::mul(z, poly(&ATAN_POLY, z)).hi;
+                let delta = w.mul_shr(wide(t), 64);
+                let err = wide(w.shr(62).lo + 2);
+                let want = (
+                    sat_sub(w, delta.add(err)),
+                    sat_sub(top, sat_sub(delta, err)),
+                );
+                assert_eq!(small(n, dn, scale), want, "{n} / {dn}, {fx} {f}");
+            }
+        }
+        assert_eq!(seen, [true, true]);
+    }
+
+    /// The index of the table is the quotient of the division it replaces,
+    /// on every pair up to 300, at the ends of the range, and on pairs
+    /// spread over it.
+    #[test]
+    fn quotient7_is_the_quotient() {
+        for hi in 1..=300u64 {
+            for lo in 0..=hi {
+                assert_eq!(quotient7(lo, hi), (lo << 7) / hi, "{lo} / {hi}");
+            }
+        }
+        let top = 1u64 << 31;
+        for hi in [
+            top,
+            top - 1,
+            top - 2,
+            (top >> 1) + 1,
+            top >> 1,
+            0x5555_5555,
+            3_037_000_499 >> 1,
+        ] {
+            for lo in [
+                0,
+                1,
+                2,
+                hi / 128,
+                hi / 128 + 1,
+                hi / 3,
+                hi / 2,
+                hi / 2 + 1,
+                hi - 2,
+                hi - 1,
+                hi,
+            ] {
+                assert_eq!(quotient7(lo, hi), (lo << 7) / hi, "{lo} / {hi}");
+            }
+            // Around each multiple of hi / 128, where the quotient changes.
+            for k in 1..=128u64 {
+                let at = (k * hi) >> 7;
+                for lo in at.saturating_sub(1)..=(at + 1).min(hi) {
+                    assert_eq!(quotient7(lo, hi), (lo << 7) / hi, "{lo} / {hi}");
+                }
+            }
+        }
+        let mut state = 1u64;
+        for _ in 0..200_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let hi = 1 + (state >> 33) % top;
+            let lo = (state.rotate_left(29) >> 20) % (hi + 1);
+            assert_eq!(quotient7(lo, hi), (lo << 7) / hi, "{lo} / {hi}");
+        }
     }
 
     /// The error of the middle of the interval against the reference, in

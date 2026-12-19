@@ -1,3 +1,4 @@
+src/atan.rs | return (ZERO, ZERO); | 1
 src/atan64.rs | return ZERO; | 2
 src/convert.rs | return 0; | 1
 src/convert.rs | return None; | 2

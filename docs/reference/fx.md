@@ -343,7 +343,8 @@ integer so that `checked_mul_int` applies it exactly.
   `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
   `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
   test `grid_trig`; exhaustive test `trig_small_arguments`.
-- `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`;
-  unit tests `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
+- `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`,
+  `atan_quotient7_total`, `atan_quotient7_small`; unit tests
+  `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
   `src/atan.rs`; oracle tests `atan_*`; grid test `grid_atan`; exhaustive test
   `atan2_small_arguments`.

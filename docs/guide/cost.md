@@ -87,7 +87,7 @@ instruction pays more for every division.
 | A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250              |
 | A loop of up to 32 steps                  | square root, hypotenuse (one step per bit of the root)                                                                         | 300 to 330, 450 at most |
 | Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 300 to 800              |
-| Wide products and divisions               | arctangent (four software divisions), powers                                                                                   | 1,300 to 3,100          |
+| Wide products and divisions               | arctangent, powers                                                                                                             | 1,200 to 3,100          |
 | The same, after a search for a root       | powers whose exponent has a small denominator (1/2, 3/4; 1/5, 1/10 in decimal)                                                 | 2,400 to 6,500          |
 | Four 64-bit multiplications               | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280              |
 | A reciprocal, then the same               | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400              |
