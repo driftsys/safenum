@@ -332,6 +332,7 @@ integer so that `checked_mul_int` applies it exactly.
   those of `src/log.rs`; oracle tests `log_*`; grid test `grid_log`; exhaustive
   test `log_small_arguments`.
 - `checked_powi`: harnesses `powi_trivial`, `powi_small_total`, `pow_log_total`,
+  `wide_mul_shr94_total`, `wide_mul_shr94_small_limbs`,
   `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
   `powi_known_values` and those of `src/pow.rs`; oracle tests `powi_*`; grid
   test `grid_powi`; exhaustive test `powi_small_arguments`.

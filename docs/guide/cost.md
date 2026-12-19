@@ -54,10 +54,10 @@ than on the base:
 The most of a row is the most over its 64 inputs, not a bound on the operation.
 The same program on 2,048 inputs gives a most within 5% of the table for the
 exponentials, the logarithms, the sines, the arctangents and the powers, with
-these exceptions: `fx32_atan2` (6% more), `dec64_exp10` (7% more),
-`dec64_pow_3_4` (10% more) and the integer powers (up to 13% more). A quotient
-that goes through the software division moves more with its operands: `fx32_div`
-and `dec32_div` reach 15% more.
+these exceptions: `fx32_atan2` (6% more), `dec32_pow` and `dec64_exp10` (7%
+more), `dec64_pow_3_4` (10% more) and the integer powers (up to 26% more). A
+quotient that goes through the software division moves more with its operands:
+`fx32_div` and `dec32_div` reach 15% more.
 
 `just insn-count-check` compares a new run with this table, and CI runs it: a
 change that moves a count shows in the review, and the table is recorded again
@@ -86,8 +86,8 @@ instruction pays more for every division.
 | Two 64-bit multiplications                | decimal product, decimal to binary                                                                                             | 60 to 70                |
 | A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250              |
 | A loop of up to 32 steps                  | square root, hypotenuse (one step per bit of the root)                                                                         | 300 to 330, 450 at most |
-| Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 300 to 800              |
-| Wide products and divisions               | arctangent (four software divisions), powers (the most is the exponent 1/2)                                                    | 1,300 to 3,500          |
+| Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 300 to 650              |
+| Wide products and divisions               | arctangent (four software divisions), powers (the most is the exponent 1/2)                                                    | 1,000 to 2,300          |
 | Four 64-bit multiplications               | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280              |
 | A reciprocal, then the same               | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400              |
 | Sums and shifts on 128 bits               | the 64-bit signal decoding, low-pass filter and integrator                                                                     | 30 to 45                |
@@ -113,9 +113,9 @@ Three points follow for the choice of a format and of an operation.
   reciprocal, not one bit at a time. Their sums cost the same. The square root
   costs about twice the 32-bit one: it takes the root of the high word, then one
   division and one correction. A power with a fractional exponent costs about
-  the same on 64 bits as on 32.
+  one third to four fifths more on 64 bits than on 32.
 - **A power with a simple exponent costs a little more.** A square root written
-  as `checked_pow` with the exponent 1/2 costs up to 40% more than a power with
+  as `checked_pow` with the exponent 1/2 costs up to half more than a power with
   an arbitrary exponent, and several times `checked_sqrt`: it first looks for
   the exact root of the numerator and of the denominator of the base, with
   square roots and no search by bits, and then takes the general method when
