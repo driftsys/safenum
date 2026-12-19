@@ -72,6 +72,9 @@ repeatable and independent of the machine that runs the emulator, which makes it
 fit to compare two versions of the code. Cycle counts on a processor are a
 separate measurement.
 
+The same method compares three functions with their counterparts in CMSIS-DSP:
+see [Against a reference: accuracy and speed](reference-libraries.md).
+
 The count depends on the compiler and on the target. It is recorded for the
 pinned toolchain and for `thumbv7em-none-eabi`; a core without a division
 instruction pays more for every division.

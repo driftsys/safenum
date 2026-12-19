@@ -1,0 +1,23 @@
+# The speed comparison (`just compare-speed`): a bare-metal program that runs
+# a function of safenum and the matching function of CMSIS-DSP on the same
+# inputs, under an emulator that logs every instruction it executes. It is
+# built and counted as `checks/insn-count` is. It is its own workspace, so
+# the build of the crate never sees it, and the C library is never a
+# dependency of safenum.
+[package]
+name = "speed"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+safenum = { path = "../../.." }
+
+[build-dependencies]
+cc = "1.2"
+
+# As in checks/insn-count: the default release profile, in one codegen unit.
+[profile.release]
+codegen-units = 1

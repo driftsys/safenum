@@ -1,0 +1,7 @@
+operation               least     mean     most
+safenum_sqrt              316      392      435
+cmsis_sqrt_q31             67       69       69
+safenum_sin_turns         103      668      780
+cmsis_sin_q31              17       19       19
+safenum_cos_turns         103      488      786
+cmsis_cos_q31              20       22       22

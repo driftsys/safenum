@@ -1,5 +1,6 @@
 /target
 /checks/*/target
+/checks/compare/*/target
 **/mutants.out*/
 /checks/fuzz/artifacts/
 /checks/fuzz/corpus/*/
