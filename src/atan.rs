@@ -294,17 +294,23 @@ const fn atan2_turns(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32
         return None;
     }
     let (low, high) = angle(lo, hi, over != 0, x.is_negative(), scale);
-    // Only the end that the mode reads is brought to turns. The constant
-    // is rounded down, and so is the product: an upper end is short by
-    // less than two units.
+    // Only the end that the mode reads is brought to turns.
     let negative = y.is_negative();
     let (value, mode) = picked(negative, low, high, mode);
-    let value = value.mul_shr(INV_TAU, 127).shr(3);
-    let value = match mode {
-        Rounding::Ceil => value.add(wide(2)),
-        _ => value,
-    };
-    finish(negative, value, mode)
+    finish(
+        negative,
+        in_turns(value, matches!(mode, Rounding::Ceil)),
+        mode,
+    )
+}
+
+/// An angle in radians times `1 / (2 pi)`, both in units of 2^-62 of a
+/// step. The constant is rounded down, and so is the product, which is
+/// then short by less than two units: an upper end gets them back, so that
+/// it stays an upper end.
+const fn in_turns(value: U128, upper: bool) -> U128 {
+    let turns = value.mul_shr(INV_TAU, 127).shr(3);
+    if upper { turns.add(wide(2)) } else { turns }
 }
 
 /// `atan2(y, x)` for two raw values of `Fx32<F>`, as a raw value of the
@@ -744,6 +750,23 @@ mod tests {
 
     /// The origin has no angle, in turns either; and no format is out of
     /// range.
+    #[test]
+    fn an_upper_end_in_turns_gets_two_units() {
+        // 2 pi * 2^62, rounded down: 2 pi radians in units of 2^-62. In
+        // turns it is 2^62 less the rounding of the constant and of the
+        // product, which is below two units; the upper end is not below.
+        let tau = U128 {
+            hi: 1,
+            lo: 0x921f_b544_42d1_8469,
+        };
+        let lower = in_turns(tau, false);
+        let upper = in_turns(tau, true);
+        assert_eq!(lower.hi, 0);
+        assert!(lower.lo <= 1 << 62 && lower.lo > (1 << 62) - 2);
+        assert_eq!((upper.hi, upper.lo), (0, lower.lo + 2));
+        assert!(upper.lo >= 1 << 62);
+    }
+
     #[test]
     fn turns_of_the_origin() {
         for mode in MODES {
