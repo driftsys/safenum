@@ -69,10 +69,13 @@ the base. Then
    through the Taylor polynomial of degree 8 of \\( 2^{\rho} - 1 \\), evaluated
    by Horner's rule. Then \\( m = T_i + T_i \cdot p \\).
 3. **Scaling and rounding.** The product \\( m S \\) is exact (under 95 bits),
-   and \\( y = m S / 2^{62 - k} \\). The final shift is the only rounding. A
-   nearest mode rounds \\( m S \\). `Floor` rounds \\( m S - E S \\) down and
-   `Ceil` rounds \\( m S + E S \\) up, where \\( E \\) bounds the error of \\( m
-   \\): this is what keeps a directed result on the correct side.
+   and \\( y = m S / 2^{62 - k} \\). The final shift is the only rounding: it
+   reads the first bit it drops, which is the half step, and whether a lower bit
+   is set; these two facts and the parity of the quotient decide every mode, and
+   no remainder is computed. A nearest mode rounds \\( m S \\). `Floor` rounds
+   \\( m S - E S \\) down and `Ceil` rounds \\( m S + E S \\) up, where \\( E
+   \\) bounds the error of \\( m \\): this is what keeps a directed result on
+   the correct side.
 
 For \\( 2^x \\) in binary the reduction is exact: \\( k \\) and \\( f \\) are
 the integer and fraction bits of the argument. The exact points are detected
