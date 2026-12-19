@@ -107,10 +107,15 @@ impl U128 {
     /// `floor(self * rhs / 2^n)` modulo 2^128, for `n` in `1..=127`: the
     /// 256-bit product from four 64-bit by 64-bit products, then the shift.
     /// The result is exact when it is below 2^128.
+    ///
+    /// Always inlined: every caller gives the shift as a constant, and the
+    /// two shifts of 128 bits by a count read at run time cost more than
+    /// the four products.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "n is in 1..=127 by the precondition"
     )]
+    #[inline(always)]
     pub(crate) const fn mul_shr(self, rhs: Self, n: u32) -> Self {
         let ll = Self::mul(self.lo, rhs.lo);
         let lh = Self::mul(self.lo, rhs.hi);
@@ -132,6 +137,31 @@ impl U128 {
             });
         // The two parts have no bit in common.
         high.shl(128 - n).add(low.shr(n))
+    }
+
+    /// `floor(self * r / 2^94)` for `r = r_hi * 2^64 + r_lo`, when `self` is
+    /// below 2^126: the product of a 128-bit value by one of 96 bits, from
+    /// twelve 32-bit products where [`mul_shr`](Self::mul_shr) takes
+    /// sixteen, and with a shift that is a constant. It is
+    /// `self.mul_shr(r * 2^30, 124)` whenever `r * 2^30` is below 2^128:
+    /// the same integer, since the factor `2^30` leaves the quotient as it
+    /// is.
+    ///
+    /// With `P = self * r`, `floor(P / 2^64)` is `hh * 2^64 + mid`, where
+    /// `mid` adds the two cross products and the high half of the product
+    /// of the low limbs; the bits of that product below 2^64 are dropped,
+    /// which is the floor. Then `floor(P / 2^94)` is `hh * 2^34 +
+    /// floor(mid / 2^30)`, the first term being a multiple of `2^34`.
+    pub(crate) const fn mul_shr94(self, r_lo: u64, r_hi: u32) -> Self {
+        let ll = Self::mul(self.lo, r_lo);
+        let hl = Self::mul(self.hi, r_lo);
+        let lh = Self::mul(self.lo, r_hi as u64);
+        let hh = Self::mul(self.hi, r_hi as u64);
+        // self.hi < 2^62: hl < 2^126, lh < 2^96 and the carried half is
+        // below 2^64, so the sum is below 2^127.
+        let mid = hl.add(lh).add(Self { hi: 0, lo: ll.hi });
+        // P < 2^222: the quotient is below 2^128, and so are its two parts.
+        hh.shl(34).add(mid.shr(30))
     }
 
     /// The high half of `self * rhs`, from three 64-bit by 64-bit products:
@@ -159,35 +189,29 @@ impl U128 {
     /// `self / 2^n` rounded per `mode`, for any `n`. The value is
     /// non-negative, so `Trunc` is `Floor` and "away from zero" is "up".
     /// Precondition: the result is below 2^128 (true whenever `n >= 1`).
-    #[expect(clippy::arithmetic_side_effects, reason = "rem != 0 here, so n >= 1")]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n is in 1..=128 where it is subtracted"
+    )]
     pub(crate) const fn shr_round(self, n: u32, mode: Rounding) -> Self {
-        let q = self.shr(n);
-        let rem = self.sub(q.shl(n));
-        if rem.is_zero() {
-            return q;
+        if n == 0 {
+            return self;
         }
-        // rem != 0, so n >= 1.
+        // self / 2^(n-1): its last bit is the first one dropped, the half
+        // step; `rest` tells whether a lower bit is set.
+        let (t, rest) = if n > 128 {
+            // The half step 2^(n-1) is above every 128-bit value.
+            (Self { hi: 0, lo: 0 }, !self.is_zero())
+        } else {
+            (self.shr(n - 1), !self.shl(129 - n).is_zero())
+        };
+        let half = t.lo & 1 == 1;
+        let q = t.shr(1);
         let up = match mode {
             Rounding::Floor | Rounding::Trunc => false,
-            Rounding::Ceil => true,
-            Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
-                if n > 128 {
-                    // The half step 2^(n-1) is above every 128-bit value.
-                    false
-                } else {
-                    let half = Self::ONE.shl(n - 1);
-                    if rem.lt(half) {
-                        false
-                    } else if half.lt(rem) {
-                        true
-                    } else {
-                        match mode {
-                            Rounding::NearestTiesEven => q.lo & 1 == 1,
-                            _ => true,
-                        }
-                    }
-                }
-            }
+            Rounding::Ceil => half || rest,
+            Rounding::NearestTiesAway | Rounding::NearestTiesUp => half,
+            Rounding::NearestTiesEven => half && (rest || q.lo & 1 == 1),
         };
         if up { q.add(Self::ONE) } else { q }
     }
@@ -263,6 +287,82 @@ mod tests {
                 lo: next(),
             };
             check(a, b, 1 + (next() % 127) as u32);
+        }
+    }
+
+    /// The narrow product against big-integer arithmetic and against the
+    /// full one it replaces, on the carry patterns and on random operands.
+    #[test]
+    fn mul_shr94_is_the_shifted_product() {
+        use crate::big::Big;
+        let big = |x: U128| Big(std::vec![x.lo, x.hi]);
+        let check = |a: U128, r_lo: u64, r_hi: u32| {
+            let r = U128 {
+                hi: r_hi as u64,
+                lo: r_lo,
+            };
+            let want = big(a).mul(&big(r)).shr(94).low_u128();
+            let got = a.mul_shr94(r_lo, r_hi);
+            assert_eq!(narrow(got), want, "{a:?} * {r:?} >> 94");
+            // The same as the full product of the multiplier shifted by 30
+            // bits, when that fits.
+            if r_hi >> 2 == 0 {
+                assert_eq!(got, a.mul_shr(r.shl(30), 124), "{a:?} * {r:?}");
+            }
+        };
+        let top = (1u64 << 62) - 1;
+        for ah in [
+            0,
+            1,
+            2,
+            0xffff_ffff,
+            1 << 32,
+            1 << 61,
+            top - 1,
+            top,
+            0x0123_4567_89ab_cdef,
+        ] {
+            for al in EDGES {
+                for r_lo in EDGES {
+                    for r_hi in [0, 1, 3, 4, 0x7_ffff, 0x8_0000, 0xffff, 1 << 31, u32::MAX] {
+                        check(U128 { hi: ah, lo: al }, r_lo, r_hi);
+                    }
+                }
+            }
+        }
+        // The largest operands: the quotient is just below 2^128.
+        let most = U128 {
+            hi: top,
+            lo: u64::MAX,
+        }
+        .mul_shr94(u64::MAX, u32::MAX);
+        assert_eq!(most.hi >> 60, 15);
+        // A single unit, and the first product that reaches one.
+        assert_eq!(
+            U128::ONE.mul_shr94(u64::MAX, 0x3fff_ffff),
+            U128 { hi: 0, lo: 0 }
+        );
+        assert_eq!(U128::ONE.mul_shr94(0, 0x4000_0000), U128::ONE);
+        assert_eq!(
+            U128 { hi: 1, lo: 0 }.mul_shr94(1 << 30, 0),
+            U128::ONE,
+            "2^64 * 2^30"
+        );
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..200_000 {
+            let a = U128 {
+                hi: next() >> 2,
+                lo: next(),
+            };
+            let s = next();
+            check(a, next(), (next() >> 32) as u32 >> (s % 32));
+            check(a.shr((s >> 8) as u32 % 126), next(), (next() >> 45) as u32);
         }
     }
 
@@ -373,6 +473,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The rounded shift as it was before it read the half step from one
+    /// bit: the remainder by a subtraction, compared with the half step.
+    fn shr_round_by_the_remainder(x: U128, n: u32, mode: Rounding) -> U128 {
+        let q = x.shr(n);
+        let rem = x.sub(q.shl(n));
+        if rem.is_zero() {
+            return q;
+        }
+        let up = match mode {
+            Rounding::Floor | Rounding::Trunc => false,
+            Rounding::Ceil => true,
+            _ if n > 128 => false,
+            _ => {
+                let half = U128::ONE.shl(n - 1);
+                if rem.lt(half) {
+                    false
+                } else if half.lt(rem) {
+                    true
+                } else {
+                    !matches!(mode, Rounding::NearestTiesEven) || q.lo & 1 == 1
+                }
+            }
+        };
+        if up { q.add(U128::ONE) } else { q }
+    }
+
+    /// The rounded shift is the one of the remainder, in every mode, for
+    /// every shift from 0 to 140 of values built to end on a tie, beside a
+    /// tie, on an exact quotient and anywhere.
+    #[test]
+    fn shr_round_is_the_one_of_the_remainder() {
+        use Rounding::*;
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut moved = [false; 6];
+        for n in 0..=140u32 {
+            let mut values = std::vec![0u128, 1, 2, 3, u128::MAX, u128::MAX - 1, 1 << 127];
+            for _ in 0..200 {
+                let v = (next() as u128) << 64 | next() as u128;
+                let v = v >> (next() % 128);
+                values.push(v);
+                if (1..=128).contains(&n) {
+                    // The bits below the cut: zero, a half, a half and
+                    // one more or one less.
+                    let high = if n == 128 { 0 } else { (v >> n) << n };
+                    let half = 1u128 << (n - 1);
+                    values.extend([high, high | half, high | half | 1, high | (half - 1)]);
+                }
+            }
+            for v in values {
+                for (mode, moved) in [
+                    Floor,
+                    Ceil,
+                    Trunc,
+                    NearestTiesAway,
+                    NearestTiesEven,
+                    NearestTiesUp,
+                ]
+                .into_iter()
+                .zip(&mut moved)
+                {
+                    let want = shr_round_by_the_remainder(wide(v), n, mode);
+                    assert_eq!(wide(v).shr_round(n, mode), want, "{v:#x} >> {n} {mode:?}");
+                    *moved |= narrow(want) != narrow(wide(v).shr(n));
+                }
+            }
+        }
+        // Floor and Trunc never round up; the four others did.
+        assert_eq!(moved, [false, true, false, true, true, true]);
     }
 
     #[test]

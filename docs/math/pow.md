@@ -105,7 +105,10 @@ So no exact value and no tie ever reaches the approximation.
    1 + r_2 \\) exactly on 96 bits, with \\( \lvert r_2 \rvert < 2^{-11.977} \\).
    Then \\[ \log_2 m = -\log_2 c_i - \log_2 c'_j + \log_2 (1 + r_2), \\] with
    the last term from the Taylor polynomial of degree 8, evaluated by Horner's
-   rule with 128-bit products.
+   rule. The sum is kept on 128 bits, in units of \\( 2^{-124} \\), and stays
+   below \\( 2^{126} \\); \\( \lvert r_2 \rvert \\) is an integer below \\(
+   2^{83} \\) in units of \\( 2^{-94} \\). Each step is the exact product of the
+   two, shifted right by 94 bits and truncated.
 2. **Exponent.** \\( \log_2 S \\) is subtracted (an integer in binary, a table
    in decimal), and the difference is multiplied by \\( e \\). The product is
    exact. It is split into an integer \\( k \\) and a fraction kept on 64 bits.
@@ -194,12 +197,13 @@ in decimal up to nine divisions by five. The exact path then takes at most 13
 multiplications of 64-bit integers for each of the two powers (a power that fits
 has an exponent of at most 63, and one that does not overflows by the seventh
 squaring), the reduction of the scale again, and the rounded division. The
-approximate path is two products for the reductions, nine products of 128 bits
-by 128 bits for the polynomial (each is four 64-bit by 64-bit products, that is
-sixteen 32-bit by 32-bit multiplications), two products for the exponent, and
-the kernel of the exponentials. There is no division after the reduction. The
-constants are tables of 32 and 65 values of 128 bits, 65 values of 64 bits, 8
-coefficients and 10 decimal constants: about 2.4 kilobytes.
+approximate path is two products for the reductions, eight products of 128 bits
+by 96 bits for the polynomial (each is twelve 32-bit by 32-bit multiplications:
+the multiplier has three words, and a product of 128 bits by 128 bits would take
+sixteen), two products for the exponent, and the kernel of the exponentials.
+There is no division after the reduction. The constants are tables of 32 and 65
+values of 128 bits, 65 values of 64 bits, 8 coefficients and 10 decimal
+constants: about 2.4 kilobytes.
 
 Monotonicity is not claimed.
 
@@ -249,12 +253,49 @@ Let \\( a \\) be the raw value of \\( x \\) and \\( c \\) that of \\( y \\). The
 common divisor of \\( \lvert c \rvert \\) and \\( S \\) gives \\( n / b \\); if
 \\( b = 1 \\) the integer power is called.
 
-**Exact path.** \\( a / S \\) is reduced to \\( p / q \\). The integer \\( b
-\\)-th roots of \\( p \\) and \\( q \\) are searched bit by bit from the top,
-with the exact integer power: a root of a 32-bit integer is below \\( 2^{32 / b}
-\\), so the search is at most 16 steps for a square root and a single one from
-\\( b = 32 \\) on, where only 1 has a root. If both exist, the exact path of the
-integer power is taken with \\( s / t \\) and the exponent \\( n \\).
+**Exact path.** \\( a / S \\) is reduced to \\( p / q \\). The denominator \\( q
+\\) divides the scale, so it is \\( 2^i 5^j \\), and the reduction gives \\( i
+\\) and \\( j \\). It has a \\( b \\)-th root exactly when \\( b \\) divides
+both, and the root is then \\( 2^{i / b} 5^{j / b} \\): nothing is searched, and
+in a binary format the root is a shift. When \\( q \\) has no root, \\( p \\) is
+not examined. If both roots exist, the exact path of the integer power is taken
+with \\( s / t \\) and the exponent \\( n \\).
+
+**The root of the numerator.** The integer \\( s \\) with \\( s^b = p \\) is
+unique when it exists. It is looked for in steps, each of which can show that
+there is none.
+
+1. Only 0 and 1 have a root of an order \\( b \ge 64 \\): the power of any other
+   integer is at least \\( 2^{64} \\).
+2. Write \\( p = 2^z m \\) with \\( m \\) odd. By unique factorisation \\( p \\)
+   has a root only if \\( b \\) divides \\( z \\), and the root is then \\( 2^{z
+   / b} \\) times the root of \\( m \\), which is odd.
+3. Write \\( b = 2^v c \\) with \\( c \\) odd. For \\( v \ge 1 \\), a root \\( r
+   \\) of \\( m \\) gives \\( m = u^{2^v} \\) with \\( u = r^c \\) odd, and then
+   \\( m \equiv 1 \pmod{2^{v + 2}} \\). The square of an odd integer \\( 2k + 1
+   \\) is \\( 4k(k + 1) + 1 \\), which is one modulo 8; and if \\( w = 1 + 2^n k
+   \\) with \\( n \ge 3 \\), then \\( w^2 = 1 + 2^{n + 1} k + 2^{2n} k^2 \\) is
+   one modulo \\( 2^{n + 1} \\). So a value of \\( m \\) that is not one modulo
+   \\( 2^{v + 2} \\) has no root: for a square root, seven odd values out of
+   eight stop here.
+4. The \\( v \\) square roots are taken one after the other with the integer
+   square root and its remainder ([Square root](sqrt.md)). An integer with a
+   root of an even order \\( b \\) is the square of an integer with a root of
+   the order \\( b / 2 \\), and that integer is its square root: a remainder
+   that is not zero ends the search.
+5. For \\( c > 1 \\), the \\( c \\)-th root \\( r \\) of what is left, \\( n
+   \\), is searched. Its leading bit is known: \\( \lfloor \log_2 r \rfloor =
+   \lfloor \lfloor \log_2 n \rfloor / c \rfloor \\), since \\( 2^k \le r <
+   2^{k + 1} \\) is \\( 2^{kc} \le n < 2^{(k + 1)c} \\). Each bit below is kept
+   when the exact integer power of the candidate stays at or below \\( n \\),
+   which gives \\( \lfloor n^{1 / c} \rfloor \\); it is the root when its power
+   is \\( n \\).
+
+The order \\( b \\) divides the scale. In a binary format it is a power of two:
+\\( c = 1 \\), and there is no search at all. In a decimal format \\( c \\) is a
+power of five, and the search is at most six steps on 32 bits and twelve on 64
+(\\( \lfloor 31 / 5 \rfloor \\) and \\( \lfloor 63 / 5 \rfloor \\)). The 64-bit
+types call the same function ([Powers on 64 bits](wide-pow.md)).
 
 **Why the other cases can be approximated.** If one of the roots does not exist,
 \\( x^y \\) is irrational: by unique factorisation, \\( (p / q)^{n / b} \\) with
@@ -325,11 +366,13 @@ is correctly rounded and has no such case: prefer it for a square root.
 
 ### Cost
 
-Two root searches (\\( \lfloor 31 / b \rfloor + 2 \\) integer powers each: 17
-for a square root, 2 from \\( b = 32 \\) on), then either the exact path of the
-integer power, or its approximate path with one more 128-bit product for the
-division by the scale. The constants add ten 128-bit inverses and their ten bit
-counts: 200 bytes.
+The root of the denominator costs two small divisions. That of the numerator, if
+it is looked for, costs at most four square roots of decreasing size on 32 bits
+(of 16, 8, 4 and 2 steps) or a search of six integer powers, and most numerators
+stop at the count of trailing zeros or at the residue. Then either the exact
+path of the integer power, or its approximate path with one more 128-bit product
+for the division by the scale. The constants add ten 128-bit inverses and their
+ten bit counts: 200 bytes.
 
 ## Checked by
 
@@ -343,8 +386,10 @@ counts: 200 bytes.
   path; `trivial_cases` the fixed cases;
   `small_powers_beside_one_step_outward_in_the_finest_formats` pins the table
   above.
-- Unit test `mul_shr_is_the_shifted_product` in `src/wide.rs` for the 128-bit
-  product.
+- Unit tests `mul_shr_is_the_shifted_product` and
+  `mul_shr94_is_the_shifted_product` in `src/wide.rs` for the 128-bit products;
+  `kernel_is_the_one_of_the_full_products` in `src/pow.rs`: the logarithm is,
+  bit for bit, the one that full products of 128 bits by 128 bits give.
 - Unit tests `powi_known_values` (`src/fx.rs`, `src/dec.rs`): values from exact
   rational arithmetic, and from an independent high-precision computation for
   the large exponents; ties, both signs, both ends of the range.
@@ -357,6 +402,10 @@ counts: 200 bytes.
 - Exhaustive test `powi_small_arguments`: every raw value from -120 to 120 with
   every exponent from -24 to 24, in four small formats.
 - For the fractional exponent: unit tests `exact_roots`,
+  `root_is_the_one_of_the_search` (the root against the bit-by-bit search it
+  replaced, for every index), `root_refuses_at_each_step`,
+  `residue_of_an_even_power`, `root_search_finds_the_root_from_its_leading_bit`,
+  `root_of_a_product_of_twos_and_fives`, `lowest_terms_with_the_scale`,
   `scales_are_consistent`, `scaled_logarithm_is_within_its_derived_bound`,
   `fractional_power_fixed_cases`, `fractional_power_of_exact_roots_rounds_once`
   (one column per mode) and `square_roots_beside_one_step_outward` in
