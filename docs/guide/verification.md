@@ -219,11 +219,11 @@ runs is either covered or recorded with its reason.
 Every line recorded today is of one kind: the fallback of a guard that replaced
 a possible panic.
 
-| Text of the line                                                                                                                   | What it is                                                                                                                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return (0, false, ZERO);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, whose index or divisor is valid by construction                                                                                                |
-| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`, `_ => 0,`, `_ => (0, 0),`                                 | the same for a `match`, on one lookup or on two: a scale outside the table, a logarithm of zero, an arctangent that cannot fail, a division by a root index or by the root of a high half, neither of which is zero |
-| `}` in `src/filter.rs` and `src/filter64.rs`                                                                                       | the end of `if let Some(slot)` in the two moving averages: the index is always inside the window                                                                                                                    |
+| Text of the line                                                                                                                                           | What it is                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `return 0;`, `return ZERO;`, `return (false, ZERO, 128);`, `return (ZERO, ZERO);`, `return (0, false, ZERO);`, `return None;`, `return int;`, `return y0;` | the `else` of a table lookup through `at`, or of a checked division, or of a reciprocal, whose index or divisor is valid by construction                                                  |
+| `None => 0,`, `None => None,`, `None => Self(0),`, `None => return y0,`, `_ => 0,`, `_ => (0, 0),`                                                         | the same for a `match`, on one lookup or on two: a scale outside the table, a logarithm of zero, an arctangent that cannot fail, a division by the root of a high half, which is not zero |
+| `}` in `src/filter.rs` and `src/filter64.rs`                                                                                                               | the end of `if let Some(slot)` in the two moving averages: the index is always inside the window                                                                                          |
 
 These branches exist so that the compiled code holds no panic
 ([above](#no-panic-in-the-compiled-code)); no input reaches them, so no test
@@ -310,9 +310,14 @@ just compare-check
 just mutants
 ```
 
-The full run takes close to an hour. On a pull request, CI tests only the
-mutants of the lines the change touches (`just mutants-diff`); every mutant is
-tested again on `main` after a merge that changes code or documentation, because
-the documentation examples also catch mutants. A documentation change skips Kani
-and the `no_std` build. A change to repository files that no build reads runs no
-test (`just ci-scope`).
+The run has two passes. The first tests every mutant with the unit tests and the
+oracle tests, which take seconds. The second tests the mutants that the first
+one missed with the whole suite, exhaustive and grid tests and documentation
+examples included, which takes minutes. A mutant is caught when either pass
+catches it, so the result is that of the whole suite on every mutant.
+
+On a pull request, CI tests only the mutants of the lines the change touches
+(`just mutants-diff`); every mutant is tested again on `main` after a merge that
+changes code or documentation, because the documentation examples also catch
+mutants. A documentation change skips Kani and the `no_std` build. A change to
+repository files that no build reads runs no test (`just ci-scope`).

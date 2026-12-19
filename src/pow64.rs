@@ -10,7 +10,7 @@ use crate::convert::{at, div_round_wide_run};
 use crate::exp64::{INV_POW10, POW10, exp2_magnitude};
 use crate::int128::fit_i64;
 use crate::log64::{LOG2_INV1, LOG2_INV2, LOG2_TABLE1, LOG2_TABLE2};
-use crate::pow::pow_u64;
+use crate::pow::{pow_u64, root, scale_root};
 use crate::wide::U128;
 
 /// The value `hi * 2^64 + lo`.
@@ -177,6 +177,32 @@ const fn lowest(v: u64, scale: Scale) -> (u64, u64) {
     (num, den)
 }
 
+/// `v / scale` in lowest terms, for `v` that is not zero: the numerator,
+/// and the powers of two and of five that the scale keeps, whose product is
+/// the denominator.
+///
+/// This is [`lowest`] with the denominator left as its two exponents, from
+/// which [`scale_root`] reads a root without a search.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the count of zeros is at most the power of two of the scale, itself at most 62; k > 0 where it is reduced"
+)]
+pub(crate) const fn reduced(v: u64, scale: Scale) -> (u64, u32, u32) {
+    // The lowest set bit of v, capped at the power of two of the scale.
+    let twos = (v | (1u64 << scale.twos)).trailing_zeros();
+    let mut num = v >> twos;
+    // The fives of the scale that v does not take.
+    let mut k = scale.fives;
+    while k > 0 {
+        let Some(q) = fifth(num) else {
+            break;
+        };
+        num = q;
+        k -= 1;
+    }
+    (num, scale.twos - twos, k)
+}
+
 /// `base^e` when it fits in 64 bits, for `e >= 1`.
 const fn power(base: u64, e: u64) -> Option<u64> {
     if base <= 1 {
@@ -188,44 +214,6 @@ const fn power(base: u64, e: u64) -> Option<u64> {
     }
     #[expect(clippy::cast_possible_truncation, reason = "e is below 64")]
     pow_u64(base, e as u32)
-}
-
-/// The integer `s` with `s^b = p`, if there is one, for `p >= 1` and
-/// `b >= 2`.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "b is in 2..64 at the shift, so the count is at most 31; mask <= 2^31 and s holds only higher bits of the same word: s + mask < 2^32"
-)]
-pub(crate) const fn root(p: u64, b: u64) -> Option<u64> {
-    if p == 1 {
-        return Some(1);
-    }
-    if b >= 64 {
-        // The power of two or more is at least 2^64.
-        return None;
-    }
-    // s is below 2^(64 / b). From its highest possible bit down, each bit
-    // is kept when the power stays at or below p.
-    let mut s = 0u64;
-    // b is in 2..64: a division of 32-bit words, which the target has.
-    #[expect(clippy::cast_possible_truncation, reason = "b is below 64")]
-    let top = match 63u32.checked_div(b as u32) {
-        Some(t) => t,
-        None => 0,
-    };
-    let mut mask = 1u64 << top;
-    while mask != 0 {
-        if let Some(v) = power(s + mask, b)
-            && v <= p
-        {
-            s += mask;
-        }
-        mask >>= 1;
-    }
-    match power(s, b) {
-        Some(v) if v == p => Some(s),
-        _ => None,
-    }
 }
 
 /// `base^e` when it is below 2^128, for `e >= 1`.
@@ -583,10 +571,14 @@ const fn pow(raw: i64, exp: i64, scale: Scale, mode: Rounding) -> Option<i64> {
         return None;
     }
     // x = p / q in lowest terms. x^y is rational only when p and q are
-    // b-th powers, and is then (s / t)^(+-e).
+    // b-th powers, and is then (s / t)^(+-e). The root of q, a product of
+    // powers of two and five, is read from its exponents; that of p is
+    // looked for only when q has one.
     let a = raw.unsigned_abs();
-    let (p, q) = lowest(a, scale);
-    if let (Some(s), Some(t)) = (root(p, b), root(q, b)) {
+    let (p, twos, fives) = reduced(a, scale);
+    if let Some(t) = scale_root(twos, fives, b)
+        && let Some(s) = root(p, b)
+    {
         let (u, v) = if positive { (s, t) } else { (t, s) };
         if let Some(r) = exact(u, v, e, false, scale, mode) {
             return r;
@@ -990,6 +982,37 @@ mod tests {
             for v in values {
                 let g = gcd(v, s.value);
                 assert_eq!(lowest(v, s), (v / g, s.value / g), "{name} {v}");
+            }
+        }
+    }
+
+    /// The numerator and the exponents of the denominator are those of
+    /// the fraction in lowest terms.
+    #[test]
+    fn reduced_keeps_the_exponents_of_the_denominator() {
+        let (e3, e2) = (dec(3), dec(2));
+        assert_eq!(reduced(250, e3), (1, 2, 0));
+        assert_eq!(reduced(48, fx_scale(4)), (3, 0, 0));
+        assert_eq!(reduced(3, e3), (3, 3, 3));
+        assert_eq!(reduced(625, e2), (25, 2, 0));
+        assert_eq!(reduced(1 << 63, fx_scale(62)), (2, 0, 0));
+        assert_eq!(reduced(u64::MAX, dec(18)), (u64::MAX / 5, 18, 17));
+        let mut state = 0x243f_6a88_85a3_08d3u64;
+        for (name, s) in scales() {
+            let mut values = std::vec![1, 2, 5, 10, s.value, 1 << 63, u64::MAX];
+            values.extend([s.value / 2, s.value / 5, s.value.saturating_mul(5)]);
+            for _ in 0..50 {
+                let x = next(&mut state);
+                values.push(x >> (x % 64));
+                values.push((x % 1000).wrapping_mul(5u64.pow((x % 27) as u32)) << (x % 13));
+            }
+            for v in values {
+                if v == 0 {
+                    continue;
+                }
+                let (num, twos, fives) = reduced(v, s);
+                let den = (1u64 << twos) * 5u64.pow(fives);
+                assert_eq!((num, den), lowest(v, s), "{name} {v}");
             }
         }
     }

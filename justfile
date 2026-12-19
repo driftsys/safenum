@@ -400,14 +400,19 @@ kani-shard k n:
     cargo kani --exact "${args[@]}"
 
 # Mutation testing: every mutant of src/ must be caught by the tests
-# (needs cargo-mutants).
+# (needs cargo-mutants). checks/mutants/run.sh runs it in two passes: the
+# unit and oracle tests on every mutant, then the whole suite on the mutants
+# they missed. The result is that of the whole suite on every mutant; the
+# slow test files run only where they are needed.
 mutants:
-    cargo mutants --no-shuffle --jobs 4
+    checks/mutants/run.sh
 
 # One part of the full run: part `k` (from 0) of `n`. CI runs the parts side
-# by side on main; together they are `just mutants`.
+# by side on main; together they are `just mutants`. Mutant `i` goes to part
+# `i % n`, so that each part gets mutants of every file and the parts take
+# about the same time.
 mutants-shard k n:
-    cargo mutants --no-shuffle --jobs 4 --shard {{k}}/{{n}}
+    checks/mutants/run.sh --shard {{k}}/{{n}} --sharding round-robin
 
 # Mutation testing limited to the lines changed since `base`: the quick
 # check for a pull request. The full run stays the reference on main.
@@ -415,7 +420,7 @@ mutants-shard k n:
 mutants-diff base="main" k="0" n="1":
     mkdir -p target
     git diff "origin/{{base}}...HEAD" > target/mutants.diff
-    cargo mutants --no-shuffle --jobs 4 --in-diff target/mutants.diff --shard {{k}}/{{n}}
+    checks/mutants/run.sh --in-diff target/mutants.diff --shard {{k}}/{{n}} --sharding round-robin
 
 # Build the book into target/book (needs mdbook).
 book:
@@ -427,7 +432,7 @@ book-serve:
 
 # Lint the shell scripts.
 shellcheck:
-    shellcheck -x bootstrap .githooks/pre-push-gate.sh checks/no-fmt/check.sh
+    shellcheck -x bootstrap .githooks/pre-push-gate.sh checks/no-fmt/check.sh checks/mutants/run.sh
 
 # Fail when the running rustc is not the version rust-toolchain.toml pins.
 toolchain-check:

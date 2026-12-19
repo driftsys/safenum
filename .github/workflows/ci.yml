@@ -14,9 +14,14 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the run of the older one. On main a
+# run in progress is left to finish: the full mutation run takes hours, and a
+# merge that cancelled it would leave main without a complete result. A run
+# that waits behind it is replaced by a newer one, so at most one runs and one
+# waits.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   JUST_VERSION: 1.38.0
@@ -330,10 +335,11 @@ jobs:
         run: just mutants-diff ${{ github.base_ref }} ${{ matrix.shard }} 8
 
   # main (when code or documentation changed) and a manual run test every mutant. There are about 3500 of
-  # them, each a build and a run of the tests (four minutes and a half when the
-  # tests pass, four at a time): about 65 hours on one runner, so the list is
-  # cut into 48 parts tested side by side, of about 75 mutants and 85 minutes
-  # each.
+  # them, each a build and a run of the tests, so the list is cut into 48
+  # parts tested side by side, of about 80 mutants each. A part runs the unit
+  # and oracle tests on its mutants first, and the whole suite only on those
+  # they miss (checks/mutants/run.sh): with the whole suite on every mutant a
+  # part took 53 to 115 minutes, and six of 48 passed the limit.
   mutants-full:
     name: mutation testing (${{ matrix.shard }}/48)
     needs: changes

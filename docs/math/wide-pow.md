@@ -134,9 +134,12 @@ So no exact value and no tie ever reaches the approximation.
 **A fractional exponent.** The exponent \\( y = c / S \\) is reduced to \\( \pm
 e / b \\) like the base. For \\( b = 1 \\) the integer power is taken. Otherwise
 the integer roots \\( s \\) and \\( t \\) of \\( p \\) and \\( q \\) of the
-order \\( b \\) are searched, one bit at a time from the highest possible one
-(at most 32 steps, each a power on 64 bits). If both exist, the exact path is
-tried on \\( (s / t)^{\pm e} \\).
+order \\( b \\) are taken as on 32 bits, by the same function
+([Powers](pow.md)): that of \\( q \\) from its exponents of two and of five,
+without a search, and that of \\( p \\), only when \\( q \\) has one, by the
+count of its trailing zeros, a test of its residue, exact square roots and, for
+a decimal order, a search of at most twelve steps. If both exist, the exact path
+is tried on \\( (s / t)^{\pm e} \\).
 
 **Approximate path.** \\( \lvert y \rvert = 2^{t} S \\) with \\( t = n \lambda
 \\) for the integer power and \\( t = c \lambda / S \\) for the fractional one,
@@ -277,7 +280,8 @@ multiplications each: a power that fits has an exponent below 64) and one
 and two 128-bit products. The approximate path is two exact products for the
 reductions, six 64-bit and six 128-bit products for the series, three products
 for the exponent, and the kernel of the exponentials. A fractional exponent adds
-the two root searches, of at most 32 powers each, and one 128-bit product. The
+the two roots (at most five square roots of decreasing size, or a search of
+twelve powers; most bases stop before any) and one 128-bit product. The
 constants are 11 coefficients and a table of 19 logarithms, about 0.6 kilobyte,
 beside the tables of the exponentials and of the logarithms, which are shared.
 The figures are in [What an operation costs](../guide/cost.md).
@@ -294,9 +298,11 @@ Monotonicity is not claimed for these functions.
   the exact path with one column per mode (`exact_path_rounds_once`,
   `squares_beside_one_round_once`) and at its limits (`exact_path_limits`,
   `wide_powers_fit_or_not`, `product_by_a_word`, `exact_powers_fit_or_not`,
-  `exact_roots`, `lowest_terms_with_the_scale`, `fifth_is_the_exact_division`);
-  `trivial_cases`, `lowest_value`, and `directed_modes_beside_one`, which pins
-  the table above at \\( k = 1 \\) with one column per mode.
+  `exact_roots`, `lowest_terms_with_the_scale`,
+  `reduced_keeps_the_exponents_of_the_denominator`,
+  `fifth_is_the_exact_division`); `trivial_cases`, `lowest_value`, and
+  `directed_modes_beside_one`, which pins the table above at \\( k = 1 \\) with
+  one column per mode.
 - Unit test `magnitude_of_the_lowest_value` in `src/exp64.rs`: the kernel at the
   magnitude \\( 2^{63} \\).
 - Unit tests `powi_known_values` and `pow_known_values` (`src/fx64.rs`,
@@ -312,7 +318,8 @@ Monotonicity is not claimed for these functions.
   small base with every small exponent in four small formats.
 - Kani harnesses `pow64_exponent_total`, `pow64_log_total`,
   `pow64_log_total_dec`, `pow64_wide_power_small`, `pow64_times_small_limbs`,
-  `pow64_root_small`, `powi64_trivial`, `powi64_square_is_the_product`,
-  `pow64_of_zero` and `pow64_of_zero_dec`: see [Proofs](../guide/proofs.md) for
-  their input domains. The value of a power outside the fixed cases is tested,
-  not proved.
+  `pow64_reduced`, `pow_root_small`, `pow_root_square_total`,
+  `pow_root_large_index`, `pow_scale_root`, `pow_even_power_residue`,
+  `powi64_trivial`, `powi64_square_is_the_product`, `pow64_of_zero` and
+  `pow64_of_zero_dec`: see [Proofs](../guide/proofs.md) for their input domains.
+  The value of a power outside the fixed cases is tested, not proved.

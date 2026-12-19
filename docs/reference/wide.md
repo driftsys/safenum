@@ -248,8 +248,8 @@ On both types:
   rounded, and at most one step away elsewhere.
 - **Cost**: two 64-bit divisions to reduce the argument; then either a few
   64-bit products and one 128-bit rounded division, or about sixty 64-bit
-  multiplications. A fractional exponent adds two root searches. See
-  [Cost](../guide/cost.md).
+  multiplications. A fractional exponent adds the exact roots of the base: a few
+  tests, then square roots or a short search. See [Cost](../guide/cost.md).
 
 ## Interpolation
 
@@ -435,14 +435,16 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
 - `checked_powi`, `checked_pow`: harnesses `powi64_trivial`,
   `powi64_square_is_the_product`, `pow64_of_zero`, `pow64_of_zero_dec`,
   `pow64_exponent_total`, `pow64_log_total`, `pow64_log_total_dec`,
-  `pow64_wide_power_small`, `pow64_times_small_limbs`, `pow64_root_small`; unit
-  tests `powi_known_values`, `pow_known_values` and those of `src/pow64.rs` (the
-  constants recomputed by the reference, the measured error of the logarithm
-  asserted against its bound, the exact path and the directed modes beside one
-  with one column per mode), `magnitude_of_the_lowest_value` in `src/exp64.rs`;
-  oracle tests `powi64_*` and `pow64_*` (with `square_is_the_product` and
-  `integer_exponent`), and `pow64_narrow_*` against the 32-bit powers; grid
-  tests `grid_powi64` and `grid_pow64`; exhaustive tests
+  `pow64_wide_power_small`, `pow64_times_small_limbs`, `pow64_reduced`, and
+  `pow_root_small`, `pow_root_square_total`, `pow_root_large_index`,
+  `pow_scale_root` and `pow_even_power_residue` for the root, which the two
+  widths share; unit tests `powi_known_values`, `pow_known_values` and those of
+  `src/pow64.rs` (the constants recomputed by the reference, the measured error
+  of the logarithm asserted against its bound, the exact path and the directed
+  modes beside one with one column per mode), `magnitude_of_the_lowest_value` in
+  `src/exp64.rs`; oracle tests `powi64_*` and `pow64_*` (with
+  `square_is_the_product` and `integer_exponent`), and `pow64_narrow_*` against
+  the 32-bit powers; grid tests `grid_powi64` and `grid_pow64`; exhaustive tests
   `powi64_small_arguments` and `pow64_small_arguments`.
 - Against the 32-bit functions: oracle tests `explog64_narrow_*` (a value that
   fits 32 bits, in four formats of each type: the two results are at most one

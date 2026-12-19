@@ -128,14 +128,14 @@ What the cost page says about [the limits of a count](cost.md) holds here.
 | Function    | Instructions, crate | Instructions, CMSIS-DSP | Largest error, crate | Largest error, CMSIS-DSP |
 | ----------- | ------------------- | ----------------------- | -------------------- | ------------------------ |
 | square root | 392                 | 69                      | 0.5 step             | 9 steps                  |
-| sine        | 668                 | 19                      | 0.5 step             | 40,428 steps             |
-| cosine      | 488                 | 22                      | 0.5 step             | 40,428 steps             |
+| sine        | 529                 | 19                      | 0.5 step             | 40,428 steps             |
+| cosine      | 470                 | 22                      | 0.5 step             | 40,428 steps             |
 
 The instruction counts are means, and the errors are those of the nearest modes.
 The steps of the two libraries differ by a factor of two (\\( 2^{-30} \\) and
 \\( 2^{-31} \\)).
 
-The two libraries make different choices. CMSIS-DSP is five to thirty-five times
+The two libraries make different choices. CMSIS-DSP is five to thirty times
 shorter and returns an approximation, without a stated bound for these
 functions. The crate returns the correctly rounded square root and a faithful
 sine in the mode the caller names, the same on every target, and pays for it on

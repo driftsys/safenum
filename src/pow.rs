@@ -4,7 +4,7 @@
 //! `docs/math/pow.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, div_round_pos, to_i32};
+use crate::convert::{at, div_nz, div_round_pos, isqrt_rem, to_i32};
 use crate::exp::{exp2_magnitude, exp2_round};
 use crate::log::LOG2_INV;
 use crate::wide::U128;
@@ -614,7 +614,7 @@ pub(crate) const POW10: [u32; 10] = [
 /// logarithm, and exact when `a` is a power of two.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; n > 0 in the loop"
+    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; the table of coefficients is not empty, and n > 0 in the loop"
 )]
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
@@ -653,21 +653,32 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
     let p2 = U128::mul(p1, inv2);
     let one = U128 { hi: 1 << 30, lo: 0 };
     let neg = p2.lt(one);
-    // |r2| * 2^124, below 2^113.
-    let r = if neg { one.sub(p2) } else { p2.sub(one) }.shl(30);
+    // |r2| in units of 2^-94, below 2^83: one word and nineteen bits.
+    let r = if neg { one.sub(p2) } else { p2.sub(one) };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "|r2| < 2^-11.977 in units of 2^-94 is below 2^83: its high word is below 2^19"
+    )]
+    let (r_lo, r_hi) = (r.lo, r.hi as u32);
     // log2(1 + r2) = r2 * (q1 - r2 * (q2 - ...)): on magnitudes, each term
-    // is subtracted for a positive r2 and added for a negative one.
-    let mut h = U128 { hi: 0, lo: 0 };
-    let mut n = WIDE_POLY.len();
+    // is subtracted for a positive r2 and added for a negative one. The
+    // factor is in units of 2^-124 and stays below 2^126, so each product
+    // by |r2|, brought back to those units, is a shift by 94 bits of a
+    // product by a value of 96 bits. The sum starts at the last
+    // coefficient: there is nothing to multiply before it.
+    let mut n = WIDE_POLY.len() - 1;
+    let Some(mut h) = at(&WIDE_POLY, n) else {
+        return int;
+    };
     while n > 0 {
         n -= 1;
         let Some(q) = at(&WIDE_POLY, n) else {
             return int;
         };
-        let t = h.mul_shr(r, 124);
+        let t = h.mul_shr94(r_lo, r_hi);
         h = if neg { q.add(t) } else { q.sub(t) };
     }
-    let p = h.mul_shr(r, 124);
+    let p = h.mul_shr94(r_lo, r_hi);
     // log2(m) = -log2(inv1) - log2(inv2) + log2(1 + r2), in (0, 1). The
     // second table is in two's complement: the sums wrap to the value.
     let sum = t1.add(t2);
@@ -815,29 +826,143 @@ pub(crate) const fn exponent(l: U128, m: u64, negate: bool) -> (i64, u64) {
     }
 }
 
-/// The integer `s` with `s^b = p`, if there is one, for `p` in `1..2^32`
-/// and `b >= 2`.
+/// `a / scale` in lowest terms, for `a` that is not zero: the numerator,
+/// and the powers of two and of five that the scale keeps, whose product is
+/// the denominator.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "mask <= 2^31 and s holds only higher bits of the same word: s + mask < 2^32"
+    reason = "the count of zeros is at most the power of two of the scale, itself at most 30; k > 0 where it is reduced"
 )]
-pub(crate) const fn root(p: u64, b: u32) -> Option<u64> {
-    // s is below 2^(32 / b). From its highest possible bit down, each bit
-    // is kept when the power stays at or below p.
-    let mut s = 0u64;
-    let mut mask = 1u64 << div_nz(31, b as u64);
-    while mask != 0 {
-        if let Some(v) = pow_u64(s + mask, b)
-            && v <= p
-        {
-            s += mask;
-        }
-        mask >>= 1;
+pub(crate) const fn lowest(a: u32, scale: Scale) -> (u32, u32, u32) {
+    // The lowest set bit of a, capped at the power of two of the scale.
+    let twos = (a | (1u32 << scale.twos)).trailing_zeros();
+    let mut num = a >> twos;
+    // The fives of the scale that a does not take.
+    let mut k = scale.fives;
+    while k > 0 && num.is_multiple_of(5) {
+        num /= 5;
+        k -= 1;
     }
-    match pow_u64(s, b) {
-        Some(v) if v == p => Some(s),
+    (num, scale.twos - twos, k)
+}
+
+/// The integer `t` with `t^b = 2^twos * 5^fives`, if there is one, for
+/// `b >= 2` and a product below 2^64: both exponents are multiples of `b`.
+/// No search: the denominator of a value is such a product.
+pub(crate) const fn scale_root(twos: u32, fives: u32, b: u64) -> Option<u64> {
+    if b >= 64 {
+        // Above both exponents: only one has such a root.
+        return if twos == 0 && fives == 0 {
+            Some(1)
+        } else {
+            None
+        };
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "b is below 64")]
+    let b = b as u32;
+    // The power of five fits: it is at most the product. The root is below
+    // 2^32, so the shift loses no bit.
+    if let (Some(0), Some(0), Some(i), Some(j)) = (
+        twos.checked_rem(b),
+        fives.checked_rem(b),
+        twos.checked_div(b),
+        fives.checked_div(b),
+    ) && let Some(odd) = pow_u64(5, j)
+    {
+        odd.checked_shl(i)
+    } else {
+        None
+    }
+}
+
+/// Whether an odd `n` is one modulo `2^(v + 2)`, for `v` in `1..=5`: the
+/// power `2^v` of an odd integer always is (its square is one modulo 8, and
+/// each further square doubles the modulus). A test that most values fail,
+/// before any root is taken.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "v is at most 5: the shift keeps the bit, and the result is at least 8"
+)]
+pub(crate) const fn is_even_power_residue(n: u64, v: u32) -> bool {
+    n & ((4u64 << v) - 1) == 1
+}
+
+/// The integer `r` with `r^c = n`, if there is one, for `n >= 1` and `c`
+/// in `2..64`: its leading bit is known from the bit length of `n`, and
+/// each bit below is kept when the power stays at or below `n`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "mask is below r, a power of two, and r holds only higher bits: r + mask < 2 r <= 2^32"
+)]
+const fn root_search(n: u64, c: u32) -> Option<u64> {
+    // floor(log2(r)) = floor(floor(log2(n)) / c).
+    // `n | 1` has the leading bit of `n` and is visibly not zero. The
+    // early return is unreachable: `c` is not zero.
+    let Some(top) = (n | 1).ilog2().checked_div(c) else {
+        return None;
+    };
+    let mut r = 1u64 << top;
+    // The loop ends on the bit of weight one, whatever `top` is.
+    let mut mask = r;
+    while mask > 1 {
+        mask >>= 1;
+        if let Some(v) = pow_u64(r + mask, c)
+            && v <= n
+        {
+            r += mask;
+        }
+    }
+    match pow_u64(r, c) {
+        Some(v) if v == n => Some(r),
         _ => None,
     }
+}
+
+/// The integer `s` with `s^b = p`, if there is one, for `b >= 2`.
+///
+/// `p = 2^z * odd` has a root only when `b` divides `z`, and the root is
+/// then `2^(z / b)` times the root of the odd part. With `b = 2^v * c`,
+/// `c` odd, that root is taken by `v` exact square roots, which a residue
+/// test precedes, and then a search for the `c`-th root when `c` is not
+/// one. See `docs/math/pow.md`.
+pub(crate) const fn root(p: u64, b: u64) -> Option<u64> {
+    if p <= 1 {
+        return Some(p);
+    }
+    if b >= 64 {
+        // The power of two or more is at least 2^64.
+        return None;
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "b is below 64")]
+    let b = b as u32;
+    let z = p.trailing_zeros();
+    let (Some(0), Some(shift)) = (z.checked_rem(b), z.checked_div(b)) else {
+        return None;
+    };
+    let v = b.trailing_zeros();
+    let c = b >> v;
+    let mut s = p >> z;
+    if v != 0 && !is_even_power_residue(s, v) {
+        return None;
+    }
+    // One square root for each factor two of `b`.
+    let mut even = b;
+    while even > c {
+        even >>= 1;
+        let (q, rem) = isqrt_rem(s);
+        if rem != 0 {
+            return None;
+        }
+        s = q;
+    }
+    if c != 1 {
+        s = match root_search(s, c) {
+            Some(r) => r,
+            None => return None,
+        };
+    }
+    // s^b is the odd part of p: the root is below 2^32.
+    s.checked_shl(shift)
 }
 
 /// `log2(a / scale)` as a magnitude in units of 2^-120, and whether it is
@@ -893,11 +1018,14 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
         return None;
     }
     // x = p / q in lowest terms. x^y is rational only when p and q are
-    // b-th powers, and is then (s / t)^(+-e).
+    // b-th powers, and is then (s / t)^(+-e). The root of q, a product of
+    // powers of two and five, is read from its exponents; that of p is
+    // looked for only when q has one.
     let a = raw.unsigned_abs();
-    let g = common(a as u64, scale);
-    let (p, q) = (div_nz(a as u64, g), div_nz(scale.value as u64, g));
-    if let (Some(s), Some(t)) = (root(p, b), root(q, b)) {
+    let (p, twos, fives) = lowest(a, scale);
+    if let Some(t) = scale_root(twos, fives, b as u64)
+        && let Some(s) = root(p as u64, b as u64)
+    {
         let (u, v) = if positive { (s, t) } else { (t, s) };
         if let Some(r) = powi_exact(u, v, e, false, scale, mode) {
             return r;
@@ -908,7 +1036,13 @@ const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let (d, below_one) = log2_ratio(a, scale);
     // log2(x) / scale in units of 2^-(120 + bits), times |exp| * 2^(30 -
     // bits): the exponent in units of 2^-150.
-    let l = d.mul_shr(scale.recip, 127);
+    // The inverse of a binary scale is 2^127 exactly: the product by it,
+    // shifted, is the logarithm itself.
+    let l = if scale.fives == 0 {
+        d
+    } else {
+        d.mul_shr(scale.recip, 127)
+    };
     let (k, frac) = exponent(l, ya << (30 - scale.bits), below_one == positive);
     exp2_round(k, frac, scale.value, false, mode)
 }
@@ -1205,6 +1339,88 @@ mod tests {
         assert!(worst.cmp(&Big::real(640)) == Ordering::Less);
     }
 
+    /// The logarithm as it was before the products of its polynomial were
+    /// narrowed: |r2| shifted to units of 2^-124, eight full products of
+    /// 128 bits by 128 bits from a sum of zero, and one more.
+    fn log2_wide_by_full_products(a: u32) -> U128 {
+        let e = (a | 1).ilog2();
+        let int = U128 {
+            hi: (e as u64) << 56,
+            lo: 0,
+        };
+        if a.is_power_of_two() {
+            return int;
+        }
+        let m = a << (30 - e);
+        let i = ((m >> 25) & 31) as usize;
+        let p1 = m as u64 * LOG2_INV[i] as u64;
+        let j = (((p1 as i64 - (1 << 62) + (1 << 50)) >> 51) + 32) as usize;
+        let p2 = U128::mul(p1, WIDE_INV2[j]);
+        let one = U128 { hi: 1 << 30, lo: 0 };
+        let neg = p2.lt(one);
+        let r = if neg { one.sub(p2) } else { p2.sub(one) }.shl(30);
+        let mut h = U128 { hi: 0, lo: 0 };
+        for q in WIDE_POLY.iter().rev() {
+            let t = h.mul_shr(r, 124);
+            h = if neg { q.add(t) } else { q.sub(t) };
+        }
+        let p = h.mul_shr(r, 124);
+        let sum = WIDE_TABLE1[i].add(WIDE_TABLE2[j]);
+        let frac = if neg { sum.sub(p) } else { sum.add(p) };
+        int.add(frac.shr(4))
+    }
+
+    /// The narrow products change no bit of the logarithm: it is the one
+    /// of the full products, for every small argument, both sides of every
+    /// boundary of the two reductions, and arguments of every magnitude.
+    #[test]
+    fn kernel_is_the_one_of_the_full_products() {
+        let check = |a: u32| {
+            assert_eq!(
+                log2_wide(a),
+                log2_wide_by_full_products(a),
+                "log2_wide({a})"
+            );
+        };
+        for a in 1..=200_000 {
+            check(a);
+        }
+        for e in 5..=30u32 {
+            for i in 0..32u32 {
+                let lo = (32 + i) << (e - 5);
+                for a in [lo, lo + 1, lo + (1 << (e - 5)) - 1] {
+                    check(a);
+                }
+            }
+        }
+        // Both sides of each boundary of the second reduction, where r2 is
+        // largest and changes sign.
+        for inv1 in LOG2_INV {
+            for j in -33i64..=32 {
+                for half in [0, 1] {
+                    let edge = (((1i64 << 62) + (2 * j + half) * (1 << 50)) / inv1 as i64) as u32;
+                    if (1 << 30..1 << 31).contains(&edge) {
+                        for a in edge - 3..=edge + 3 {
+                            check(a);
+                        }
+                    }
+                }
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2_000_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = (x >> 33) as u32;
+            check((a >> (x % 31) as u32) | 1);
+            check(a | 1 << 30);
+        }
+        check(i32::MAX as u32);
+        check(1 << 31);
+        check((1 << 31) - 2);
+    }
+
     #[test]
     fn kernel_is_exact_on_powers_of_two() {
         for e in 0..=31u32 {
@@ -1351,7 +1567,7 @@ mod tests {
     #[test]
     fn exact_roots() {
         // One is its own root for every index.
-        for b in [2, 3, 31, 32, 33, 1 << 30] {
+        for b in [2, 3, 31, 32, 33, 1 << 30, 1 << 40] {
             assert_eq!(root(1, b), Some(1), "{b}");
             assert_eq!(root(2, b), None, "{b}");
         }
@@ -1383,6 +1599,256 @@ mod tests {
             assert_eq!(root(s * s, 2), Some(s));
             assert_eq!(root(s * s + 1, 2), None);
             assert_eq!(root(s * s * s, 3), Some(s));
+        }
+    }
+
+    /// The search that `root` replaced: every bit of the root from the top
+    /// of the word down, kept when the power stays at or below `p`.
+    fn root_by_search(p: u64, b: u64) -> Option<u64> {
+        if p == 1 {
+            return Some(1);
+        }
+        if b >= 64 {
+            return None;
+        }
+        let power = |s: u64| s.checked_pow(b as u32);
+        let mut s = 0u64;
+        let mut mask = 1u64 << (63 / b);
+        while mask != 0 {
+            if power(s + mask).is_some_and(|v| v <= p) {
+                s += mask;
+            }
+            mask >>= 1;
+        }
+        (power(s) == Some(p)).then_some(s)
+    }
+
+    fn next(state: &mut u64) -> u64 {
+        // SplitMix64.
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// The root is the one the bit-by-bit search finds, for every index:
+    /// every small radicand, every power that fits with its neighbours,
+    /// and values of every magnitude and every count of trailing zeros.
+    #[test]
+    fn root_is_the_one_of_the_search() {
+        let indices = || (2..=70u64).chain([127, 128, 1 << 30, 1 << 62, u64::MAX]);
+        for p in 1..=5_000u64 {
+            for b in indices() {
+                assert_eq!(root(p, b), root_by_search(p, b), "{p} {b}");
+            }
+        }
+        for b in 2..=63u64 {
+            for s in (1..=3_000u64).chain([65_535, 65_536, 65_537, (1 << 32) - 1]) {
+                let Some(p) = s.checked_pow(b as u32) else {
+                    break;
+                };
+                assert_eq!(root(p, b), Some(s), "{s}^{b}");
+                for near in [p - 1, p.saturating_add(1), p ^ 2, p ^ 8, p ^ (1 << 40)] {
+                    if near != 0 {
+                        assert_eq!(root(near, b), root_by_search(near, b), "{near} {b}");
+                    }
+                }
+                // A power under another index.
+                for other in 2..=12u64 {
+                    assert_eq!(root(p, other), root_by_search(p, other), "{p} {other}");
+                }
+            }
+        }
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for _ in 0..200_000 {
+            let (x, y) = (next(&mut state), next(&mut state));
+            // A random magnitude, then random trailing zeros.
+            let p = ((x >> (y % 64)) << ((y >> 8) % 24)) | ((x >> (y % 64)) == 0) as u64;
+            let b = 2 + (y >> 16) % 12;
+            if p != 0 {
+                assert_eq!(root(p, b), root_by_search(p, b), "{p} {b}");
+            }
+            // A square, a fourth power and a fifth power beside it.
+            let s = (x >> 32) | 1;
+            assert_eq!(root(s * s, 2), Some(s));
+            assert_eq!(root(s * s, 4), root_by_search(s * s, 4), "{s}");
+            assert_eq!(root(s * s - 1, 2), root_by_search(s * s - 1, 2), "{s}");
+            let t = (x >> 52) + 1;
+            assert_eq!(root(t.pow(5), 5), Some(t));
+            assert_eq!(root(t.pow(5), 10), root_by_search(t.pow(5), 10), "{t}");
+        }
+        // Zero is its own root.
+        assert_eq!(root(0, 2), Some(0));
+        assert_eq!(root(0, 64), Some(0));
+    }
+
+    /// Each step that refuses a radicand, on its own.
+    #[test]
+    fn root_refuses_at_each_step() {
+        // The count of trailing zeros is not a multiple of the index.
+        assert_eq!(root(8, 2), None);
+        assert_eq!(root(1 << 62, 4), None);
+        // It is, and the root takes the quotient.
+        assert_eq!(root(1 << 62, 2), Some(1 << 31));
+        assert_eq!(root(9 << 4, 2), Some(12));
+        assert_eq!(root(27 << 6, 3), Some(12));
+        // The odd part fails the test of the residue: 3, 5 and 7 modulo 8.
+        assert_eq!(root(3, 2), None);
+        assert_eq!(root(5 << 2, 2), None);
+        assert_eq!(root(7, 2), None);
+        // It passes, and is not a square: 17.
+        assert_eq!(root(17, 2), None);
+        assert_eq!(root(17 << 2, 2), None);
+        // A square that is one modulo 16, not a fourth power: 33^2 = 1089.
+        assert_eq!(root(1089, 2), Some(33));
+        assert_eq!(root(1089, 4), None);
+        // The second square root is not exact: 49^2 = 2401 is 7^4, and
+        // 17^2 = 289 is one modulo 32 without being a fourth power.
+        assert_eq!(root(2401, 4), Some(7));
+        assert_eq!(root(289, 4), None);
+        // An odd index has no test: the search answers.
+        assert_eq!(root(3, 3), None);
+        assert_eq!(root(27, 3), Some(3));
+        assert_eq!(root(243, 5), Some(3));
+        // Square roots, then the search: 3^10 = 243^2, and 7^6 = 343^2.
+        assert_eq!(root(59_049, 10), Some(3));
+        assert_eq!(root(117_649, 6), Some(7));
+        // 9^2 = 81 is a square whose root is not a cube: no sixth root.
+        assert_eq!(root(81, 6), None);
+        assert_eq!(root(225, 10), None);
+    }
+
+    #[test]
+    fn residue_of_an_even_power() {
+        for v in 1..=5u32 {
+            let modulus = 8u64 << (v - 1);
+            for n in (1..4_096u64).step_by(2) {
+                assert_eq!(is_even_power_residue(n, v), n % modulus == 1, "{n} {v}");
+            }
+            // Every such power of an odd integer passes.
+            for s in (1..2_000u64).step_by(2) {
+                let mut p = s;
+                for _ in 0..v {
+                    p = p.wrapping_mul(p);
+                }
+                assert!(is_even_power_residue(p, v), "{s} {v}");
+            }
+            assert!(is_even_power_residue(u64::MAX - modulus + 2, v));
+            assert!(!is_even_power_residue(u64::MAX, v));
+        }
+    }
+
+    #[test]
+    fn root_search_finds_the_root_from_its_leading_bit() {
+        for c in 2..=63u32 {
+            assert_eq!(root_search(1, c), Some(1), "{c}");
+            for s in (2..=200u64).chain([1_625, 65_535, 2_642_245, (1 << 32) - 1]) {
+                let Some(n) = s.checked_pow(c) else {
+                    break;
+                };
+                assert_eq!(root_search(n, c), Some(s), "{s}^{c}");
+                assert_eq!(root_search(n - 1, c), None, "{s}^{c} - 1");
+                assert_eq!(root_search(n.saturating_add(1), c), None, "{s}^{c} + 1");
+            }
+        }
+        // The largest radicand, and the largest cube and fifth power.
+        assert_eq!(root_search(u64::MAX, 3), None);
+        assert_eq!(root_search(u64::MAX, 63), None);
+        assert_eq!(root_search(2_642_245u64.pow(3), 3), Some(2_642_245));
+        assert_eq!(root_search(7_131u64.pow(5), 5), Some(7_131));
+        assert_eq!(root_search(7_131u64.pow(5) + 2, 5), None);
+        // A root whose bits are all set, and one with its leading bit only.
+        assert_eq!(root_search(127u64.pow(9), 9), Some(127));
+        assert_eq!(root_search(64u64.pow(9), 9), Some(64));
+    }
+
+    /// The root of a denominator, from its exponents, is the root of the
+    /// product, for every pair of exponents whose product fits.
+    #[test]
+    fn root_of_a_product_of_twos_and_fives() {
+        assert_eq!(scale_root(0, 0, 2), Some(1));
+        assert_eq!(scale_root(0, 0, u64::MAX), Some(1));
+        assert_eq!(scale_root(2, 0, 2), Some(2));
+        assert_eq!(scale_root(1, 0, 2), None);
+        assert_eq!(scale_root(2, 1, 2), None);
+        assert_eq!(scale_root(0, 2, 2), Some(5));
+        assert_eq!(scale_root(4, 2, 2), Some(20));
+        assert_eq!(scale_root(6, 3, 3), Some(20));
+        assert_eq!(scale_root(62, 0, 62), Some(2));
+        assert_eq!(scale_root(62, 0, 63), None);
+        assert_eq!(scale_root(62, 0, 64), None);
+        assert_eq!(scale_root(0, 18, 64), None);
+        assert_eq!(scale_root(1, 0, 1 << 40), None);
+        assert_eq!(scale_root(0, 1, 1 << 40), None);
+        assert_eq!(scale_root(62, 0, 2), Some(1 << 31));
+        assert_eq!(scale_root(0, 18, 2), Some(1_953_125));
+        assert_eq!(scale_root(18, 18, 18), Some(10));
+        for twos in 0..=63u32 {
+            for fives in 0..=27u32 {
+                let Some(q) = 5u64
+                    .checked_pow(fives)
+                    .and_then(|x| x.checked_mul(1 << twos))
+                else {
+                    continue;
+                };
+                for b in (2..=70u64).chain([1 << 32, u64::MAX]) {
+                    assert_eq!(
+                        scale_root(twos, fives, b),
+                        root_by_search(q, b),
+                        "2^{twos} 5^{fives} {b}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lowest_terms_with_the_scale() {
+        fn gcd(a: u64, b: u64) -> u64 {
+            if b == 0 { a } else { gcd(b, a % b) }
+        }
+        // 250 / 1000 = 1 / 4, 48 / 16 = 3 / 1, 3 / 1000, and 5^4 / 100 = 25 / 4:
+        // the scale gives two fives only.
+        assert_eq!(lowest(250, dec_scale(3)), (1, 2, 0));
+        assert_eq!(lowest(48, fx_scale(4)), (3, 0, 0));
+        assert_eq!(lowest(3, dec_scale(3)), (3, 3, 3));
+        assert_eq!(lowest(625, dec_scale(2)), (25, 2, 0));
+        assert_eq!(lowest(1 << 31, fx_scale(30)), (2, 0, 0));
+        assert_eq!(lowest(u32::MAX, fx_scale(30)), (u32::MAX, 30, 0));
+        let mut scales = std::vec::Vec::new();
+        for f in 0..=30u32 {
+            scales.push(fx_scale(f));
+        }
+        for d in 0..10usize {
+            scales.push(dec_scale(d));
+        }
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for s in scales {
+            let mut values = std::vec![1u32, 2, 5, 10, s.value, 1 << 31, u32::MAX];
+            values.extend([s.value / 2, s.value / 5, s.value.saturating_mul(2)]);
+            for _ in 0..200 {
+                let x = next(&mut state);
+                values.push((x >> 32) as u32 >> (x % 32));
+                // Multiples of many twos and fives.
+                values
+                    .push(((x % 1000) as u32).wrapping_mul(5u32.pow((x % 14) as u32)) << (x % 13));
+            }
+            for a in values {
+                if a == 0 {
+                    continue;
+                }
+                let g = gcd(a as u64, s.value as u64);
+                let (num, twos, fives) = lowest(a, s);
+                assert_eq!(num as u64, a as u64 / g, "{a} / {}", s.value);
+                assert_eq!(
+                    (1u64 << twos) * 5u64.pow(fives),
+                    s.value as u64 / g,
+                    "{a} / {}",
+                    s.value
+                );
+                assert_eq!(common(a as u64, s), g);
+            }
         }
     }
 
