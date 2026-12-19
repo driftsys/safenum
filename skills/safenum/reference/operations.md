@@ -33,7 +33,7 @@ midpoint (`docs/math/functions.md`).
 | `sin`, `cos`                       | faithful                                      | 499 (610)        | 502 (616)        |
 | `sin_cos`                          | faithful, the two values of `sin` and `cos`   | 924 (1066)       | 931 (1071)       |
 | `sin_turns`, `cos_turns`           | faithful; exact at the quarter turns          | 506 (612)        | 527 (629)        |
-| `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 1948 (1957)      | 2123 (2239)      |
+| `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 923 (1078)       | 976 (1094)       |
 | `checked_powi`                     | exact where small, else faithful              | 637 (2530)       | not measured     |
 | `checked_pow`                      | faithful                                      | 1809 (2843)      | 1855 (2890)      |
 | `checked_atan2`                    | faithful                                      | 1332 (1818)      | 1348 (1829)      |
