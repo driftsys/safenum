@@ -7,7 +7,7 @@
 
 use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 
-use crate::atan::angle;
+use crate::atan::{angle, quotient7};
 use crate::atan64;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
@@ -25,7 +25,10 @@ use crate::log::{log_round, log2_int};
 use crate::log64;
 use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
-use crate::pow::{dec_scale, exponent, fx_scale, log2_wide, pow_u64, root};
+use crate::pow::{
+    dec_scale, exponent, fx_scale, is_even_power_residue, log2_wide, lowest as pow_lowest_terms,
+    pow_u64, root, scale_root,
+};
 use crate::pow64;
 use crate::text::field;
 use crate::trig::{
@@ -2223,19 +2226,129 @@ fn powi_small_total() {
 }
 
 /// The exact root is a root, and `None` only when there is none, for every
-/// 8-bit radicand and the indices 2 to 4.
+/// 8-bit radicand and the indices 2 to 6, each as a constant: a square
+/// root, a search, two square roots, and a square root then a search. (With
+/// a symbolic index the solver ran out of memory.) The 64-bit powers call
+/// the same function.
 #[kani::proof]
 #[kani::unwind(17)]
 fn pow_root_small() {
     let p = kani::any::<u8>() as u64;
-    let b: u32 = kani::any();
-    kani::assume(p >= 1 && b >= 2 && b <= 4);
+    kani::assume(p >= 1);
+    // No integer above 15 is a root: 16^2 is above every radicand.
     let t = (kani::any::<u8>() & 15) as u64;
-    match root(p, b) {
-        Some(s) => assert!(s.pow(b) == p),
-        // No integer up to 15 is a root (16^2 is above every radicand).
-        None => assert!(t.pow(b) != p),
+    match root(p, 2) {
+        Some(s) => assert!(s * s == p),
+        None => assert!(t * t != p),
     }
+    match root(p, 3) {
+        Some(s) => assert!(s * s * s == p),
+        None => assert!(t * t * t != p),
+    }
+    match root(p, 4) {
+        Some(s) => assert!(s * s * s * s == p),
+        None => assert!(t * t * t * t != p),
+    }
+    match root(p, 5) {
+        Some(s) => assert!(s.pow(5) == p),
+        None => assert!(t.pow(5) != p),
+    }
+    match root(p, 6) {
+        Some(s) => assert!(s.pow(6) == p),
+        None => assert!(t.pow(6) != p),
+    }
+}
+
+/// The exact root never panics and is below 2^32, for every radicand and
+/// the index two: the trailing zeros, the test of the residue and the
+/// square root, on the whole width.
+#[kani::proof]
+#[kani::unwind(34)]
+fn pow_root_square_total() {
+    let p: u64 = kani::any();
+    if let Some(s) = root(p, 2) {
+        assert!(s >> 32 == 0);
+    }
+}
+
+/// From the index 64 up, only zero and one have a root, for every
+/// radicand and every such index.
+#[kani::proof]
+#[kani::unwind(2)]
+fn pow_root_large_index() {
+    let p: u64 = kani::any();
+    let b: u64 = kani::any();
+    kani::assume(b >= 64);
+    assert!(root(p, b) == if p <= 1 { Some(p) } else { None });
+}
+
+/// The test that precedes the square roots refuses no power: the square,
+/// the fourth and the eighth power of every odd 8-bit integer pass it, and
+/// it is the comparison of the low bits with one.
+#[kani::proof]
+fn pow_even_power_residue() {
+    let s = (kani::any::<u8>() | 1) as u64;
+    let (s2, s4) = (s * s, s * s * s * s);
+    assert!(is_even_power_residue(s2, 1));
+    assert!(is_even_power_residue(s4, 2));
+    assert!(is_even_power_residue(s4 * s4, 3));
+    let n: u64 = kani::any();
+    let v: u32 = kani::any();
+    kani::assume(v >= 1 && v <= 5);
+    assert!(is_even_power_residue(n, v) == (n % (4 << v) == 1));
+}
+
+/// The root of a denominator, read from its exponents: for every pair of
+/// exponents a 64-bit format can leave and every index, no panic; a root is
+/// returned exactly when the index divides both, and it is then
+/// `2^(twos / b) * 5^(fives / b)`.
+#[kani::proof]
+#[kani::unwind(8)]
+fn pow_scale_root() {
+    let (twos, fives): (u32, u32) = (kani::any(), kani::any());
+    let b: u64 = kani::any();
+    kani::assume(twos <= 62 && fives <= 18 && b >= 2);
+    let got = scale_root(twos, fives, b);
+    let divides = twos as u64 % b == 0 && fives as u64 % b == 0;
+    assert!(got.is_some() == divides);
+    if let Some(t) = got {
+        let (i, j) = ((twos as u64 / b) as u32, (fives as u64 / b) as u32);
+        assert!(t == 5u64.pow(j) << i);
+    }
+}
+
+/// The reduction of a base against its scale, in `Fx32<16>` for every raw
+/// value but zero, and in `Dec32<2>` for an 8-bit value at the bottom or
+/// at the top of the word: the numerator times the scale is the value
+/// times the denominator, and the two have no common factor left. (A
+/// symbolic division by five of a whole word did not finish.)
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow_lowest() {
+    let a: u32 = kani::any();
+    kani::assume(a != 0);
+    let (num, twos, fives) = pow_lowest_terms(a, fx_scale(16));
+    assert!(fives == 0 && twos <= 16);
+    assert!((num as u64) << 16 == (a as u64) << twos);
+    assert!(twos == 0 || num & 1 == 1);
+    let Some(scale) = dec_scale(2) else {
+        return;
+    };
+    let a = (kani::any::<u8>() as u32) << if kani::any() { 24 } else { 0 };
+    kani::assume(a != 0);
+    let (num, twos, fives) = pow_lowest_terms(a, scale);
+    assert!(twos <= 2 && fives <= 2);
+    let den = (1u64 << twos)
+        * if fives == 0 {
+            1
+        } else if fives == 1 {
+            5
+        } else {
+            25
+        };
+    assert!(num as u64 * 100 == a as u64 * den);
+    assert!(twos == 0 || num & 1 == 1);
+    assert!(fives == 0 || num % 5 != 0);
 }
 
 /// The scaling of the logarithm by the inverse of the scale never panics:
@@ -2633,11 +2746,37 @@ fn atan2_fixed_cases() {
     assert!(zero.checked_atan2(Dec32::from_raw(x), mode) == Some(zero));
 }
 
+/// The index of the table of the arctangent never panics and is at most
+/// 128, for every `lo <= hi <= 2^31` with `hi` not zero.
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_quotient7_total() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 1 << 31 && lo <= hi);
+    assert!(quotient7(lo, hi) <= 128);
+}
+
+/// It is `floor(128 lo / hi)`: the quotient `q` has `q hi <= 128 lo <
+/// (q + 1) hi`, for 8-bit values at the bottom of the word or at its top
+/// (shifted left by 23 bits). (The solver gets no answer on the product
+/// of free words; the unit test covers those.)
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_quotient7_small() {
+    let shift = if kani::any() { 23 } else { 0 };
+    let hi = (kani::any::<u8>() as u64) << shift;
+    let lo = (kani::any::<u8>() as u64) << shift;
+    kani::assume(hi >= 1 && lo <= hi);
+    let q = quotient7(lo, hi);
+    assert!(q * hi <= lo << 7 && lo << 7 < (q + 1) * hi);
+}
+
 /// The kernel of the arctangent never panics, for every pair of 4-bit
 /// coordinates in every octant, at the scales of the working formats: the
 /// interval is ordered and stays within `pi`.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(10)]
 fn atan_angle_small() {
     let hi: u64 = kani::any();
     let lo: u64 = kani::any();
@@ -3310,6 +3449,41 @@ fn wide_mul_high_small_limbs() {
     let want = ah * bh + (cross >> 64);
     let got = ((got.hi as u128) << 64) | got.lo as u128;
     assert!(got <= want && want - got <= 2);
+}
+
+/// The narrow product of the 32-bit logarithm never panics, for every
+/// 128-bit value and every multiplier of 96 bits.
+#[kani::proof]
+fn wide_mul_shr94_total() {
+    let a = U128 {
+        hi: kani::any(),
+        lo: kani::any(),
+    };
+    let _ = a.mul_shr94(kani::any(), kani::any());
+}
+
+/// The narrow product is the product shifted by 94 bits, on operands
+/// whose limbs are 8-bit values placed at the bottom or at the top of each
+/// limb, the high limb of the first one below 2^62. (As for
+/// `wide_mul_high_small_limbs`, the solver gets no answer on free limbs;
+/// the unit test covers those.)
+#[kani::proof]
+fn wide_mul_shr94_small_limbs() {
+    let (ta, tb): (bool, bool) = (kani::any(), kani::any());
+    let a = U128 {
+        hi: (kani::any::<u8>() as u64) << if ta { 54 } else { 0 },
+        lo: (kani::any::<u8>() as u64) << if ta { 0 } else { 56 },
+    };
+    let r_lo = (kani::any::<u8>() as u64) << if tb { 56 } else { 0 };
+    let r_hi = (kani::any::<u8>() as u32) << if tb { 0 } else { 24 };
+    let got = a.mul_shr94(r_lo, r_hi);
+    // The product, on its three words of 64 bits and the one above.
+    let (ah, al) = (a.hi as u128, a.lo as u128);
+    let (rh, rl) = (r_hi as u128, r_lo as u128);
+    let mid = ah * rl + al * rh + ((al * rl) >> 64);
+    let want = ((ah * rh) << 34) + (mid >> 30);
+    let got = ((got.hi as u128) << 64) | got.lo as u128;
+    assert!(got == want);
 }
 
 /// The 64-bit exponentials at their exact points, for every integer
@@ -4975,29 +5149,37 @@ fn pow64_times_small_limbs() {
     assert!(got == x.checked_mul(m as u128));
 }
 
-/// The exact root of the 64-bit powers is a root, and `None` only when
-/// there is none, for every 8-bit radicand and the indices 2, 3 and 4,
-/// each as a constant. (With a symbolic index the solver ran out of
-/// memory.)
+/// The reduction of a base against its scale on 64 bits, in `Fx64<32>` for
+/// every raw value but zero, and in `Dec64<2>` for an 8-bit value at the
+/// bottom or at the top of the word: the numerator times the scale is the
+/// value times the denominator, and the two have no common factor left.
 #[kani::proof]
-#[kani::unwind(34)]
-fn pow64_root_small() {
-    let p = kani::any::<u8>() as u64;
-    kani::assume(p >= 1);
-    let t = (kani::any::<u8>() & 15) as u64;
-    match pow64::root(p, 2) {
-        Some(s) => assert!(s * s == p),
-        // No integer up to 15 is a root (16^2 is above every radicand).
-        None => assert!(t * t != p),
-    }
-    match pow64::root(p, 3) {
-        Some(s) => assert!(s * s * s == p),
-        None => assert!(t * t * t != p),
-    }
-    match pow64::root(p, 4) {
-        Some(s) => assert!(s * s * s * s == p),
-        None => assert!(t * t * t * t != p),
-    }
+#[kani::unwind(4)]
+fn pow64_reduced() {
+    let a: u64 = kani::any();
+    kani::assume(a != 0);
+    let (num, twos, fives) = pow64::reduced(a, pow64::fx_scale(32));
+    assert!(fives == 0 && twos <= 32);
+    assert!((num as u128) << 32 == (a as u128) << twos);
+    assert!(twos == 0 || num & 1 == 1);
+    let Some(scale) = pow64::dec_scale(2) else {
+        return;
+    };
+    let a = (kani::any::<u8>() as u64) << if kani::any() { 56 } else { 0 };
+    kani::assume(a != 0);
+    let (num, twos, fives) = pow64::reduced(a, scale);
+    assert!(twos <= 2 && fives <= 2);
+    let den = (1u128 << twos)
+        * if fives == 0 {
+            1
+        } else if fives == 1 {
+            5
+        } else {
+            25
+        };
+    assert!(num as u128 * 100 == a as u128 * den);
+    assert!(twos == 0 || num & 1 == 1);
+    assert!(fives == 0 || num % 5 != 0);
 }
 
 /// The fixed powers on 64 bits, for every mode: `x^0` is one for every raw
