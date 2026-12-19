@@ -303,6 +303,10 @@ just fuzz-all 60
 ```
 
 ```bash
+just compare-check
+```
+
+```bash
 just mutants
 ```
 

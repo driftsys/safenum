@@ -1,0 +1,27 @@
+# The accuracy report (`just compare-accuracy`): a host program that runs a
+# function of safenum on every input of a set and measures its distance to a
+# correctly rounded reference, CORE-MATH. It is its own workspace, so the
+# build of the crate never sees it, and the reference is never a dependency
+# of safenum.
+[package]
+name = "accuracy"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+safenum = { path = "../../.." }
+# CORE-MATH, with its C sources: the correctly rounded binary64 functions.
+core-math = "=1.4.0"
+
+[build-dependencies]
+cc = "1.2"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(cmsis)'] }
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

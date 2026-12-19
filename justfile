@@ -23,6 +23,8 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --manifest-path checks/compare/accuracy/Cargo.toml
+    cargo fmt --all --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --manifest-path checks/fuzz/Cargo.toml
 
@@ -36,6 +38,8 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/compare/accuracy/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
     cargo fmt --all --check --manifest-path checks/fuzz/Cargo.toml
 
@@ -229,6 +233,77 @@ insn-count-check:
         exit 1
     fi
     echo "insn-count-check: the counts match the recorded table."
+
+# The C library of the comparison harness (checks/compare): CMSIS-DSP and the
+# CMSIS headers it includes, at fixed commits. They are fetched into
+# checks/compare/target, used by the harness only, and never a dependency of
+# the crate.
+cmsis_dsp_commit := "d5717e454fec0337bef114a21f1d2d01d74f2701" # v1.16.2
+cmsis_core_commit := "b0bbb0423b278ca632cfe1474eb227961d835fd2" # CMSIS 6.1.0
+
+# Fetch the two checkouts, once. A commit is asked for by its id, so what
+# arrives is what was reviewed.
+compare-fetch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fetch() {
+        dir="checks/compare/target/$1"
+        if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" = "$3" ]; then return; fi
+        rm -rf "$dir"
+        git init --quiet "$dir"
+        git -C "$dir" fetch --quiet --depth 1 "$2" "$3"
+        git -C "$dir" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+    }
+    fetch cmsis-dsp https://github.com/ARM-software/CMSIS-DSP.git {{ cmsis_dsp_commit }} >&2
+    fetch cmsis-core https://github.com/ARM-software/CMSIS_6.git {{ cmsis_core_commit }} >&2
+
+# Accuracy against a correctly rounded reference: checks/compare/accuracy
+# runs each function on a set of inputs, in the six rounding modes, and gives
+# its largest distance to the value of CORE-MATH, in steps; it fails when a
+# distance exceeds the precision contract. The functions of CMSIS-DSP are
+# measured the same way. Pass `--bits 32` for every 32-bit input (minutes to
+# an hour per function), and names to run some rows only (needs a C
+# compiler).
+compare-accuracy *ARGS: compare-fetch
+    #!/usr/bin/env bash
+    set -euo pipefail
+    CMSIS_DSP="$PWD/checks/compare/target/cmsis-dsp"
+    export CMSIS_DSP
+    cd checks/compare/accuracy
+    cargo build --release --locked >&2
+    target/release/accuracy {{ ARGS }}
+
+# Speed against CMSIS-DSP: checks/compare/speed runs a function of the crate
+# and the matching C function on the same 64 inputs, for the bare-metal
+# target, and counts the instructions of each as `insn-count` does (needs
+# clang and qemu-arm).
+compare-speed: compare-fetch
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add {{ no_std_target }} >&2
+    CMSIS_DSP="$PWD/checks/compare/target/cmsis-dsp"
+    CMSIS_CORE="$PWD/checks/compare/target/cmsis-core"
+    export CMSIS_DSP CMSIS_CORE
+    cd checks/compare/speed
+    cargo build --release --locked --target {{ no_std_target }} >&2
+    qemu-arm -cpu max -one-insn-per-tb -d exec,nochain -D target/trace.log \
+        target/{{ no_std_target }}/release/speed
+    awk -f ../../insn-count/count.awk target/trace.log
+
+# Fail when the two reports differ from the recorded ones. After a change
+# that is meant to move them, record them again: `just compare-accuracy >
+# checks/compare/accuracy.txt` and `just compare-speed >
+# checks/compare/speed.txt`.
+compare-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for report in accuracy speed; do
+        if ! just "compare-$report" | diff -u "checks/compare/$report.txt" -; then
+            echo "compare-check: the $report report differs from checks/compare/$report.txt" >&2
+            exit 1
+        fi
+    done
+    echo "compare-check: the two reports match the recorded ones."
 
 # The numbers of src/consts.rs and src/angle.rs, computed again:
 # checks/consts/gen.py derives each constant with 250 digits and compares the

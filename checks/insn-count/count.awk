@@ -21,7 +21,7 @@
     }
     # Back in the caller of the measured functions: what follows the last
     # mark of one is its return, not a call.
-    if (symbol == "_start" || symbol ~ /insn_count3run$/) left = 1
+    if (symbol == "_start" || symbol ~ /(insn_count|speed)3run$/) left = 1
     if (in_mark) {
         # The first instruction after a mark names the measured function.
         current = symbol
