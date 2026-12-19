@@ -44,20 +44,20 @@ than on the base:
 - `_pow_half`, `_pow_3_4`, `_pow_fifth` and `_pow_tenth` fix the exponent at
   1/2, 3/4, 1/5 and 1/10, on the same bases. A fraction with a small denominator
   `b` may have a rational result, so the operation first looks for the exact
-  `b`-th root of the base, and that search is what these rows measure. The
-  binary types have no value 1/5, and no row for it; for 1/10 their row takes
-  the nearest value, which is a fraction over \\( 2^{15} \\) or \\( 2^{31} \\)
-  and costs about what `_pow` does.
+  `b`-th root of the base, and these rows measure that attempt with what follows
+  it. The binary types have no value 1/5, and no row for it; for 1/10 their row
+  takes the nearest value, which is a fraction over \\( 2^{15} \\) or \\( 2^{31}
+  \\) and costs about what `_pow` does.
 - `_powi` takes an integer exponent in `0..=7`, and `_powi_large` one in
   `-64..=63`.
 
 The most of a row is the most over its 64 inputs, not a bound on the operation.
 The same program on 2,048 inputs gives a most within 5% of the table for the
 exponentials, the logarithms, the sines, the arctangents and the powers, with
-these exceptions: `dec64_exp10` (7% more), the integer powers (up to 11% more),
-and `dec32_pow` (25% more, on an exponent with a small denominator, still below
-`dec32_pow_half`). A quotient that goes through the software division moves more
-with its operands: `fx32_div` and `dec32_div` reach 15% more.
+these exceptions: `dec64_exp10` (7% more), `dec64_pow_3_4` (10% more) and the
+integer powers (up to 28% more). A quotient that goes through the software
+division moves more with its operands: `fx32_div` and `dec32_div` reach 15%
+more.
 
 `just insn-count-check` compares a new run with this table, and CI runs it: a
 change that moves a count shows in the review, and the table is recorded again
@@ -86,9 +86,8 @@ instruction pays more for every division.
 | Two 64-bit multiplications                | decimal product, decimal to binary                                                                                             | 60 to 70                |
 | A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                                                                     | 100 to 250              |
 | A loop of up to 32 steps                  | square root, hypotenuse (one step per bit of the root)                                                                         | 300 to 330, 450 at most |
-| Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 270 to 800              |
-| Wide products and divisions               | arctangent (four software divisions), powers                                                                                   | 1,300 to 3,100          |
-| The same, after a search for a root       | powers whose exponent has a small denominator (1/2, 3/4; 1/5, 1/10 in decimal)                                                 | 2,400 to 6,500          |
+| Wide products                             | exponentials, logarithms, sine and cosine                                                                                      | 270 to 650              |
+| Wide products and divisions               | arctangent, powers (the most is the exponent 1/2)                                                                              | 900 to 2,200            |
 | Four 64-bit multiplications               | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\) | 160 to 280              |
 | A reciprocal, then the same               | the quotients and the reciprocals of the 64-bit types                                                                          | 260 to 400              |
 | Sums and shifts on 128 bits               | the 64-bit signal decoding, low-pass filter and integrator                                                                     | 30 to 45                |
@@ -96,8 +95,7 @@ instruction pays more for every division.
 | A 128-bit product, divided                | the 64-bit interpolation: shifted (binary weight), by a constant (decimal weight), by a run-time reciprocal (table)            | 50, 100, 420            |
 | Sixteen steps and two divisions           | the 64-bit square root and hypotenuse (a radicand of one word: one step per bit of its root)                                   | 550 to 650, 760 at most |
 | Two-limb products                         | the exponentials, logarithms, sine and cosine of the 64-bit types                                                              | 650 to 1,150            |
-| The same, or a 128-bit division           | the powers of the 64-bit types (the most is a decimal fractional exponent)                                                     | 700 to 4,350            |
-| The same, after a search for a root       | the powers of the 64-bit types whose exponent has a small denominator                                                          | 4,000 to 8,500          |
+| The same, or a 128-bit division           | the powers of the 64-bit types (the most is the exponent 1/2)                                                                  | 700 to 2,300            |
 | Two-limb products and divisions           | the arctangent of the 64-bit types (four divisions)                                                                            | 1,350, 2,000 at most    |
 
 Three points follow for the choice of a format and of an operation.
@@ -115,11 +113,12 @@ Three points follow for the choice of a format and of an operation.
   reciprocal, not one bit at a time. Their sums cost the same. The square root
   costs about twice the 32-bit one: it takes the root of the high word, then one
   division and one correction. A power with a fractional exponent costs about
-  the same on 64 bits as on 32.
-- **A power costs the most for the simplest exponents.** A square root written
-  as `checked_pow` with the exponent 1/2 costs three to four times a power with
-  an arbitrary exponent, and over ten times `checked_sqrt`: it searches for an
-  exact root one bit at a time, for the numerator and for the denominator of the
-  base. Use `checked_sqrt` for a square root.
+  one third to four fifths more on 64 bits than on 32.
+- **A power with a simple exponent costs a little more.** A square root written
+  as `checked_pow` with the exponent 1/2 costs up to half more than a power with
+  an arbitrary exponent, and several times `checked_sqrt`: it first looks for
+  the exact root of the numerator and of the denominator of the base, with
+  square roots and no search by bits, and then takes the general method when
+  there is none. Use `checked_sqrt` for a square root.
 - **A mathematical function costs the same at every format.** Its kernel works
   at one precision, whatever `F` or `D` is.
