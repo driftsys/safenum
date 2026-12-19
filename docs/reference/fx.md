@@ -332,13 +332,16 @@ integer so that `checked_mul_int` applies it exactly.
   those of `src/log.rs`; oracle tests `log_*`; grid test `grid_log`; exhaustive
   test `log_small_arguments`.
 - `checked_powi`: harnesses `powi_trivial`, `powi_small_total`, `pow_log_total`,
+  `wide_mul_shr94_total`, `wide_mul_shr94_small_limbs`,
   `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
   `powi_known_values` and those of `src/pow.rs`; oracle tests `powi_*`; grid
   test `grid_powi`; exhaustive test `powi_small_arguments`.
 - `checked_pow`: harnesses `pow_of_zero`, `pow_of_zero_dec`, `pow_root_small`,
-  `wide_mul_shr_total`, and those of `checked_powi` for the shared stages; unit
-  tests `pow_known_values` and those of `src/pow.rs`; oracle tests `pow_*`; grid
-  test `grid_pow`; exhaustive test `pow_small_arguments`.
+  `pow_root_square_total`, `pow_root_large_index`, `pow_even_power_residue`,
+  `pow_scale_root`, `pow_lowest`, `wide_mul_shr_total`, and those of
+  `checked_powi` for the shared stages; unit tests `pow_known_values` and those
+  of `src/pow.rs`; oracle tests `pow_*`; grid test `grid_pow`; exhaustive test
+  `pow_small_arguments`.
 - `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
   `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
   `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid

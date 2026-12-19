@@ -107,10 +107,15 @@ impl U128 {
     /// `floor(self * rhs / 2^n)` modulo 2^128, for `n` in `1..=127`: the
     /// 256-bit product from four 64-bit by 64-bit products, then the shift.
     /// The result is exact when it is below 2^128.
+    ///
+    /// Always inlined: every caller gives the shift as a constant, and the
+    /// two shifts of 128 bits by a count read at run time cost more than
+    /// the four products.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "n is in 1..=127 by the precondition"
     )]
+    #[inline(always)]
     pub(crate) const fn mul_shr(self, rhs: Self, n: u32) -> Self {
         let ll = Self::mul(self.lo, rhs.lo);
         let lh = Self::mul(self.lo, rhs.hi);
@@ -132,6 +137,31 @@ impl U128 {
             });
         // The two parts have no bit in common.
         high.shl(128 - n).add(low.shr(n))
+    }
+
+    /// `floor(self * r / 2^94)` for `r = r_hi * 2^64 + r_lo`, when `self` is
+    /// below 2^126: the product of a 128-bit value by one of 96 bits, from
+    /// twelve 32-bit products where [`mul_shr`](Self::mul_shr) takes
+    /// sixteen, and with a shift that is a constant. It is
+    /// `self.mul_shr(r * 2^30, 124)` whenever `r * 2^30` is below 2^128:
+    /// the same integer, since the factor `2^30` leaves the quotient as it
+    /// is.
+    ///
+    /// With `P = self * r`, `floor(P / 2^64)` is `hh * 2^64 + mid`, where
+    /// `mid` adds the two cross products and the high half of the product
+    /// of the low limbs; the bits of that product below 2^64 are dropped,
+    /// which is the floor. Then `floor(P / 2^94)` is `hh * 2^34 +
+    /// floor(mid / 2^30)`, the first term being a multiple of `2^34`.
+    pub(crate) const fn mul_shr94(self, r_lo: u64, r_hi: u32) -> Self {
+        let ll = Self::mul(self.lo, r_lo);
+        let hl = Self::mul(self.hi, r_lo);
+        let lh = Self::mul(self.lo, r_hi as u64);
+        let hh = Self::mul(self.hi, r_hi as u64);
+        // self.hi < 2^62: hl < 2^126, lh < 2^96 and the carried half is
+        // below 2^64, so the sum is below 2^127.
+        let mid = hl.add(lh).add(Self { hi: 0, lo: ll.hi });
+        // P < 2^222: the quotient is below 2^128, and so are its two parts.
+        hh.shl(34).add(mid.shr(30))
     }
 
     /// The high half of `self * rhs`, from three 64-bit by 64-bit products:
@@ -263,6 +293,82 @@ mod tests {
                 lo: next(),
             };
             check(a, b, 1 + (next() % 127) as u32);
+        }
+    }
+
+    /// The narrow product against big-integer arithmetic and against the
+    /// full one it replaces, on the carry patterns and on random operands.
+    #[test]
+    fn mul_shr94_is_the_shifted_product() {
+        use crate::big::Big;
+        let big = |x: U128| Big(std::vec![x.lo, x.hi]);
+        let check = |a: U128, r_lo: u64, r_hi: u32| {
+            let r = U128 {
+                hi: r_hi as u64,
+                lo: r_lo,
+            };
+            let want = big(a).mul(&big(r)).shr(94).low_u128();
+            let got = a.mul_shr94(r_lo, r_hi);
+            assert_eq!(narrow(got), want, "{a:?} * {r:?} >> 94");
+            // The same as the full product of the multiplier shifted by 30
+            // bits, when that fits.
+            if r_hi >> 2 == 0 {
+                assert_eq!(got, a.mul_shr(r.shl(30), 124), "{a:?} * {r:?}");
+            }
+        };
+        let top = (1u64 << 62) - 1;
+        for ah in [
+            0,
+            1,
+            2,
+            0xffff_ffff,
+            1 << 32,
+            1 << 61,
+            top - 1,
+            top,
+            0x0123_4567_89ab_cdef,
+        ] {
+            for al in EDGES {
+                for r_lo in EDGES {
+                    for r_hi in [0, 1, 3, 4, 0x7_ffff, 0x8_0000, 0xffff, 1 << 31, u32::MAX] {
+                        check(U128 { hi: ah, lo: al }, r_lo, r_hi);
+                    }
+                }
+            }
+        }
+        // The largest operands: the quotient is just below 2^128.
+        let most = U128 {
+            hi: top,
+            lo: u64::MAX,
+        }
+        .mul_shr94(u64::MAX, u32::MAX);
+        assert_eq!(most.hi >> 60, 15);
+        // A single unit, and the first product that reaches one.
+        assert_eq!(
+            U128::ONE.mul_shr94(u64::MAX, 0x3fff_ffff),
+            U128 { hi: 0, lo: 0 }
+        );
+        assert_eq!(U128::ONE.mul_shr94(0, 0x4000_0000), U128::ONE);
+        assert_eq!(
+            U128 { hi: 1, lo: 0 }.mul_shr94(1 << 30, 0),
+            U128::ONE,
+            "2^64 * 2^30"
+        );
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..200_000 {
+            let a = U128 {
+                hi: next() >> 2,
+                lo: next(),
+            };
+            let s = next();
+            check(a, next(), (next() >> 32) as u32 >> (s % 32));
+            check(a.shr((s >> 8) as u32 % 126), next(), (next() >> 45) as u32);
         }
     }
 
