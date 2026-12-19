@@ -4386,7 +4386,8 @@ fn atan64_turns_fixed_cases() {
 
 /// The kernel of the 64-bit arctangent in turns never panics, for every
 /// pair of 4-bit coordinates in every octant, at the scales of the
-/// working formats: the interval is ordered and stays within half a turn.
+/// working formats: the interval is ordered, stays within half a turn and
+/// inside the octant of the point.
 #[kani::proof]
 #[kani::unwind(7)]
 fn atan64_turns_interval_small() {
@@ -4403,9 +4404,18 @@ fn atan64_turns_interval_small() {
     let Some(by) = Reciprocal::of(hi) else {
         return;
     };
-    let (low, best, high) = atan64::interval_turns(lo, hi, kani::any(), kani::any(), scale, by);
+    let (swap, flip): (bool, bool) = (kani::any(), kani::any());
+    let (low, best, high) = atan64::interval_turns(lo, hi, swap, flip, scale, by);
     assert!(!best.lt(low) && !high.lt(best));
     assert!(high.hi < top);
+    // The interval is inside the octant: k / 8 to (k + 1) / 8 of a turn.
+    let k = match (flip, swap) {
+        (false, false) => 0,
+        (false, true) => 1,
+        (true, true) => 2,
+        (true, false) => 3,
+    };
+    assert!(!low.lt(U128::mul(scale, k).shl(59)) && !U128::mul(scale, k + 1).shl(59).lt(high));
 }
 
 fn any_linear64<const D: u32>() -> crate::Linear64<D> {

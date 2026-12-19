@@ -427,10 +427,11 @@ const fn rounded(
 
 /// `scale * atan2(lo, hi) / (2 pi)`, the angle in turns of the point `(hi,
 /// lo)` moved to its octant, in units of 2^-62 of a step: a lower end, a
-/// best value and an upper end, with the arguments of [`interval`].
+/// best value and an upper end, with the arguments of [`interval`]. The
+/// point is on no axis and no diagonal: `0 < lo < hi`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "the angle is at most half a turn, 2^125 units, and scale <= 2^62 by the precondition: the product is below 2^124, and the allowance at most 6"
+    reason = "the angle is at most half a turn, 2^125 units, and scale <= 2^62 by the precondition: the product is below 2^124, and the allowance at most 6; k is at most 3"
 )]
 pub(crate) const fn interval_turns(
     lo: u64,
@@ -448,7 +449,34 @@ pub(crate) const fn interval_turns(
     // The scale times the angle, less than one unit short.
     let best = U128::mul(scale, a.hi).add(w(0, U128::mul(scale, a.lo).hi));
     let err = w(0, (scale >> ERR_SHIFT) + 2);
-    (sat_sub(best, err), best, best.add(err))
+    // The point is strictly inside its octant, whose two ends are whole
+    // eighths of a turn and exact: scale * k / 8, in units of 2^-62 of a
+    // step. Beside an axis or a diagonal the angle can be closer to an end
+    // than the allowance, for coordinates near 2^63: the interval stops at
+    // the end, so that no result is beyond it.
+    let k = match (flip, swap) {
+        (false, false) => 0,
+        (false, true) => 1,
+        (true, true) => 2,
+        (true, false) => 3,
+    };
+    let (floor, ceil) = (U128::mul(scale, k).shl(59), U128::mul(scale, k + 1).shl(59));
+    (
+        within(sat_sub(best, err), floor, ceil),
+        within(best, floor, ceil),
+        within(best.add(err), floor, ceil),
+    )
+}
+
+/// `value` brought into `low..=high`.
+const fn within(value: U128, low: U128, high: U128) -> U128 {
+    if value.lt(low) {
+        low
+    } else if high.lt(value) {
+        high
+    } else {
+        value
+    }
 }
 
 /// `atan2(y, x)` in turns, in steps of the format: `None` for `y = x = 0`.
@@ -1685,6 +1713,47 @@ mod tests {
             }
             assert_eq!(dec_atan2_turns(1, 1, 19, mode), None);
             assert_eq!(dec_atan2_turns(1, 2, 19, mode), None);
+        }
+    }
+
+    /// Beside an axis or a diagonal, with coordinates near 2^63, the angle
+    /// is closer to a whole number of eighths of a turn than the allowance
+    /// of the kernel. The interval stops there, and no result is beyond it:
+    /// one column per mode (Floor, Ceil, Trunc, ties away, ties to even,
+    /// ties up).
+    #[test]
+    fn turns_beside_the_eight_directions_stay_in_their_octant() {
+        const MAX: i64 = i64::MAX;
+        const MIN: i64 = i64::MIN;
+        // Half a turn is one step of Fx64<1>, a quarter one of Fx64<2>, an
+        // eighth one of Fx64<3>.
+        let fx: [(u32, i64, i64, [i64; 6]); 7] = [
+            // Just below half a turn, on both sides of the axis.
+            (1, 1, MIN, [0, 1, 0, 1, 1, 1]),
+            (1, -1, MIN, [-1, 0, 0, -1, -1, -1]),
+            // Just above zero.
+            (1, 1, MAX, [0, 1, 0, 0, 0, 0]),
+            // Just below and just above a quarter.
+            (2, MAX, 1, [0, 1, 0, 1, 1, 1]),
+            (2, MAX, -1, [1, 2, 1, 1, 1, 1]),
+            // Just below and just above an eighth.
+            (3, MAX - 1, MAX, [0, 1, 0, 1, 1, 1]),
+            (3, MAX, MAX - 1, [1, 2, 1, 1, 1, 1]),
+        ];
+        for (f, y, x, want) in fx {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(fx_atan2_turns(y, x, f, m), Some(w), "fx {f} {y} {x} {m:?}");
+            }
+        }
+        // Half a turn is five steps of Dec64<1>.
+        let dec: [(i64, i64, [i64; 6]); 2] = [
+            (1, MIN, [4, 5, 4, 5, 5, 5]),
+            (-1, MIN, [-5, -4, -4, -5, -5, -5]),
+        ];
+        for (y, x, want) in dec {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(dec_atan2_turns(y, x, 1, m), Some(w), "dec {y} {x} {m:?}");
+            }
         }
     }
 

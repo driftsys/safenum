@@ -264,6 +264,7 @@ compare-fetch:
 # measured the same way. Pass `--bits 32` for every 32-bit input (minutes to
 # an hour per function), and names to run some rows only (needs a C
 # compiler).
+[positional-arguments]
 compare-accuracy *ARGS: compare-fetch
     #!/usr/bin/env bash
     set -euo pipefail
@@ -271,7 +272,8 @@ compare-accuracy *ARGS: compare-fetch
     export CMSIS_DSP
     cd checks/compare/accuracy
     cargo build --release --locked >&2
-    target/release/accuracy {{ ARGS }}
+    # The arguments as they were given: a row name holds `<` and `>`.
+    target/release/accuracy "$@"
 
 # Speed against CMSIS-DSP: checks/compare/speed runs a function of the crate
 # and the matching C function on the same 64 inputs, for the bare-metal
