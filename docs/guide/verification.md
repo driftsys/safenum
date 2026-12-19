@@ -306,9 +306,14 @@ just fuzz-all 60
 just mutants
 ```
 
-The full run takes close to an hour. On a pull request, CI tests only the
-mutants of the lines the change touches (`just mutants-diff`); every mutant is
-tested again on `main` after a merge that changes code or documentation, because
-the documentation examples also catch mutants. A documentation change skips Kani
-and the `no_std` build. A change to repository files that no build reads runs no
-test (`just ci-scope`).
+The run has two passes. The first tests every mutant with the unit tests and the
+oracle tests, which take seconds. The second tests the mutants that the first
+one missed with the whole suite, exhaustive and grid tests and documentation
+examples included, which takes minutes. A mutant is caught when either pass
+catches it, so the result is that of the whole suite on every mutant.
+
+On a pull request, CI tests only the mutants of the lines the change touches
+(`just mutants-diff`); every mutant is tested again on `main` after a merge that
+changes code or documentation, because the documentation examples also catch
+mutants. A documentation change skips Kani and the `no_std` build. A change to
+repository files that no build reads runs no test (`just ci-scope`).
