@@ -36,7 +36,8 @@ midpoint (`docs/math/functions.md`).
 | `sin_cos_turns`                    | the two values of `sin_turns` and `cos_turns` | 1077 (1267)      | 1138 (1281)      |
 | `checked_powi`                     | exact where small, else faithful              | 637 (2530)       | not measured     |
 | `checked_pow`                      | faithful                                      | 1809 (2843)      | 1855 (2890)      |
-| `checked_atan2`                    | faithful                                      | 1332 (1818)      | 1348 (1829)      |
+| `checked_atan2`                    | faithful                                      | 1353 (1819)      | 1369 (1830)      |
+| `checked_atan2_turns`              | faithful; exact on the axes and the diagonals | 1378 (2020)      | 1392 (2028)      |
 | `checked_to_degrees`, `to_radians` | rounded once                                  | 32 (35), 21 (24) | 32 (35), 21 (24) |
 
 `checked_mul` and `saturating_mul` keep the format of the operands, on the four

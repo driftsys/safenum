@@ -5,7 +5,9 @@
 //! derivation of the bound.
 
 use crate::Rounding;
+use crate::atan::eighths;
 use crate::convert::{Reciprocal, at};
+use crate::int128::{fit_i64, shr_round_wide};
 use crate::trig::{poly, sat_sub};
 use crate::wide::U128;
 
@@ -168,6 +170,8 @@ const ATAN_TAIL: [u64; 5] = [
 /// The tail is in units of 2^-67 and fills the high limb, which counts in
 /// units of 2^-64: the shift that brings it to 2^-128.
 const TAIL_SHIFT: u32 = 3;
+/// `1 / (2 pi) * 2^130`, rounded down.
+const INV_TAU: U128 = w(0xa2f9836e4e441529, 0xfc2757d1f534ddc0);
 /// `pi / 2 * 2^126`, rounded down.
 const HALF_PI: U128 = w(0x6487ed5110b4611a, 0x62633145c06e0e68);
 
@@ -388,7 +392,17 @@ const fn atan2(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
         return None;
     };
     let (low, best, high) = interval(lo, hi, over != 0, x.is_negative(), scale, by);
-    let negative = y.is_negative();
+    rounded(y.is_negative(), (low, best, high), mode)
+}
+
+/// An angle in steps of the format, from the interval of its magnitude in
+/// units of 2^-62 of a step and its sign, rounded per `mode`: `None` when
+/// it does not fit.
+const fn rounded(
+    negative: bool,
+    (low, best, high): (U128, U128, U128),
+    mode: Rounding,
+) -> Option<i64> {
     // The magnitude, rounded the other way for a negative result.
     let mode = match (negative, mode) {
         (true, Rounding::Floor) => Rounding::Ceil,
@@ -411,6 +425,83 @@ const fn atan2(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
     }
 }
 
+/// `scale * atan2(lo, hi) / (2 pi)`, the angle in turns of the point `(hi,
+/// lo)` moved to its octant, in units of 2^-62 of a step: a lower end, a
+/// best value and an upper end, with the arguments of [`interval`]. The
+/// point is on no axis and no diagonal: `0 < lo < hi`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the angle is at most half a turn, 2^125 units, and scale <= 2^62 by the precondition: the product is below 2^124, and the allowance at most 6; k is at most 3"
+)]
+pub(crate) const fn interval_turns(
+    lo: u64,
+    hi: u64,
+    swap: bool,
+    flip: bool,
+    scale: u64,
+    by: Reciprocal,
+) -> (U128, U128, U128) {
+    // The angle in units of 2^-126 turn: that in radians, within 9 units,
+    // times a constant rounded down, is within 4 units.
+    let a = angle(ratio(lo, hi, by), swap, flip)
+        .mul_shr(INV_TAU, 127)
+        .shr(3);
+    // The scale times the angle, less than one unit short.
+    let best = U128::mul(scale, a.hi).add(w(0, U128::mul(scale, a.lo).hi));
+    let err = w(0, (scale >> ERR_SHIFT) + 2);
+    // The point is strictly inside its octant, whose two ends are whole
+    // eighths of a turn and exact: scale * k / 8, in units of 2^-62 of a
+    // step. Beside an axis or a diagonal the angle can be closer to an end
+    // than the allowance, for coordinates near 2^63: the interval stops at
+    // the end, so that no result is beyond it.
+    let k = match (flip, swap) {
+        (false, false) => 0,
+        (false, true) => 1,
+        (true, true) => 2,
+        (true, false) => 3,
+    };
+    let (floor, ceil) = (U128::mul(scale, k).shl(59), U128::mul(scale, k + 1).shl(59));
+    (
+        within(sat_sub(best, err), floor, ceil),
+        within(best, floor, ceil),
+        within(best.add(err), floor, ceil),
+    )
+}
+
+/// `value` brought into `low..=high`.
+const fn within(value: U128, low: U128, high: U128) -> U128 {
+    if value.lt(low) {
+        low
+    } else if high.lt(value) {
+        high
+    } else {
+        value
+    }
+}
+
+/// `atan2(y, x)` in turns, in steps of the format: `None` for `y = x = 0`.
+/// On an axis or a diagonal the result is a whole number of eighths of a
+/// turn, rounded once. Precondition: `scale <= 2^62`.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "over <= ay, and ax + over is the larger magnitude, at most 2^63; k is at most 4 in magnitude and the scale at most 2^62, on 128 bits"
+)]
+const fn atan2_turns(y: i64, x: i64, scale: u64, mode: Rounding) -> Option<i64> {
+    if let Some(k) = eighths(y, x) {
+        // k / 8 turn, exactly: at most half the scale in magnitude.
+        return fit_i64(shr_round_wide(k as i128 * scale as i128, 3, mode));
+    }
+    let (ay, ax) = (y.unsigned_abs(), x.unsigned_abs());
+    let over = ay.saturating_sub(ax);
+    let (lo, hi) = (ay - over, ax + over);
+    // No reciprocal of zero: the origin has no angle.
+    let Some(by) = Reciprocal::of(hi) else {
+        return None;
+    };
+    let interval = interval_turns(lo, hi, over != 0, x.is_negative(), scale, by);
+    rounded(y.is_negative(), interval, mode)
+}
+
 /// `atan2(y, x)` for two raw values of `Fx64<F>`, as a raw value of the
 /// same format. `f` is the F of an Fx64, at most 62.
 pub(crate) const fn fx_atan2(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i64> {
@@ -421,6 +512,20 @@ pub(crate) const fn fx_atan2(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i
 pub(crate) const fn dec_atan2(y: i64, x: i64, d: u32, mode: Rounding) -> Option<i64> {
     match 10u64.checked_pow(d) {
         Some(scale) if d <= 18 => atan2(y, x, scale, mode),
+        _ => None,
+    }
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Fx64<F>`, as a raw value
+/// of the same format. `f` is the F of an Fx64, at most 62.
+pub(crate) const fn fx_atan2_turns(y: i64, x: i64, f: u32, mode: Rounding) -> Option<i64> {
+    atan2_turns(y, x, 1 << f, mode)
+}
+
+/// `atan2(y, x)` in turns for two raw values of `Dec64<D>`.
+pub(crate) const fn dec_atan2_turns(y: i64, x: i64, d: u32, mode: Rounding) -> Option<i64> {
+    match 10u64.checked_pow(d) {
+        Some(scale) if d <= 18 => atan2_turns(y, x, scale, mode),
         _ => None,
     }
 }
@@ -1577,6 +1682,255 @@ mod tests {
                         "{y} {v} {k}"
                     );
                 }
+            }
+        }
+    }
+
+    /// `floor(2^130 / (2 pi))`, recomputed.
+    #[test]
+    fn inverse_of_a_turn() {
+        let want = recip_turn().shr(FRAC - 130).low_u128();
+        assert_eq!(narrow(INV_TAU), want);
+    }
+
+    /// `1 / (2 pi)`, by the reference.
+    fn recip_turn() -> Big {
+        crate::big::recip_real(&pi().shl(1))
+    }
+
+    /// The origin has no angle, in turns either; and no format is out of
+    /// range.
+    #[test]
+    fn turns_of_the_origin() {
+        for mode in MODES {
+            for f in 0..=62 {
+                assert_eq!(fx_atan2_turns(0, 0, f, mode), None);
+                assert_eq!(fx_atan2_turns(0, 7, f, mode), Some(0));
+            }
+            for d in 0..=18 {
+                assert_eq!(dec_atan2_turns(0, 0, d, mode), None);
+                assert_eq!(dec_atan2_turns(0, 7, d, mode), Some(0));
+            }
+            assert_eq!(dec_atan2_turns(1, 1, 19, mode), None);
+            assert_eq!(dec_atan2_turns(1, 2, 19, mode), None);
+        }
+    }
+
+    /// Beside an axis or a diagonal, with coordinates near 2^63, the angle
+    /// is closer to a whole number of eighths of a turn than the allowance
+    /// of the kernel. The interval stops there, and no result is beyond it:
+    /// one column per mode (Floor, Ceil, Trunc, ties away, ties to even,
+    /// ties up).
+    #[test]
+    fn turns_beside_the_eight_directions_stay_in_their_octant() {
+        const MAX: i64 = i64::MAX;
+        const MIN: i64 = i64::MIN;
+        // Half a turn is one step of Fx64<1>, a quarter one of Fx64<2>, an
+        // eighth one of Fx64<3>.
+        let fx: [(u32, i64, i64, [i64; 6]); 7] = [
+            // Just below half a turn, on both sides of the axis.
+            (1, 1, MIN, [0, 1, 0, 1, 1, 1]),
+            (1, -1, MIN, [-1, 0, 0, -1, -1, -1]),
+            // Just above zero.
+            (1, 1, MAX, [0, 1, 0, 0, 0, 0]),
+            // Just below and just above a quarter.
+            (2, MAX, 1, [0, 1, 0, 1, 1, 1]),
+            (2, MAX, -1, [1, 2, 1, 1, 1, 1]),
+            // Just below and just above an eighth.
+            (3, MAX - 1, MAX, [0, 1, 0, 1, 1, 1]),
+            (3, MAX, MAX - 1, [1, 2, 1, 1, 1, 1]),
+        ];
+        for (f, y, x, want) in fx {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(fx_atan2_turns(y, x, f, m), Some(w), "fx {f} {y} {x} {m:?}");
+            }
+        }
+        // Half a turn is five steps of Dec64<1>.
+        let dec: [(i64, i64, [i64; 6]); 2] = [
+            (1, MIN, [4, 5, 4, 5, 5, 5]),
+            (-1, MIN, [-5, -4, -4, -5, -5, -5]),
+        ];
+        for (y, x, want) in dec {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(dec_atan2_turns(y, x, 1, m), Some(w), "dec {y} {x} {m:?}");
+            }
+        }
+    }
+
+    /// On an axis or a diagonal the result is the whole number of eighths
+    /// of a turn, rounded once: one column per mode (Floor, Ceil, Trunc,
+    /// ties away, ties to even, ties up), ties included.
+    #[test]
+    fn turns_on_the_eight_directions_round_once() {
+        type Row = (bool, u32, i64, i64, [i64; 6]);
+        // (fx, format, y, x, results).
+        let rows: [Row; 17] = [
+            // Scale 1: 1/8, 3/8, 1/2, -3/8 and -1/4 of a step.
+            (false, 0, 1, 1, [0, 1, 0, 0, 0, 0]),
+            (false, 0, 1, -1, [0, 1, 0, 0, 0, 0]),
+            (false, 0, 0, -1, [0, 1, 0, 1, 0, 1]),
+            (false, 0, -1, -1, [-1, 0, 0, 0, 0, 0]),
+            (false, 0, -1, 0, [-1, 0, 0, 0, 0, 0]),
+            // Scale 10: 1.25, 3.75, 5, -1.25, 2.5 and -2.5 steps.
+            (false, 1, 1, 1, [1, 2, 1, 1, 1, 1]),
+            (false, 1, 1, -1, [3, 4, 3, 4, 4, 4]),
+            (false, 1, 0, -1, [5, 5, 5, 5, 5, 5]),
+            (false, 1, -1, 1, [-2, -1, -1, -1, -1, -1]),
+            (false, 1, 1, 0, [2, 3, 2, 3, 2, 3]),
+            (false, 1, -1, 0, [-3, -2, -2, -3, -2, -2]),
+            // Scale 4: 0.5, -1.5 and 1 step.
+            (true, 2, 1, 1, [0, 1, 0, 1, 0, 1]),
+            (true, 2, -1, -1, [-2, -1, -1, -2, -2, -1]),
+            (true, 2, 1, 0, [1, 1, 1, 1, 1, 1]),
+            // Scale 1 in binary: 0.5 and -0.125 step.
+            (true, 0, 0, -1, [0, 1, 0, 1, 0, 1]),
+            (true, 0, -1, 1, [-1, 0, 0, 0, 0, 0]),
+            // Any point of a direction: the largest magnitudes.
+            (true, 2, i64::MIN, i64::MIN, [-2, -1, -1, -2, -2, -1]),
+        ];
+        for (fx, n, y, x, want) in rows {
+            for (m, w) in MODES.into_iter().zip(want) {
+                let got = if fx {
+                    fx_atan2_turns(y, x, n, m)
+                } else {
+                    dec_atan2_turns(y, x, n as _, m)
+                };
+                assert_eq!(got, Some(w), "{fx} {n} {y} {x} {m:?}");
+            }
+        }
+        // Where the format holds the eighth, it is returned in every mode.
+        for m in MODES {
+            for f in 3..=62u32 {
+                let eighth: i64 = 1 << (f - 3);
+                assert_eq!(fx_atan2_turns(5, 5, f, m), Some(eighth));
+                assert_eq!(fx_atan2_turns(5, -5, f, m), Some(3 * eighth));
+                assert_eq!(fx_atan2_turns(-5, 0, f, m), Some(-2 * eighth));
+                assert_eq!(fx_atan2_turns(0, -5, f, m), Some(4 * eighth));
+            }
+            for d in 3..=18u32 {
+                let eighth = 10i64.pow(d) / 8;
+                assert_eq!(dec_atan2_turns(5, 5, d as _, m), Some(eighth));
+                assert_eq!(dec_atan2_turns(-5, -5, d as _, m), Some(-3 * eighth));
+                assert_eq!(dec_atan2_turns(5, 0, d as _, m), Some(2 * eighth));
+                assert_eq!(dec_atan2_turns(0, -5, d as _, m), Some(4 * eighth));
+            }
+        }
+    }
+
+    /// Away from the eight directions: one column per mode, both signs,
+    /// the four quadrants.
+    #[test]
+    fn turns_round_once_in_every_mode() {
+        // 0.316933405.62 and 756808418.38 steps of 2^-32; 0.102416382349566..., and
+        // its complements to a quarter and to half a turn.
+        let fx: [(i64, i64, [i64; 6]); 3] = [
+            (
+                1,
+                2,
+                [
+                    316_933_405,
+                    316_933_406,
+                    316_933_405,
+                    316_933_406,
+                    316_933_406,
+                    316_933_406,
+                ],
+            ),
+            (
+                2,
+                1,
+                [
+                    756_808_418,
+                    756_808_419,
+                    756_808_418,
+                    756_808_418,
+                    756_808_418,
+                    756_808_418,
+                ],
+            ),
+            (
+                -2,
+                1,
+                [
+                    -756_808_419,
+                    -756_808_418,
+                    -756_808_418,
+                    -756_808_418,
+                    -756_808_418,
+                    -756_808_418,
+                ],
+            ),
+        ];
+        for (y, x, want) in fx {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(fx_atan2_turns(y, x, 32, m), Some(w), "fx {y} {x} {m:?}");
+            }
+        }
+        let dec: [(i64, i64, [i64; 6]); 5] = [
+            (
+                3,
+                4,
+                [
+                    102_416_382_349,
+                    102_416_382_350,
+                    102_416_382_349,
+                    102_416_382_350,
+                    102_416_382_350,
+                    102_416_382_350,
+                ],
+            ),
+            (
+                -3,
+                4,
+                [
+                    -102_416_382_350,
+                    -102_416_382_349,
+                    -102_416_382_349,
+                    -102_416_382_350,
+                    -102_416_382_350,
+                    -102_416_382_350,
+                ],
+            ),
+            (
+                3,
+                -4,
+                [
+                    397_583_617_650,
+                    397_583_617_651,
+                    397_583_617_650,
+                    397_583_617_650,
+                    397_583_617_650,
+                    397_583_617_650,
+                ],
+            ),
+            (
+                4,
+                3,
+                [
+                    147_583_617_650,
+                    147_583_617_651,
+                    147_583_617_650,
+                    147_583_617_650,
+                    147_583_617_650,
+                    147_583_617_650,
+                ],
+            ),
+            (
+                -4,
+                -3,
+                [
+                    -352_416_382_350,
+                    -352_416_382_349,
+                    -352_416_382_349,
+                    -352_416_382_350,
+                    -352_416_382_350,
+                    -352_416_382_350,
+                ],
+            ),
+        ];
+        for (y, x, want) in dec {
+            for (m, w) in MODES.into_iter().zip(want) {
+                assert_eq!(dec_atan2_turns(y, x, 12, m), Some(w), "dec {y} {x} {m:?}");
             }
         }
     }

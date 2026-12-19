@@ -98,6 +98,8 @@ macro_rules! dec32 {
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_atan2_turns(b, m));
+        bb(a.atan_turns(m));
         bb(a.checked_to_degrees(m));
         bb(a.saturating_to_degrees(m));
         bb(a.to_radians(m));
@@ -181,6 +183,8 @@ macro_rules! fx32 {
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_atan2_turns(b, m));
+        bb(a.atan_turns(m));
         bb(a.checked_to_degrees(m));
         bb(a.saturating_to_degrees(m));
         bb(a.to_radians(m));
@@ -273,6 +277,8 @@ macro_rules! dec64 {
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_atan2_turns(b, m));
+        bb(a.atan_turns(m));
         bb(a.checked_to_degrees(m));
         bb(a.saturating_to_degrees(m));
         bb(a.to_radians(m));
@@ -348,6 +354,8 @@ macro_rules! fx64 {
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
         bb(a.atan(m));
+        bb(a.checked_atan2_turns(b, m));
+        bb(a.atan_turns(m));
         bb(a.checked_to_degrees(m));
         bb(a.saturating_to_degrees(m));
         bb(a.to_radians(m));
