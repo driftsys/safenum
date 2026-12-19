@@ -8,7 +8,7 @@
 
 use core::fmt;
 
-use crate::{Dec32, Fx32, FxDisplay};
+use crate::{Dec32, Dec64, Fx32, Fx64, FxDisplay, FxDisplay64, convert::Reciprocal};
 
 /// The name of a type with its format parameters, such as `Dec32<2>` or
 /// `MovingAverage<24, 4>`: what `Debug` writes before the value. It is
@@ -20,8 +20,8 @@ pub(crate) struct TypeName {
 }
 
 impl TypeName {
-    /// Enough for the longest name of the crate, `MovingAverage` with a
-    /// two-digit format and a twenty-digit length: 39 characters.
+    /// Enough for the longest name of the crate, `MovingAverage64` with a
+    /// two-digit format and a twenty-digit length: 41 characters.
     const CAPACITY: usize = 48;
 
     /// `name<p0, p1, ...>`. A name too long for the buffer is cut.
@@ -128,6 +128,36 @@ impl<T: fmt::Debug> fmt::Debug for Raw<T> {
     }
 }
 
+/// A 128-bit integer of the state of a 64-bit filter, in decimal. The
+/// formatting of `i128` in `core` carries a panic path on a 32-bit target
+/// (`just no-panic`), so the digits are written as two 64-bit integers,
+/// split by the reciprocal division of the crate. The flags are ignored.
+pub(crate) struct Wide(pub(crate) i128);
+
+impl Wide {
+    /// `10^19`, the largest power of ten of a `u64`.
+    const CHUNK: Reciprocal = Reciprocal::exact(10_000_000_000_000_000_000);
+}
+
+impl fmt::Debug for Wide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The magnitude is at most 2^127, so the high part is at most
+        // 2^127 / 10^19, below 2^64.
+        let (high, low) = Self::CHUNK.div_rem_wide(self.0.unsigned_abs());
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the quotient is at most 2^127 / 10^19 < 2^64"
+        )]
+        let high = high as u64;
+        let sign = if self.0 < 0 { "-" } else { "" };
+        if high == 0 {
+            write!(f, "{sign}{low}")
+        } else {
+            write!(f, "{sign}{high}{low:019}")
+        }
+    }
+}
+
 /// The type with its number of digits and the exact value: `Dec32<2>(12.34)`.
 ///
 /// The form is that of a tuple struct, so `{:#?}` spreads it over three
@@ -174,6 +204,45 @@ impl<const DIGITS: u32> fmt::Debug for FxDisplay<DIGITS> {
     }
 }
 
+/// The type with its number of digits and the exact value:
+/// `Dec64<4>(12.3400)`, in the form of [`Dec32`].
+///
+/// ```
+/// use safenum::Dec64;
+/// let x = Dec64::<4>::from_raw(-123_400);
+/// assert_eq!(format!("{x:?}"), "Dec64<4>(-12.3400)");
+/// assert_eq!(format!("{x:#?}"), "Dec64<4>(\n    -12.3400,\n)");
+/// ```
+impl<const D: u32> fmt::Debug for Dec64<D> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const { TypeName::new("Dec64", &[D as u64]) }.debug_tuple(f, &Exact(self))
+    }
+}
+
+/// The type with its number of fractional bits and the raw integer:
+/// `Fx64<32>(raw 4294967296)`, in the form of [`Fx32`]. The decimal text
+/// is a rounding, which takes a mode: [`Fx64::display`] writes it.
+///
+/// ```
+/// use safenum::Fx64;
+/// let one = Fx64::<32>::from_raw(1 << 32);
+/// assert_eq!(format!("{one:?}"), "Fx64<32>(raw 4294967296)");
+/// assert_eq!(format!("{one:x?}"), "Fx64<32>(raw 100000000)");
+/// ```
+impl<const F: u32> fmt::Debug for Fx64<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const { TypeName::new("Fx64", &[F as u64]) }.debug_tuple(f, &Raw(self.raw()))
+    }
+}
+
+/// The type with its number of digits and the rounded value, which its
+/// decimal text holds exactly: `FxDisplay64<4>(0.3333)`.
+impl<const DIGITS: u32> fmt::Debug for FxDisplay64<DIGITS> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const { TypeName::new("FxDisplay64", &[DIGITS as u64]) }.debug_tuple(f, &Exact(self))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -181,7 +250,7 @@ mod tests {
     use std::string::String;
 
     use super::*;
-    use crate::{Linear, Rounding, Signal, SignalDef};
+    use crate::{Linear, Linear64, Rounding, Signal, SignalDef, SignalDef64};
 
     #[test]
     fn type_name_is_the_name_and_its_parameters() {
@@ -354,5 +423,132 @@ mod tests {
         assert_eq!(format!("{:?}", def.decode(251)), "OutOfRange");
         let pretty: String = format!("{:#?}", def.decode(184));
         assert_eq!(pretty, "Valid(\n    Dec32<2>(\n        90.00,\n    ),\n)");
+    }
+
+    #[test]
+    fn debug_of_the_wide_types_is_that_of_the_narrow_ones() {
+        assert_eq!(
+            format!("{:?}", Dec64::<4>::from_raw(123_400)),
+            "Dec64<4>(12.3400)"
+        );
+        assert_eq!(format!("{:?}", Dec64::<2>::from_raw(-5)), "Dec64<2>(-0.05)");
+        assert_eq!(format!("{:?}", Dec64::<0>::from_raw(-7)), "Dec64<0>(-7)");
+        assert_eq!(
+            format!("{:?}", Dec64::<18>::MIN),
+            "Dec64<18>(-9.223372036854775808)"
+        );
+        assert_eq!(
+            format!("{:?}", Dec64::<18>::MAX),
+            "Dec64<18>(9.223372036854775807)"
+        );
+        assert_eq!(
+            format!("{:#?}", Dec64::<4>::from_raw(123_400)),
+            "Dec64<4>(\n    12.3400,\n)"
+        );
+        assert_eq!(
+            format!("{:?}", Some(Dec64::<1>::from_raw(5))),
+            "Some(Dec64<1>(0.5))"
+        );
+        // The flags reach the value as they reach its `Display`.
+        let x = Dec64::<2>::from_raw(-1234);
+        assert_eq!(format!("{x:9?}"), format!("Dec64<2>({x:9})"));
+        assert_eq!(format!("{x:<9?}"), format!("Dec64<2>({x:<9})"));
+        assert_eq!(format!("{x:+?}"), format!("Dec64<2>({x:+})"));
+        assert_eq!(format!("{x:09?}"), format!("Dec64<2>({x:09})"));
+        assert_eq!(format!("{x:.4?}"), format!("Dec64<2>({x:.4})"));
+
+        assert_eq!(
+            format!("{:?}", Fx64::<32>::from_raw(1 << 32)),
+            "Fx64<32>(raw 4294967296)"
+        );
+        assert_eq!(format!("{:?}", Fx64::<0>::ZERO), "Fx64<0>(raw 0)");
+        assert_eq!(
+            format!("{:?}", Fx64::<62>::MIN),
+            "Fx64<62>(raw -9223372036854775808)"
+        );
+        assert_eq!(
+            format!("{:?}", Fx64::<16>::MAX),
+            "Fx64<16>(raw 9223372036854775807)"
+        );
+        assert_eq!(
+            format!("{:#?}", Fx64::<32>::from_raw(-1)),
+            "Fx64<32>(\n    raw -1,\n)"
+        );
+        assert_eq!(
+            format!("{:x?}", Fx64::<32>::from_raw(1 << 32)),
+            "Fx64<32>(raw 100000000)"
+        );
+        assert_eq!(
+            format!("{:#x?}", Fx64::<8>::from_raw(255)),
+            "Fx64<8>(\n    raw 0xff,\n)"
+        );
+        assert_eq!(
+            format!("{:6?}", Fx64::<8>::from_raw(-25)),
+            "Fx64<8>(raw    -25)"
+        );
+        assert_eq!(
+            format!("{:+?}", Fx64::<8>::from_raw(25)),
+            "Fx64<8>(raw +25)"
+        );
+
+        let shown = Fx64::<32>::from_raw(-1_431_655_766).display::<4>(Rounding::Floor);
+        assert_eq!(format!("{shown:?}"), "FxDisplay64<4>(-0.3334)");
+        assert_eq!(format!("{shown:#?}"), "FxDisplay64<4>(\n    -0.3334,\n)");
+        let whole = Fx64::<1>::from_raw(3).display::<0>(Rounding::Ceil);
+        assert_eq!(format!("{whole:?}"), "FxDisplay64<0>(2)");
+    }
+
+    /// The 128-bit state of a filter, against the formatting of `i128`.
+    #[test]
+    fn a_wide_integer_is_written_in_decimal() {
+        const P19: i128 = 10_000_000_000_000_000_000;
+        let cases = [
+            0,
+            1,
+            -1,
+            P19 - 1,
+            P19,
+            -P19,
+            P19 + 7,
+            2 * P19 - 1,
+            1 << 64,
+            -(1 << 125),
+            i128::MAX,
+            i128::MIN,
+            i128::MIN + 1,
+            123_456_789_000_000_000_000_000_000_042,
+        ];
+        for x in cases {
+            assert_eq!(format!("{:?}", Wide(x)), format!("{x}"));
+            assert_eq!(format!("{:#?}", Wide(x)), format!("{x}"));
+            assert_eq!(format!("{:9x?}", Wide(x)), format!("{x}"));
+        }
+        assert_eq!(format!("{:?}", Wide(P19 + 7)), "10000000000000000007");
+    }
+
+    #[test]
+    fn debug_of_a_wide_signal_shows_its_values() {
+        let coding = match Linear64::<2>::new(Dec64::from_raw(75), Dec64::from_raw(-4800)) {
+            Some(coding) => coding,
+            None => unreachable!("the factor is not zero"),
+        };
+        assert_eq!(
+            format!("{coding:?}"),
+            "Linear64 { factor: Dec64<2>(0.75), offset: Dec64<2>(-48.00) }"
+        );
+        let def = SignalDef64 {
+            coding,
+            raw_min: 0,
+            raw_max: 250,
+            not_available: Some(255),
+            error: None,
+        };
+        assert_eq!(
+            format!("{def:?}"),
+            "SignalDef64 { coding: Linear64 { factor: Dec64<2>(0.75), offset: Dec64<2>(-48.00) }, \
+             raw_min: 0, raw_max: 250, not_available: Some(255), error: None }"
+        );
+        assert_eq!(format!("{:?}", def.decode(184)), "Valid(Dec64<2>(90.00))");
+        assert_eq!(format!("{:?}", def.decode(255)), "NotAvailable");
     }
 }

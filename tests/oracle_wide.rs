@@ -31,6 +31,23 @@ macro_rules! fx64 {
             type T = Fx64<$f>;
             const ONE: i128 = 1 << $f;
             proptest! {
+                /// `Debug` names the fractional bits and holds the raw
+                /// integer: an independent reader gets it back.
+                #[test]
+                fn debug(a in raw64()) {
+                    let x = T::from_raw(a);
+                    let text = format!("{x:?}");
+                    let value = text
+                        .strip_prefix(concat!("Fx64<", $f, ">(raw "))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(str::parse::<i64>), Some(Ok(a)), "{}", text);
+                    let pretty = format!("{x:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Fx64<", $f, ">(\n    raw "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(str::parse::<i64>), Some(Ok(a)), "{}", pretty);
+                }
+
                 #[test]
                 fn mul(a in raw64(), b in raw64(), m in mode()) {
                     let want = round64(a as i128 * b as i128, ONE, m);
@@ -141,6 +158,23 @@ macro_rules! dec64 {
             type T = Dec64<$d>;
             const ONE: i128 = 10i128.pow($d);
             proptest! {
+                /// `Debug` names the digits and holds the exact value: an
+                /// independent reader gets the raw integer back from it.
+                #[test]
+                fn debug(a in raw64()) {
+                    let x = T::from_raw(a);
+                    let text = format!("{x:?}");
+                    let value = text
+                        .strip_prefix(concat!("Dec64<", $d, ">("))
+                        .and_then(|rest| rest.strip_suffix(')'));
+                    prop_assert_eq!(value.map(|v| parse_ref64(v, $d)), Some(Ok(a as i128)), "{}", text);
+                    let pretty = format!("{x:#?}");
+                    let value = pretty
+                        .strip_prefix(concat!("Dec64<", $d, ">(\n    "))
+                        .and_then(|rest| rest.strip_suffix(",\n)"));
+                    prop_assert_eq!(value.map(|v| parse_ref64(v, $d)), Some(Ok(a as i128)), "{}", pretty);
+                }
+
                 #[test]
                 fn mul(a in raw64(), b in raw64(), m in mode()) {
                     let want = round64(a as i128 * b as i128, ONE, m);
@@ -341,6 +375,11 @@ macro_rules! fx64_display {
                     None => prop_assert_eq!($digits, 0),
                 }
                 prop_assert_eq!(text.starts_with('-'), want < 0);
+                // `Debug` is that text under the name with its digits.
+                prop_assert_eq!(
+                    format!("{shown:?}"),
+                    format!(concat!("FxDisplay64<", $digits, ">({})"), text)
+                );
                 // Reading the text as a decimal gives the same number.
                 if let Ok(back) = text.parse::<Dec64<$digits>>() {
                     prop_assert_eq!(back.raw() as i128, want);

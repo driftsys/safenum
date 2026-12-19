@@ -4,9 +4,12 @@
 //! hold it on 64, so no error accumulates; the only rounding is the one
 //! that produces an output, and it takes a [`Rounding`] mode.
 
+use core::fmt;
+
 use crate::{
     Fx64, Rounding,
     convert::div_round_wide_run,
+    debug::{TypeName, Wide},
     int128::{sat_i64, shr_round_wide},
 };
 
@@ -35,7 +38,7 @@ use crate::{
 ///
 /// Two filters are equal when their internal states are, which is more
 /// than showing the same output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LowPass64<const F: u32> {
     /// The output times `2^shift`, with its remainder.
     state: i128,
@@ -127,7 +130,7 @@ impl<const F: u32> LowPass64<F> {
 /// The window is stored in the value itself, `8 * N` bytes: the type is
 /// not `Copy`, and a large window belongs in a `static` or behind a
 /// reference.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MovingAverage64<const F: u32, const N: usize> {
     window: [i64; N],
     /// The exact sum of the samples in the window: below `N * 2^63`.
@@ -245,7 +248,7 @@ impl<const F: u32, const N: usize> Default for MovingAverage64<F, N> {
 /// // 0.0015 after one millisecond: 6442450.9 steps of 2^-32.
 /// assert_eq!(integral.value(Rounding::NearestTiesEven).raw(), 6_442_451);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Integrator64<const F: u32> {
     /// The exact sum of the raw samples, kept within `lo..=hi`.
     sum: i128,
@@ -340,6 +343,50 @@ impl<const F: u32> Integrator64<F> {
     pub(crate) const fn with_sum(mut self, sum: i128) -> Self {
         self.sum = sum;
         self
+    }
+}
+
+/// The type with its number of fractional bits, then the fields of the
+/// state as raw integers: `LowPass64<32> { state: 0, shift: 3, mode: Floor }`.
+/// The form is that of a struct, so `{:#?}` writes one field per line.
+/// The 128-bit integers of the state are written in decimal whatever the
+/// flags.
+impl<const F: u32> fmt::Debug for LowPass64<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("LowPass64", &[F as u64]) }.as_str())
+            .field("state", &Wide(self.state))
+            .field("shift", &self.shift)
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
+/// The type with its number of fractional bits and the length of its
+/// window, then the fields of the state as raw integers:
+/// `MovingAverage64<32, 4> { window: [0, 0, 0, 0], sum: 0, len: 0, next: 0 }`.
+impl<const F: u32, const N: usize> fmt::Debug for MovingAverage64<F, N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("MovingAverage64", &[F as u64, N as u64]) }.as_str())
+            .field("window", &self.window)
+            .field("sum", &Wide(self.sum))
+            .field("len", &self.len)
+            .field("next", &self.next)
+            .finish()
+    }
+}
+
+/// The type with its number of fractional bits, then the fields of the
+/// state as raw integers:
+/// `Integrator64<32> { sum: 0, lo: .., hi: .., step: .., step_bits: 62 }`.
+impl<const F: u32> fmt::Debug for Integrator64<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(const { TypeName::new("Integrator64", &[F as u64]) }.as_str())
+            .field("sum", &Wide(self.sum))
+            .field("lo", &Wide(self.lo))
+            .field("hi", &Wide(self.hi))
+            .field("step", &self.step)
+            .field("step_bits", &self.step_bits)
+            .finish()
     }
 }
 
@@ -755,5 +802,50 @@ mod tests {
             assert_eq!(integral.value(mode).raw(), -i64::MAX);
             assert!(integral.is_saturated());
         }
+    }
+
+    #[test]
+    fn debug_names_the_format_and_shows_the_state() {
+        extern crate std;
+        use std::format;
+        let mut low = match LowPass64::<32>::new(3, Fx64::from_raw(8), Floor) {
+            Some(filter) => filter,
+            None => unreachable!("a shift of 3 is accepted"),
+        };
+        assert_eq!(
+            format!("{low:?}"),
+            "LowPass64<32> { state: 64, shift: 3, mode: Floor }"
+        );
+        low.update(Fx64::from_raw(16));
+        assert_eq!(
+            format!("{low:?}"),
+            "LowPass64<32> { state: 72, shift: 3, mode: Floor }"
+        );
+        assert_eq!(
+            format!("{low:#?}"),
+            "LowPass64<32> {\n    state: 72,\n    shift: 3,\n    mode: Floor,\n}"
+        );
+        let mut mean = MovingAverage64::<40, 3>::new();
+        assert_eq!(
+            format!("{mean:?}"),
+            "MovingAverage64<40, 3> { window: [0, 0, 0], sum: 0, len: 0, next: 0 }"
+        );
+        mean.update(Fx64::from_raw(-7));
+        assert_eq!(
+            format!("{mean:?}"),
+            "MovingAverage64<40, 3> { window: [-7, 0, 0], sum: -7, len: 1, next: 1 }"
+        );
+        let step = Fx64::<62>::from_raw(1 << 52);
+        let sum = match Integrator64::<32>::new(step, Fx64::from_raw(-4), Fx64::from_raw(9)) {
+            Some(sum) => sum,
+            None => unreachable!("the limits are in order"),
+        };
+        assert_eq!(
+            format!("{sum:?}"),
+            format!(
+                "Integrator64<32> {{ sum: 0, lo: {}, hi: {}, step: 4503599627370496, step_bits: 62 }}",
+                sum.lo, sum.hi
+            )
+        );
     }
 }
