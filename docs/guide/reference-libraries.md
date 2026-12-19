@@ -147,8 +147,12 @@ directed bound is needed, it is not.
 
 `just compare-check` runs the two reports and compares them with the recorded
 files, `checks/compare/accuracy.txt` and `checks/compare/speed.txt`. CI runs it.
-A change that moves a figure shows in the review, and the files are recorded
-again in the same change:
+The `cmsis_` rows of the speed report are left out of that comparison. They
+count the code a C compiler produced, and another version of `clang` gives one
+or two instructions more or less: the recorded rows are those of clang 18.1.3.
+The rows of the crate are compiled by the pinned Rust toolchain and are
+compared. A change that moves a figure shows in the review, and the files are
+recorded again in the same change:
 
 ```bash
 just compare-accuracy > checks/compare/accuracy.txt
