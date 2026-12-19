@@ -582,8 +582,10 @@ fn grid_turns64() {
 }
 
 /// Coordinates for the 64-bit arctangent in a format of scale `den`: zero,
-/// the smallest values, one, the ends of the range, values whose quotients
-/// fall on the ends of the table intervals, and a few random ones.
+/// the smallest values, one, the ends of the range and their neighbour
+/// (points beside an axis and beside a diagonal, closer to it than the
+/// allowance of the kernel), values whose quotients fall on the ends of
+/// the table intervals, and a few random ones.
 fn atan_coords64(den: u64, seed: u64) -> Vec<i64> {
     let d = den as i128;
     let mut v: Vec<i128> = vec![
@@ -598,6 +600,7 @@ fn atan_coords64(den: u64, seed: u64) -> Vec<i64> {
         d + 1,
         2 * d,
         i32::MAX as i128,
+        i64::MAX as i128 - 1,
         i64::MAX as i128,
     ];
     let mut r = Rng(seed | 1);

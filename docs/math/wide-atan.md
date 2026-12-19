@@ -211,6 +211,15 @@ assert_eq!(d("1").atan_turns(Rounding::Ceil), d("0.125"));
   radians covers it, so the result is faithful with the \\( \eta \\) above.
 - The cap of the first octant, where the angle is below its tangent, is one of
   radians and is not applied.
+- **The octant bounds the interval.** A point off the eight directions is
+  strictly inside its octant, and the two ends of an octant are whole eighths of
+  a turn, which are exact: \( S k / 8 \) and \( S (k + 1) / 8 \). The interval
+  is cut at them. Without the cut, a point beside an axis or a diagonal with
+  coordinates near \( 2^{63} \) is closer to the end than the allowance, and a
+  directed mode in a coarse format could return the step after it: a whole turn
+  for the point \( (-2^{63}, 1) \) of `Fx64<1>`, where the answer is half a
+  turn. With the cut no result is beyond half a turn, nor beyond the step that
+  holds an end of its octant.
 - **Cost.** One product of 128 bits by 128 bits more than `checked_atan2`, and
   no division for the cap: the count is about the same.
 

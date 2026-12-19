@@ -550,7 +550,9 @@ pub fn turn_eighths(y: i64, x: i64) -> Option<i64> {
 /// * on an axis or a diagonal, the whole number of eighths of a turn,
 ///   rounded once per mode;
 /// * elsewhere the result is faithful, with the bound of the arctangent
-///   in radians, and never of the sign opposite to the ordinate.
+///   in radians, never of the sign opposite to the ordinate, and never
+///   beyond the steps that hold the two eighths of a turn that bound the
+///   octant of the point.
 fn check_angle_turns(
     got: Option<i64>,
     y: i64,
@@ -582,6 +584,21 @@ fn check_angle_turns(
     let v = radians.mul_real(&recip_real(&pi().shl(1)));
     if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
         return Err(format!("{got:?} has the sign opposite to the ordinate"));
+    }
+    // The octant of the magnitude: k / 8 to (k + 1) / 8 of a turn.
+    let k = match (y.unsigned_abs() < x.unsigned_abs(), x < 0) {
+        (true, false) => 0,
+        (false, false) => 1,
+        (false, true) => 2,
+        (true, true) => 3,
+    };
+    // The two ends are exact, so a rounding never passes the steps that
+    // hold them: the floor of the lower end and the ceiling of the upper.
+    if let Some(r) = got {
+        let (low, high) = (k * den as u128 / 8, ((k + 1) * den as u128).div_ceil(8));
+        if !(low..=high).contains(&(r.unsigned_abs() as u128)) {
+            return Err(format!("{got:?} is outside the octant {k} of the point"));
+        }
     }
     if wide {
         check_faithful_wide(got, negative, &v, mode, &atan_eta_wide(den))

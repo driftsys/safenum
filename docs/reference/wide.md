@@ -113,7 +113,8 @@ On both types, with `S` the scale of the format and angles in radians:
 - **`checked_atan2_turns`** and **`atan_turns`** give the angle in turns, in
   `(-1/2, 1/2]`: only the origin gives `None`. On an axis or a diagonal the
   result is the whole number of eighths of a turn, rounded once, ties included;
-  elsewhere it is faithful with the bound of the arctangent. See
+  elsewhere it is faithful with the bound of the arctangent, and never beyond
+  the eighth of a turn that ends the octant of the point. See
   [the angle in turns](../math/wide-atan.md#the-angle-in-turns).
 
 - **The degrees and the radians** are correctly rounded, as on 32 bits: the
