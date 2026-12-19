@@ -189,35 +189,29 @@ impl U128 {
     /// `self / 2^n` rounded per `mode`, for any `n`. The value is
     /// non-negative, so `Trunc` is `Floor` and "away from zero" is "up".
     /// Precondition: the result is below 2^128 (true whenever `n >= 1`).
-    #[expect(clippy::arithmetic_side_effects, reason = "rem != 0 here, so n >= 1")]
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "n is in 1..=128 where it is subtracted"
+    )]
     pub(crate) const fn shr_round(self, n: u32, mode: Rounding) -> Self {
-        let q = self.shr(n);
-        let rem = self.sub(q.shl(n));
-        if rem.is_zero() {
-            return q;
+        if n == 0 {
+            return self;
         }
-        // rem != 0, so n >= 1.
+        // self / 2^(n-1): its last bit is the first one dropped, the half
+        // step; `rest` tells whether a lower bit is set.
+        let (t, rest) = if n > 128 {
+            // The half step 2^(n-1) is above every 128-bit value.
+            (Self { hi: 0, lo: 0 }, !self.is_zero())
+        } else {
+            (self.shr(n - 1), !self.shl(129 - n).is_zero())
+        };
+        let half = t.lo & 1 == 1;
+        let q = t.shr(1);
         let up = match mode {
             Rounding::Floor | Rounding::Trunc => false,
-            Rounding::Ceil => true,
-            Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => {
-                if n > 128 {
-                    // The half step 2^(n-1) is above every 128-bit value.
-                    false
-                } else {
-                    let half = Self::ONE.shl(n - 1);
-                    if rem.lt(half) {
-                        false
-                    } else if half.lt(rem) {
-                        true
-                    } else {
-                        match mode {
-                            Rounding::NearestTiesEven => q.lo & 1 == 1,
-                            _ => true,
-                        }
-                    }
-                }
-            }
+            Rounding::Ceil => half || rest,
+            Rounding::NearestTiesAway | Rounding::NearestTiesUp => half,
+            Rounding::NearestTiesEven => half && (rest || q.lo & 1 == 1),
         };
         if up { q.add(Self::ONE) } else { q }
     }
@@ -479,6 +473,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The rounded shift as it was before it read the half step from one
+    /// bit: the remainder by a subtraction, compared with the half step.
+    fn shr_round_by_the_remainder(x: U128, n: u32, mode: Rounding) -> U128 {
+        let q = x.shr(n);
+        let rem = x.sub(q.shl(n));
+        if rem.is_zero() {
+            return q;
+        }
+        let up = match mode {
+            Rounding::Floor | Rounding::Trunc => false,
+            Rounding::Ceil => true,
+            _ if n > 128 => false,
+            _ => {
+                let half = U128::ONE.shl(n - 1);
+                if rem.lt(half) {
+                    false
+                } else if half.lt(rem) {
+                    true
+                } else {
+                    !matches!(mode, Rounding::NearestTiesEven) || q.lo & 1 == 1
+                }
+            }
+        };
+        if up { q.add(U128::ONE) } else { q }
+    }
+
+    /// The rounded shift is the one of the remainder, in every mode, for
+    /// every shift from 0 to 140 of values built to end on a tie, beside a
+    /// tie, on an exact quotient and anywhere.
+    #[test]
+    fn shr_round_is_the_one_of_the_remainder() {
+        use Rounding::*;
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut moved = [false; 6];
+        for n in 0..=140u32 {
+            let mut values = std::vec![0u128, 1, 2, 3, u128::MAX, u128::MAX - 1, 1 << 127];
+            for _ in 0..200 {
+                let v = (next() as u128) << 64 | next() as u128;
+                let v = v >> (next() % 128);
+                values.push(v);
+                if (1..=128).contains(&n) {
+                    // The bits below the cut: zero, a half, a half and
+                    // one more or one less.
+                    let high = if n == 128 { 0 } else { (v >> n) << n };
+                    let half = 1u128 << (n - 1);
+                    values.extend([high, high | half, high | half | 1, high | (half - 1)]);
+                }
+            }
+            for v in values {
+                for (mode, moved) in [
+                    Floor,
+                    Ceil,
+                    Trunc,
+                    NearestTiesAway,
+                    NearestTiesEven,
+                    NearestTiesUp,
+                ]
+                .into_iter()
+                .zip(&mut moved)
+                {
+                    let want = shr_round_by_the_remainder(wide(v), n, mode);
+                    assert_eq!(wide(v).shr_round(n, mode), want, "{v:#x} >> {n} {mode:?}");
+                    *moved |= narrow(want) != narrow(wide(v).shr(n));
+                }
+            }
+        }
+        // Floor and Trunc never round up; the four others did.
+        assert_eq!(moved, [false, true, false, true, true, true]);
     }
 
     #[test]
