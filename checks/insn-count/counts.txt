@@ -23,7 +23,7 @@ fx32_pow_3_4              650     1322     1899
 fx32_pow_tenth            588     1221     1483
 fx32_sin                   39      527      642
 fx32_cos                   39      519      648
-fx32_atan2                 60     1150     1594
+fx32_atan2                 60      984     1151
 fx32_lerp                  13       19       23
 dec32_mul                  46       62       66
 dec32_mul_to               46       62       66
@@ -49,7 +49,7 @@ dec32_pow_3_4            1048     1676     2238
 dec32_pow_fifth           888     1500     1772
 dec32_pow_tenth           869     1495     1766
 dec32_sin                  42      531      654
-dec32_atan2                78     1166     1605
+dec32_atan2                78     1004     1169
 fx64_midpoint              14       19       19
 add64                       7       12       12
 fx64_mul                   45       63       68

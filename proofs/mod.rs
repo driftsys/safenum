@@ -7,7 +7,7 @@
 
 use core::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 
-use crate::atan::angle;
+use crate::atan::{angle, quotient7};
 use crate::atan64;
 use crate::buffer::{decimal_len_32, decimal_len_64, write_decimal_32, write_decimal_64};
 use crate::convert::{
@@ -2668,11 +2668,37 @@ fn atan2_fixed_cases() {
     assert!(zero.checked_atan2(Dec32::from_raw(x), mode) == Some(zero));
 }
 
+/// The index of the table of the arctangent never panics and is at most
+/// 128, for every `lo <= hi <= 2^31` with `hi` not zero.
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_quotient7_total() {
+    let hi: u64 = kani::any();
+    let lo: u64 = kani::any();
+    kani::assume(hi >= 1 && hi <= 1 << 31 && lo <= hi);
+    assert!(quotient7(lo, hi) <= 128);
+}
+
+/// It is `floor(128 lo / hi)`: the quotient `q` has `q hi <= 128 lo <
+/// (q + 1) hi`, for 8-bit values at the bottom of the word or at its top
+/// (shifted left by 23 bits). (The solver gets no answer on the product
+/// of free words; the unit test covers those.)
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_quotient7_small() {
+    let shift = if kani::any() { 23 } else { 0 };
+    let hi = (kani::any::<u8>() as u64) << shift;
+    let lo = (kani::any::<u8>() as u64) << shift;
+    kani::assume(hi >= 1 && lo <= hi);
+    let q = quotient7(lo, hi);
+    assert!(q * hi <= lo << 7 && lo << 7 < (q + 1) * hi);
+}
+
 /// The kernel of the arctangent never panics, for every pair of 4-bit
 /// coordinates in every octant, at the scales of the working formats: the
 /// interval is ordered and stays within `pi`.
 #[kani::proof]
-#[kani::unwind(6)]
+#[kani::unwind(10)]
 fn atan_angle_small() {
     let hi: u64 = kani::any();
     let lo: u64 = kani::any();
