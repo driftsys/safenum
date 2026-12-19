@@ -9,7 +9,7 @@ mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     angle_ref, check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi,
-    check_trig, exp_window, log_eta,
+    check_trig, check_trig_turns, exp_window, log_eta,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
@@ -420,6 +420,103 @@ trig!(trig_dec4_fx16, 4, 16);
 trig!(trig_dec1_fx1, 1, 1);
 
 trig!(trig_dec7_fx27, 7, 27);
+
+/// Angles in turns: any raw value, small ones, and values beside the
+/// multiples of an eighth, a twelfth and a sixteenth of a turn, some of
+/// them many turns away.
+fn turn_arg(den: u64) -> impl Strategy<Value = i32> {
+    let one = den as i128;
+    let fit = |x: i128| x.clamp(i32::MIN as i128, i32::MAX as i128) as i32;
+    let turns = (i32::MAX as i128 / one).min(1_000_000);
+    prop_oneof![
+        2 => raw(),
+        1 => -2000i32..=2000,
+        4 => (-64i128..=64, prop_oneof![Just(8i128), Just(12), Just(16)], -2i128..=2)
+            .prop_map(move |(k, part, e)| fit(k * one / part + e)),
+        2 => (-turns..=turns, -16i128..=16, -2i128..=2)
+            .prop_map(move |(t, k, e)| fit(t * one + k * one / 16 + e)),
+    ]
+}
+
+macro_rules! turns {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_turns(r in turn_arg(FX), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    prop_assert_eq!(check_trig_turns(x.sin_turns(m).raw(), r, FX, false, m), Ok(()));
+                    prop_assert_eq!(check_trig_turns(x.cos_turns(m).raw(), r, FX, true, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_turns(r in turn_arg(DEC), m in mode()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    prop_assert_eq!(check_trig_turns(x.sin_turns(m).raw(), r, DEC, false, m), Ok(()));
+                    prop_assert_eq!(check_trig_turns(x.cos_turns(m).raw(), r, DEC, true, m), Ok(()));
+                }
+
+                /// One reduction gives the two values of the separate
+                /// calls, in radians and in turns.
+                #[test]
+                fn pairs(r in turn_arg(FX), s in turn_arg(DEC), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    prop_assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)));
+                    prop_assert_eq!(x.sin_cos_turns(m), (x.sin_turns(m), x.cos_turns(m)));
+                    let x = Dec32::<$d>::from_raw(s);
+                    prop_assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)));
+                    prop_assert_eq!(x.sin_cos_turns(m), (x.sin_turns(m), x.cos_turns(m)));
+                }
+
+                /// A whole number of turns changes nothing, and the sine
+                /// is odd and the cosine even, as in radians.
+                #[test]
+                fn period_and_symmetry(r in turn_arg(FX), s in turn_arg(DEC), t in -8i32..=8, m in mode()) {
+                    let (r, s) = (r.max(-i32::MAX), s.max(-i32::MAX));
+                    let (x, y) = (Fx32::<$f>::from_raw(r), Fx32::<$f>::from_raw(-r));
+                    prop_assert_eq!(x.cos_turns(m), y.cos_turns(m));
+                    prop_assert_eq!(x.sin_turns(m).raw(), -y.sin_turns(mirror(m)).raw());
+                    if let Some(far) = (FX as i32).checked_mul(t).and_then(|w| w.checked_add(r)) {
+                        prop_assert_eq!(Fx32::<$f>::from_raw(far).sin_cos_turns(m), x.sin_cos_turns(m));
+                    }
+                    let (x, y) = (Dec32::<$d>::from_raw(s), Dec32::<$d>::from_raw(-s));
+                    prop_assert_eq!(x.cos_turns(m), y.cos_turns(m));
+                    prop_assert_eq!(x.sin_turns(m).raw(), -y.sin_turns(mirror(m)).raw());
+                    if let Some(far) = (DEC as i32).checked_mul(t).and_then(|w| w.checked_add(s)) {
+                        // The same side of zero: the decimal reduction
+                        // works on the magnitude.
+                        if (far < 0) == (s < 0) {
+                            prop_assert_eq!(Dec32::<$d>::from_raw(far).sin_cos_turns(m), x.sin_cos_turns(m));
+                        }
+                    }
+                }
+
+                /// The cosine is the sine a quarter turn ahead, bit for
+                /// bit in a binary format, where the quarter is exact.
+                #[test]
+                fn quarter_shift(r in turn_arg(FX), m in mode()) {
+                    if let (true, Some(ahead)) = ($f >= 2, r.checked_add((FX / 4) as i32)) {
+                        let x = Fx32::<$f>::from_raw(r);
+                        prop_assert_eq!(x.cos_turns(m), Fx32::<$f>::from_raw(ahead).sin_turns(m));
+                    }
+                }
+            }
+        }
+    };
+}
+
+turns!(turns_dec2_fx24, 2, 24);
+
+turns!(turns_dec0_fx0, 0, 0);
+
+turns!(turns_dec9_fx30, 9, 30);
+
+turns!(turns_dec4_fx16, 4, 16);
+
+turns!(turns_dec1_fx1, 1, 1);
 
 /// Arguments for the arctangent: any raw value, the small ones, and the
 /// multiples of a common factor, whose quotients repeat.

@@ -4,7 +4,7 @@
 
 use super::big::{
     Big, FRAC, atan2_ref, atan2_ref_wide, degrees_ref, pow_ref, powr_ref, radians_ref, sin_cos_ref,
-    split_real,
+    sin_cos_turns_ref, split_real,
 };
 use safenum::Rounding;
 use std::cmp::Ordering;
@@ -527,6 +527,78 @@ pub fn check_trig_wide(
         return Err(format!("{got} has the sign opposite to the true result"));
     }
     check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+}
+
+/// The exact sine (or cosine) of `raw / den` turns, in steps of the format,
+/// where the angle is a whole number of quarter turns; `None` elsewhere.
+pub fn turns_exact(raw: i64, den: u64, cosine: bool) -> Option<i64> {
+    let n = raw as i128 * 4;
+    if n % den as i128 != 0 {
+        return None;
+    }
+    // sin: 0, 1, 0, -1; the cosine is a quarter turn ahead.
+    let quarter = (n / den as i128 + cosine as i128).rem_euclid(4);
+    Some([0, den as i64, 0, -(den as i64)][quarter as usize])
+}
+
+/// The contract of `sin_turns` and `cos_turns`, for a result `got` in a
+/// type of `bits` bits:
+///
+/// * a whole number of quarter turns gives 0, 1 or -1, exactly;
+/// * elsewhere the result is faithful, with the bound of the sine in
+///   radians, and never of the sign opposite to the true one;
+/// * the magnitude never exceeds one.
+fn check_turns(
+    got: i64,
+    raw: i64,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+    wide: bool,
+) -> Result<(), String> {
+    if let Some(want) = turns_exact(raw, den, cosine) {
+        return if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got}, expected exactly {want}"))
+        };
+    }
+    if got.unsigned_abs() > den {
+        return Err(format!("{got} is above one"));
+    }
+    let (negative, y) = sin_cos_turns_ref(raw, den, den, cosine);
+    if got != 0 && (got < 0) != negative {
+        return Err(format!("{got} has the sign opposite to the true result"));
+    }
+    if wide {
+        check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
+    } else {
+        let eta = Big::real(den).shr(TRIG_ETA_LOG2);
+        check_faithful_signed(Some(got as i32), negative, &y, mode, &eta)
+    }
+}
+
+/// Does `got` honour the contract of `sin_turns` (or `cos_turns`) for
+/// `raw / den` turns, on 32 bits?
+pub fn check_trig_turns(
+    got: i32,
+    raw: i32,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    check_turns(got as i64, raw as i64, den, cosine, mode, false)
+}
+
+/// [`check_trig_turns`] for the 64-bit types.
+pub fn check_trig_turns_wide(
+    got: i64,
+    raw: i64,
+    den: u64,
+    cosine: bool,
+    mode: Rounding,
+) -> Result<(), String> {
+    check_turns(got, raw, den, cosine, mode, true)
 }
 
 /// The bound of the 64-bit arctangent in a format of scale `den`: `2^-122`

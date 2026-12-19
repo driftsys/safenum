@@ -9,8 +9,8 @@ mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     PowiSpec, angle_ref, check_atan2_wide, check_exp_wide, check_faithful, check_faithful_signed,
-    check_faithful_wide, check_trig_wide, exp_ref_wide, exp_window_wide, log_eta, log_eta_wide,
-    pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
+    check_faithful_wide, check_trig_turns_wide, check_trig_wide, exp_ref_wide, exp_window_wide,
+    log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec, powi_spec_wide,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Dec64, Fx32, Fx64, Rounding};
@@ -713,6 +713,103 @@ atan64!(atan64_dec17_fx61, 17, 61);
 /// both results are faithful to the same true value, so they are at most
 /// one step apart, and equal wherever neither function is beside a value
 /// of the format (the 64-bit one has the smaller allowance).
+/// Angles in turns: any raw value, small ones, and values beside the
+/// multiples of an eighth, a twelfth and a sixteenth of a turn, some of
+/// them many turns away.
+fn turn_arg64(den: u64) -> impl Strategy<Value = i64> {
+    let one = den as i128;
+    let fit = |x: i128| x.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+    let turns = (i64::MAX as i128 / one).min(1_000_000);
+    prop_oneof![
+        2 => raw64(),
+        1 => -2000i64..=2000,
+        4 => (-64i128..=64, prop_oneof![Just(8i128), Just(12), Just(16)], -2i128..=2)
+            .prop_map(move |(k, part, e)| fit(k * one / part + e)),
+        2 => (-turns..=turns, -16i128..=16, -2i128..=2)
+            .prop_map(move |(t, k, e)| fit(t * one + k * one / 16 + e)),
+    ]
+}
+
+macro_rules! turns64 {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            const FX: u64 = 1 << $f;
+            const DEC: u64 = 10u64.pow($d);
+            proptest! {
+                #[test]
+                fn fx_turns(r in turn_arg64(FX), m in mode()) {
+                    let x = Fx64::<$f>::from_raw(r);
+                    prop_assert_eq!(check_trig_turns_wide(x.sin_turns(m).raw(), r, FX, false, m), Ok(()));
+                    prop_assert_eq!(check_trig_turns_wide(x.cos_turns(m).raw(), r, FX, true, m), Ok(()));
+                }
+
+                #[test]
+                fn dec_turns(r in turn_arg64(DEC), m in mode()) {
+                    let x = Dec64::<$d>::from_raw(r);
+                    prop_assert_eq!(check_trig_turns_wide(x.sin_turns(m).raw(), r, DEC, false, m), Ok(()));
+                    prop_assert_eq!(check_trig_turns_wide(x.cos_turns(m).raw(), r, DEC, true, m), Ok(()));
+                }
+
+                /// One reduction gives the two values of the separate
+                /// calls, in radians and in turns.
+                #[test]
+                fn pairs(r in turn_arg64(FX), s in turn_arg64(DEC), m in mode()) {
+                    let x = Fx64::<$f>::from_raw(r);
+                    prop_assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)));
+                    prop_assert_eq!(x.sin_cos_turns(m), (x.sin_turns(m), x.cos_turns(m)));
+                    let x = Dec64::<$d>::from_raw(s);
+                    prop_assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)));
+                    prop_assert_eq!(x.sin_cos_turns(m), (x.sin_turns(m), x.cos_turns(m)));
+                }
+
+                /// A whole number of turns changes nothing, and the sine
+                /// is odd and the cosine even, as in radians.
+                #[test]
+                fn period_and_symmetry(r in turn_arg64(FX), s in turn_arg64(DEC), t in -8i64..=8, m in mode()) {
+                    let (r, s) = (r.max(-i64::MAX), s.max(-i64::MAX));
+                    let (x, y) = (Fx64::<$f>::from_raw(r), Fx64::<$f>::from_raw(-r));
+                    prop_assert_eq!(x.cos_turns(m), y.cos_turns(m));
+                    prop_assert_eq!(x.sin_turns(m).raw(), -y.sin_turns(mirror(m)).raw());
+                    if let Some(far) = (FX as i64).checked_mul(t).and_then(|w| w.checked_add(r)) {
+                        prop_assert_eq!(Fx64::<$f>::from_raw(far).sin_cos_turns(m), x.sin_cos_turns(m));
+                    }
+                    let (x, y) = (Dec64::<$d>::from_raw(s), Dec64::<$d>::from_raw(-s));
+                    prop_assert_eq!(x.cos_turns(m), y.cos_turns(m));
+                    prop_assert_eq!(x.sin_turns(m).raw(), -y.sin_turns(mirror(m)).raw());
+                    if let Some(far) = (DEC as i64).checked_mul(t).and_then(|w| w.checked_add(s)) {
+                        // The same side of zero: the decimal reduction
+                        // works on the magnitude.
+                        if (far < 0) == (s < 0) {
+                            prop_assert_eq!(Dec64::<$d>::from_raw(far).sin_cos_turns(m), x.sin_cos_turns(m));
+                        }
+                    }
+                }
+
+                /// The cosine is the sine a quarter turn ahead, bit for
+                /// bit in a binary format, where the quarter is exact.
+                #[test]
+                fn quarter_shift(r in turn_arg64(FX), m in mode()) {
+                    if let (true, Some(ahead)) = ($f >= 2, r.checked_add((FX / 4) as i64)) {
+                        let x = Fx64::<$f>::from_raw(r);
+                        prop_assert_eq!(x.cos_turns(m), Fx64::<$f>::from_raw(ahead).sin_turns(m));
+                    }
+                }
+            }
+        }
+    };
+}
+
+turns64!(turns64_dec2_fx24, 2, 24);
+
+turns64!(turns64_dec0_fx0, 0, 0);
+
+turns64!(turns64_dec18_fx62, 18, 62);
+
+turns64!(turns64_dec9_fx30, 9, 30);
+
+turns64!(turns64_dec1_fx1, 1, 1);
+
 macro_rules! trig64_narrow {
     ($name:ident, $d:literal, $f:literal) => {
         mod $name {
@@ -726,6 +823,16 @@ macro_rules! trig64_narrow {
                     let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
                     prop_assert!((w.sin(m).raw() - n.sin(m).raw() as i64).abs() <= 1);
                     prop_assert!((w.cos(m).raw() - n.cos(m).raw() as i64).abs() <= 1);
+                }
+
+                #[test]
+                fn turns(r in raw(), m in mode()) {
+                    let (n, w) = (Fx32::<$f>::from_raw(r), Fx64::<$f>::from_raw(r as i64));
+                    prop_assert!((w.sin_turns(m).raw() - n.sin_turns(m).raw() as i64).abs() <= 1);
+                    prop_assert!((w.cos_turns(m).raw() - n.cos_turns(m).raw() as i64).abs() <= 1);
+                    let (n, w) = (Dec32::<$d>::from_raw(r), Dec64::<$d>::from_raw(r as i64));
+                    prop_assert!((w.sin_turns(m).raw() - n.sin_turns(m).raw() as i64).abs() <= 1);
+                    prop_assert!((w.cos_turns(m).raw() - n.cos_turns(m).raw() as i64).abs() <= 1);
                 }
 
                 #[test]

@@ -65,7 +65,10 @@ not fit.
 `checked_log2(m)`, `checked_log10(m)`, `checked_powi(i32, m)`,
 `checked_pow(rhs, m)`, `checked_atan2(x, m)`: each `Option<Self>`, `None`
 outside the domain or the range. `sin(m)`, `cos(m)`, `atan(m)`: `Self`; they
-cannot fail. Angles are in radians: `checked_to_degrees(m)`,
+cannot fail. `sin_cos(m)`: `(Self, Self)`, both from one reduction. Angles are
+in radians, except for `sin_turns(m)`, `cos_turns(m)` and `sin_cos_turns(m)`,
+which take turns (one is a full turn) and are exact at the quarter turns, on the
+four types. Between radians and degrees: `checked_to_degrees(m)`,
 `saturating_to_degrees(m)` and `to_radians(m)` convert, correctly rounded, on
 the four types. `checked_lerp` and `checked_interp` interpolate between two
 values and in a table.

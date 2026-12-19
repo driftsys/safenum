@@ -9,7 +9,7 @@ use crate::{
     exp::{fx_exp, fx_exp2, fx_exp10},
     log::{fx_ln, fx_log2, fx_log10},
     pow::{fx_pow, fx_powi},
-    trig::fx_sin_cos,
+    trig::{fx_sin_cos, fx_sin_cos_pair, fx_sin_cos_turns, fx_sin_cos_turns_pair},
 };
 
 /// Binary fixed point on 32 bits: `value = raw * 2^-F`, stored in an `i32`.
@@ -965,6 +965,91 @@ impl<const F: u32> Fx32<F> {
     pub const fn cos(self, mode: Rounding) -> Self {
         let () = Self::SCALE_OK;
         Self(fx_sin_cos(self.0, F, true, mode))
+    }
+
+    /// The sine and the cosine of `self`, an angle in radians, from one
+    /// reduction of the argument: the values of [`sin`](Self::sin) and
+    /// [`cos`](Self::cos), in that order, for less than the cost of the
+    /// two calls.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let x = Fx32::<16>::ONE;
+    /// let (sin, cos) = x.sin_cos(Rounding::Floor);
+    /// assert_eq!((sin, cos), (x.sin(Rounding::Floor), x.cos(Rounding::Floor)));
+    /// ```
+    pub const fn sin_cos(self, mode: Rounding) -> (Self, Self) {
+        let () = Self::SCALE_OK;
+        let (sin, cos) = fx_sin_cos_pair(self.0, F, mode);
+        (Self(sin), Self(cos))
+    }
+
+    /// The sine of `self`, an angle in turns: `sin(2 pi self)`. Never
+    /// `None`: the result is within one in magnitude.
+    ///
+    /// The angle is reduced exactly, with no constant: a whole number of
+    /// turns changes nothing, and a whole number of quarter turns gives 0,
+    /// 1 or -1 exactly, in every mode. Every other result is faithful,
+    /// with the bound of [`sin`](Self::sin), and has no representable
+    /// value.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let one = Fx32::<16>::ONE;
+    /// // An eighth of a turn: sin(pi / 4) = 0.70710678..., that is 46340.9 steps.
+    /// let eighth = Fx32::<16>::from_raw(one.raw() / 8);
+    /// assert_eq!(eighth.sin_turns(Rounding::Floor).raw(), 46_340);
+    /// assert_eq!(eighth.sin_turns(Rounding::Ceil).raw(), 46_341);
+    /// // The quarter turns are exact, in every mode.
+    /// let quarter = Fx32::<16>::from_raw(one.raw() / 4);
+    /// assert_eq!(quarter.sin_turns(Rounding::Floor), one);
+    /// assert_eq!(one.sin_turns(Rounding::Ceil), Fx32::ZERO);
+    /// // A whole turn changes nothing.
+    /// let further = Fx32::<16>::from_raw(5 * one.raw() + one.raw() / 8);
+    /// assert_eq!(further.sin_turns(Rounding::Floor), eighth.sin_turns(Rounding::Floor));
+    /// ```
+    pub const fn sin_turns(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos_turns(self.0, F, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in turns: `cos(2 pi self)`. Never
+    /// `None`: the result is within one in magnitude.
+    ///
+    /// Exact where [`sin_turns`](Self::sin_turns) is, and faithful
+    /// elsewhere, with the same bound.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let one = Fx32::<16>::ONE;
+    /// let eighth = Fx32::<16>::from_raw(one.raw() / 8);
+    /// assert_eq!(eighth.cos_turns(Rounding::Floor).raw(), 46_340);
+    /// // The quarter turns are exact, in every mode.
+    /// let quarter = Fx32::<16>::from_raw(one.raw() / 4);
+    /// assert_eq!(Fx32::<16>::ZERO.cos_turns(Rounding::Floor), one);
+    /// assert_eq!(quarter.cos_turns(Rounding::Ceil), Fx32::ZERO);
+    /// assert_eq!(Fx32::<16>::from_raw(one.raw() / 2).cos_turns(Rounding::Floor).raw(), -one.raw());
+    /// ```
+    pub const fn cos_turns(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(fx_sin_cos_turns(self.0, F, true, mode))
+    }
+
+    /// The sine and the cosine of `self`, an angle in turns, from one
+    /// reduction: the values of [`sin_turns`](Self::sin_turns) and
+    /// [`cos_turns`](Self::cos_turns), in that order.
+    ///
+    /// ```
+    /// use safenum::{Fx32, Rounding};
+    /// let eighth = Fx32::<16>::from_raw(Fx32::<16>::ONE.raw() / 8);
+    /// let (sin, cos) = eighth.sin_cos_turns(Rounding::Ceil);
+    /// assert_eq!((sin, cos), (eighth.sin_turns(Rounding::Ceil), eighth.cos_turns(Rounding::Ceil)));
+    /// assert_eq!(sin.raw(), 46_341);
+    /// ```
+    pub const fn sin_cos_turns(self, mode: Rounding) -> (Self, Self) {
+        let () = Self::SCALE_OK;
+        let (sin, cos) = fx_sin_cos_turns_pair(self.0, F, mode);
+        (Self(sin), Self(cos))
     }
 
     /// The angle of the point `(x, self)`, in radians: `atan2(self, x)`, in

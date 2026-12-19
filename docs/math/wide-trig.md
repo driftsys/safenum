@@ -194,6 +194,45 @@ Beside a multiple of \\( \pi / 2 \\), the result that is close to one stays
 strictly below one, so `Ceil` returns one and `Floor` one step less; the result
 that is close to zero is known to \\( \eta \\) and has the sign of the true one.
 
+## The pair, and angles in turns
+
+`sin_cos`, `sin_turns`, `cos_turns` and `sin_cos_turns` are those of
+[the 32-bit types](trig.md#angles-in-turns), with this kernel.
+
+```rust
+use safenum::{Dec64, Rounding};
+
+let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+let x = d("0.125");
+// An eighth of a turn: 0.707106781186547...
+assert_eq!(x.sin_turns(Rounding::Floor), d("0.707106781186"));
+assert_eq!(x.sin_cos_turns(Rounding::Ceil), (d("0.707106781187"), d("0.707106781187")));
+assert_eq!(d("0.75").sin_cos_turns(Rounding::Floor), (d("-1"), d("0")));
+let one = d("1");
+assert_eq!(one.sin_cos(Rounding::Floor), (one.sin(Rounding::Floor), one.cos(Rounding::Floor)));
+```
+
+- **The pair.** One reduction, and the kernel on the same \\( q \\) and \\( g
+  \\) for each value: the results of `sin` and `cos`, bit for bit.
+- **The reduction in turns.** In binary it is exact: \\( q \\), kept modulo \\(
+  2^{64} \\), and \\( g \\) are bits of \\( 4 \lvert a \rvert \\). In decimal
+  the whole turns are removed by an exact remainder and the quarters by two
+  comparisons; the rest is zero exactly when the angle is a whole number of
+  quarter turns, and otherwise the product by \\( \lfloor 2^{192} / S \rfloor
+  \\), below the true one by less than \\( 2^{-127} \\): no more than the
+  reduction of an angle in radians. Its sign is the true one, since the true
+  rest is zero, one half, or more than \\( 2^{-61} \\) away from both.
+- **Exact points.** A whole number of quarter turns gives 0, 1 or -1 in every
+  mode, without the kernel. No other angle has a representable result, nor one
+  halfway between two values, by Niven's theorem.
+- **The bound.** Elsewhere the result is faithful with the \\( \eta \\) above.
+  The range, the sign and the symmetries hold; the cap of the sine at its
+  argument is one of radians and does not apply. The period and the quarter
+  shift are exact, as on 32 bits.
+- **Cost.** Two shifts in binary; in decimal a division of 64 bits by the scale
+  and three products. The constants are 19 more inverses of three limbs: 456
+  bytes.
+
 ## Measured worst case
 
 Against a reference computed with 256 fractional bits, on the sample of the unit
@@ -246,3 +285,12 @@ Monotonicity is not claimed for these functions.
   zero, in small formats and in the finest.
 - Kani harnesses `trig64_reduce_total`, `trig64_series_total`, `trig64_zero` and
   `trig64_small_total`: see [Proofs and their limits](../guide/proofs.md).
+- The pair and the turns. Unit tests in `src/trig64.rs`:
+  `inverse_powers_of_ten`, `binary_turns_reduce_exactly`,
+  `decimal_turns_reduce_within_the_bound`, `quarter_turns_are_exact`,
+  `turns_round_once_in_every_mode` (one column per mode) and
+  `the_pair_is_the_two_calls`. Oracle tests `turns64_*` (the contract against
+  the reference in turns, the pairs, the period, the symmetries, the quarter
+  shift) and `trig64_narrow_*` (`turns`: the 32-bit result or its neighbour).
+  Grid test `grid_turns64`: every `F` and every `D`, every mode. Kani harnesses
+  `turns64_fx_reduce_total`, `turns64_quarters_exact` and `turns64_small_total`.

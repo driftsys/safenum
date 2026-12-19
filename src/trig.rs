@@ -56,6 +56,51 @@ const TWO_OVER_PI_POW10: [U128; 10] = [
         lo: 0x20c4edf4eedaa41d,
     },
 ];
+/// `2^128 / 10^d`, rounded down, for `d` in `0..=9`: the inverse of the
+/// scale, for the turns of a decimal. The entry of `d = 0` stands for
+/// `2^128 - 1` and is never used: a whole number of turns is exact.
+pub(crate) const INV_POW10: [U128; 10] = [
+    U128 {
+        hi: 0xffffffffffffffff,
+        lo: 0xffffffffffffffff,
+    },
+    U128 {
+        hi: 0x1999999999999999,
+        lo: 0x9999999999999999,
+    },
+    U128 {
+        hi: 0x028f5c28f5c28f5c,
+        lo: 0x28f5c28f5c28f5c2,
+    },
+    U128 {
+        hi: 0x004189374bc6a7ef,
+        lo: 0x9db22d0e56041893,
+    },
+    U128 {
+        hi: 0x00068db8bac710cb,
+        lo: 0x295e9e1b089a0275,
+    },
+    U128 {
+        hi: 0x0000a7c5ac471b47,
+        lo: 0x84230fcf80dc3372,
+    },
+    U128 {
+        hi: 0x000010c6f7a0b5ed,
+        lo: 0x8d36b4c7f3493858,
+    },
+    U128 {
+        hi: 0x000001ad7f29abca,
+        lo: 0xf485787a6520ec08,
+    },
+    U128 {
+        hi: 0x0000002af31dc461,
+        lo: 0x1873bf3f70834acd,
+    },
+    U128 {
+        hi: 0x000000044b82fa09,
+        lo: 0xb5a52cb98b405447,
+    },
+];
 /// `pi / 2 * 2^62`, rounded.
 const HALF_PI: u64 = 0x6487ed5110b4611a;
 /// `(pi / 2)^(2k) / (2k)! * 2^62`, rounded, for `k` in `1..=10`: the
@@ -216,33 +261,43 @@ pub(crate) const fn magnitude(
     )
 }
 
-/// `sin(x)` or `cos(x)` for a non-zero `x = raw / scale`, with `|x| = (a *
-/// 2^shift) * c / 2^160` quarter turns: whether it is negative, and the
-/// interval of its magnitude as [`magnitude`] gives it.
+/// A count of quarter turns: its nearest integer, whether the rest `g` is
+/// negative, and `|g| <= 1/2` in units of 2^-128.
+type Quarters = (u64, bool, U128);
+
+/// `sin` or `cos` of `quarters` quarter turns, for an angle whose sign is
+/// `negative`: whether the result is negative, and the interval of its
+/// magnitude as [`magnitude`] gives it. `exact` is the raw value of an
+/// angle in radians, the leading term of its sine below one eighth of a
+/// turn.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "q is below 2^32, as reduce returns it"
+    reason = "q is below 2^35: 2^32 as reduce returns it, 2^34 for an angle in turns"
 )]
-const fn interval(
-    raw: i32,
-    shift: u32,
-    c: U128,
+const fn quadrant(
+    negative: bool,
+    exact: Option<u32>,
+    (q, g_negative, g): Quarters,
     scale: u32,
     cosine: bool,
 ) -> (bool, (U128, U128, U128)) {
-    let a = raw.unsigned_abs();
-    let (q, g_negative, g) = reduce((a as u64) << shift, c);
     // cos(x) = sin(x + pi / 2). In quarter turns: sin, cos, -sin, -cos.
     let quarter = q + cosine as u64;
     let use_cos = quarter & 1 == 1;
-    let exact = if q == 0 && !cosine { Some(a) } else { None };
+    let exact = if q == 0 && !cosine { exact } else { None };
     // The sine is odd, in the reduced argument and in x.
-    let negative = (quarter & 2 == 2) ^ (!use_cos && g_negative) ^ (!cosine && raw.is_negative());
+    let negative = (quarter & 2 == 2) ^ (!use_cos && g_negative) ^ (!cosine && negative);
     (negative, magnitude(g, scale, use_cos, exact))
 }
 
-/// `sin(x)` or `cos(x)` in steps of the format, with the arguments of
-/// [`interval`].
+/// The quarter turns of a non-zero `x = raw / scale` radians, with `|x| =
+/// (a * 2^shift) * c / 2^160` quarter turns.
+const fn radians(raw: i32, shift: u32, c: U128) -> Quarters {
+    reduce((raw.unsigned_abs() as u64) << shift, c)
+}
+
+/// A magnitude in steps of the format, from its interval and its sign,
+/// rounded per `mode`.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a sine or a cosine in steps of the format is at most the scale, itself below 2^31"
@@ -251,12 +306,7 @@ const fn interval(
     clippy::arithmetic_side_effects,
     reason = "0 <= r <= scale < 2^31: its opposite fits"
 )]
-const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: Rounding) -> i32 {
-    if raw == 0 {
-        // The scale is at most 2^30 or 10^9.
-        return if cosine { scale.cast_signed() } else { 0 };
-    }
-    let (negative, (low, mid, high)) = interval(raw, shift, c, scale, cosine);
+const fn rounded(negative: bool, (low, mid, high): (U128, U128, U128), mode: Rounding) -> i32 {
     // The magnitude, rounded the other way for a negative result.
     let mode = match (negative, mode) {
         (true, Rounding::Floor) => Rounding::Ceil,
@@ -275,6 +325,123 @@ const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: 
     if negative { -r } else { r }
 }
 
+/// `sin(x)` or `cos(x)` in steps of the format, with the arguments of
+/// [`radians`].
+const fn sin_cos(raw: i32, shift: u32, c: U128, scale: u32, cosine: bool, mode: Rounding) -> i32 {
+    if raw == 0 {
+        // The scale is at most 2^30 or 10^9.
+        return if cosine { scale.cast_signed() } else { 0 };
+    }
+    let exact = Some(raw.unsigned_abs());
+    let (negative, interval) = quadrant(
+        raw.is_negative(),
+        exact,
+        radians(raw, shift, c),
+        scale,
+        cosine,
+    );
+    rounded(negative, interval, mode)
+}
+
+/// `sin(x)` and `cos(x)` in steps of the format, from one reduction of the
+/// argument: the two values of [`sin_cos`].
+const fn pair(raw: i32, shift: u32, c: U128, scale: u32, mode: Rounding) -> (i32, i32) {
+    if raw == 0 {
+        return (0, scale.cast_signed());
+    }
+    let exact = Some(raw.unsigned_abs());
+    let quarters = radians(raw, shift, c);
+    let (sin_negative, sin) = quadrant(raw.is_negative(), exact, quarters, scale, false);
+    let (cos_negative, cos) = quadrant(raw.is_negative(), exact, quarters, scale, true);
+    (
+        rounded(sin_negative, sin, mode),
+        rounded(cos_negative, cos, mode),
+    )
+}
+
+/// `sin` or `cos` of an angle in turns, given in quarter turns, in steps
+/// of the format. A whole number of quarter turns gives 0, the scale or
+/// its opposite, exactly.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "q is below 2^35; the scale is below 2^31, so it has an opposite"
+)]
+const fn of_turns(
+    negative: bool,
+    quarters: Quarters,
+    scale: u32,
+    cosine: bool,
+    mode: Rounding,
+) -> i32 {
+    let (q, _, g) = quarters;
+    if g.is_zero() {
+        // sin, cos, -sin, -cos of zero; the sine is odd in the angle.
+        let one = scale.cast_signed();
+        let value = match (q + cosine as u64) & 3 {
+            1 => one,
+            3 => -one,
+            _ => 0,
+        };
+        return if negative && !cosine { -value } else { value };
+    }
+    let (negative, interval) = quadrant(negative, None, quarters, scale, cosine);
+    rounded(negative, interval, mode)
+}
+
+/// The quarter turns of `a / 2^f` turns, exactly: `a * 2^(2 - f)` split
+/// into its nearest integer and the rest.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, at most 30; a < 2^32, so n < 2^34 and q + 1 fits"
+)]
+pub(crate) const fn fx_quarters(a: u32, f: u32) -> Quarters {
+    // n / 2^f quarter turns.
+    let n = (a as u64) << 2;
+    let q = n >> f;
+    // The fraction bits, brought to the top of 128 bits.
+    let g = U128 {
+        hi: n & ((1 << f) - 1),
+        lo: 0,
+    }
+    .shl(64 - f);
+    if g.hi >> 63 == 1 {
+        (q + 1, true, ZERO.sub(g))
+    } else {
+        (q, false, g)
+    }
+}
+
+/// The quarter turns of `a / scale` turns for a decimal scale whose
+/// inverse is `inv`, up to a multiple of four: the rest is exact when it
+/// is zero, and otherwise below the true one by less than 2^-98.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r < scale <= 10^9: 4 r is below 2^32 and each subtraction is guarded by its comparison; k <= 3 and reduce returns 0 or 1 for a product below one"
+)]
+pub(crate) const fn dec_quarters(a: u32, scale: u32, inv: U128) -> Quarters {
+    // A whole number of turns changes nothing: keep the fraction of a
+    // turn, r / scale, and count its quarters. The early return is
+    // unreachable: no scale is zero.
+    let Some(r) = a.checked_rem(scale) else {
+        return (0, false, ZERO);
+    };
+    let (mut r, s, mut k) = (4 * r as u64, scale as u64, 0);
+    if r >= 2 * s {
+        r -= 2 * s;
+        k += 2;
+    }
+    if r >= s {
+        r -= s;
+        k += 1;
+    }
+    if r == 0 {
+        return (k, false, ZERO);
+    }
+    // r / scale = (r * 2^32) * inv / 2^160, below one.
+    let (up, g_negative, g) = reduce(r << 32, inv);
+    (k + up, g_negative, g)
+}
+
 /// `sin(x)` or `cos(x)` for `x = raw / 2^f`, as a raw value of the same
 /// format.
 #[expect(
@@ -285,11 +452,69 @@ pub(crate) const fn fx_sin_cos(raw: i32, f: u32, cosine: bool, mode: Rounding) -
     sin_cos(raw, 32 - f, TWO_OVER_PI, 1 << f, cosine, mode)
 }
 
+/// `sin(x)` and `cos(x)` for `x = raw / 2^f`, from one reduction.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "f is the F of an Fx32, at most 30"
+)]
+pub(crate) const fn fx_sin_cos_pair(raw: i32, f: u32, mode: Rounding) -> (i32, i32) {
+    pair(raw, 32 - f, TWO_OVER_PI, 1 << f, mode)
+}
+
 /// `sin(x)` or `cos(x)` for `x = raw / 10^d`.
 pub(crate) const fn dec_sin_cos(raw: i32, d: usize, cosine: bool, mode: Rounding) -> i32 {
     match (at(&TWO_OVER_PI_POW10, d), at(&POW10, d)) {
         (Some(c), Some(scale)) => sin_cos(raw, 32, c, scale, cosine, mode),
         _ => 0,
+    }
+}
+
+/// `sin(x)` and `cos(x)` for `x = raw / 10^d`, from one reduction.
+pub(crate) const fn dec_sin_cos_pair(raw: i32, d: usize, mode: Rounding) -> (i32, i32) {
+    match (at(&TWO_OVER_PI_POW10, d), at(&POW10, d)) {
+        (Some(c), Some(scale)) => pair(raw, 32, c, scale, mode),
+        _ => (0, 0),
+    }
+}
+
+/// `sin` or `cos` of `raw / 2^f` turns, as a raw value of the same format.
+/// `f` is the F of an Fx32, at most 30.
+pub(crate) const fn fx_sin_cos_turns(raw: i32, f: u32, cosine: bool, mode: Rounding) -> i32 {
+    let quarters = fx_quarters(raw.unsigned_abs(), f);
+    of_turns(raw.is_negative(), quarters, 1 << f, cosine, mode)
+}
+
+/// `sin` and `cos` of `raw / 2^f` turns, from one reduction.
+pub(crate) const fn fx_sin_cos_turns_pair(raw: i32, f: u32, mode: Rounding) -> (i32, i32) {
+    let quarters = fx_quarters(raw.unsigned_abs(), f);
+    (
+        of_turns(raw.is_negative(), quarters, 1 << f, false, mode),
+        of_turns(raw.is_negative(), quarters, 1 << f, true, mode),
+    )
+}
+
+/// `sin` or `cos` of `raw / 10^d` turns.
+pub(crate) const fn dec_sin_cos_turns(raw: i32, d: usize, cosine: bool, mode: Rounding) -> i32 {
+    match (at(&INV_POW10, d), at(&POW10, d)) {
+        (Some(inv), Some(scale)) => {
+            let quarters = dec_quarters(raw.unsigned_abs(), scale, inv);
+            of_turns(raw.is_negative(), quarters, scale, cosine, mode)
+        }
+        _ => 0,
+    }
+}
+
+/// `sin` and `cos` of `raw / 10^d` turns, from one reduction.
+pub(crate) const fn dec_sin_cos_turns_pair(raw: i32, d: usize, mode: Rounding) -> (i32, i32) {
+    match (at(&INV_POW10, d), at(&POW10, d)) {
+        (Some(inv), Some(scale)) => {
+            let quarters = dec_quarters(raw.unsigned_abs(), scale, inv);
+            (
+                of_turns(raw.is_negative(), quarters, scale, false, mode),
+                of_turns(raw.is_negative(), quarters, scale, true, mode),
+            )
+        }
+        _ => (0, 0),
     }
 }
 
@@ -301,6 +526,23 @@ pub(crate) const fn dec_sin_cos(raw: i32, d: usize, cosine: bool, mode: Rounding
 mod tests {
     use super::*;
     use crate::big::{Big, FRAC, pi, recip_real, round_at, sin_cos_ref};
+
+    /// The interval of `sin(x)` or `cos(x)` for an angle in radians.
+    fn interval(
+        raw: i32,
+        shift: u32,
+        c: U128,
+        scale: u32,
+        cosine: bool,
+    ) -> (bool, (U128, U128, U128)) {
+        quadrant(
+            raw.is_negative(),
+            Some(raw.unsigned_abs()),
+            radians(raw, shift, c),
+            scale,
+            cosine,
+        )
+    }
     use std::cmp::Ordering;
 
     const MODES: [Rounding; 6] = [
@@ -760,6 +1002,347 @@ mod tests {
                             "{fx} {n} {r} {cosine} {mode:?}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The formats of the rows of [`turns_round_once_in_every_mode`].
+    const FX_ROW: u32 = 16;
+    const DEC_ROW: usize = 6;
+
+    /// `floor(2^128 / 10^d)`, recomputed.
+    #[test]
+    fn inverse_powers_of_ten() {
+        assert_eq!(INV_POW10[0], wide(u128::MAX));
+        for d in 1..10u32 {
+            let want = Big::from_u64(1).shl(128).div_u64(10u64.pow(d));
+            assert_eq!(INV_POW10[d as usize], wide(want.low_u128()), "{d}");
+        }
+    }
+
+    #[test]
+    fn binary_turns_reduce_exactly() {
+        assert_eq!(fx_quarters(0, 7), (0, false, wide(0)));
+        assert_eq!(fx_quarters(1, 2), (1, false, wide(0)));
+        assert_eq!(fx_quarters(3, 0), (12, false, wide(0)));
+        assert_eq!(fx_quarters(3, 1), (6, false, wide(0)));
+        // An eighth of a turn is half a quarter: the tie goes up.
+        assert_eq!(fx_quarters(1, 3), (1, true, wide(1 << 127)));
+        assert_eq!(fx_quarters(1, 4), (0, false, wide(1 << 126)));
+        assert_eq!(fx_quarters(7, 4), (2, true, wide(1 << 126)));
+        assert_eq!(fx_quarters(1, 30), (0, false, wide(1 << 100)));
+        assert_eq!(
+            fx_quarters(u32::MAX, 0),
+            (4 * u32::MAX as u64, false, wide(0))
+        );
+        assert_eq!(fx_quarters(u32::MAX, 30), (16, true, wide(1 << 100)));
+        // Against the shift on big integers: a * 2^(2 - f), in 2^-128.
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for f in 0..=30u32 {
+            for _ in 0..200 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let a = (x >> 32) as u32 >> (x % 32);
+                let t = Big::from_u64(a as u64).shl(130 - f);
+                let (floor, rest) = (t.shr(128).low_u128() as u64, t.low_u128());
+                let want = if rest >> 127 == 1 {
+                    (floor + 1, true, wide(rest.wrapping_neg()))
+                } else {
+                    (floor, false, wide(rest))
+                };
+                assert_eq!(fx_quarters(a, f), want, "{a} {f}");
+            }
+        }
+    }
+
+    /// The decimal reduction drops the whole turns, is exact at a whole
+    /// number of quarter turns, and elsewhere is below the true count by
+    /// less than 2^-98, never zero.
+    #[test]
+    fn decimal_turns_reduce_within_the_bound() {
+        assert_eq!(dec_quarters(0, 100, INV_POW10[2]), (0, false, wide(0)));
+        assert_eq!(dec_quarters(25, 100, INV_POW10[2]), (1, false, wide(0)));
+        assert_eq!(dec_quarters(50, 100, INV_POW10[2]), (2, false, wide(0)));
+        assert_eq!(dec_quarters(75, 100, INV_POW10[2]), (3, false, wide(0)));
+        assert_eq!(dec_quarters(975, 100, INV_POW10[2]), (3, false, wide(0)));
+        assert_eq!(dec_quarters(7, 1, INV_POW10[0]), (0, false, wide(0)));
+        assert_eq!(dec_quarters(15, 10, INV_POW10[1]), (2, false, wide(0)));
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for d in 0..10u32 {
+            let scale = 10u32.pow(d);
+            let mut cases = std::vec![1, 2, scale / 8, scale / 8 + 1, scale - 1, u32::MAX];
+            for k in 0..=16 {
+                cases.extend([
+                    (k * scale as u64 / 16) as u32,
+                    (k * scale as u64 / 16) as u32 + 1,
+                ]);
+            }
+            for _ in 0..200 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                cases.push((x >> 32) as u32 >> (x % 32));
+            }
+            for a in cases {
+                let (k, negative, g) = dec_quarters(a, scale, INV_POW10[d as usize]);
+                let r = 4 * (a % scale) as u64;
+                if r.is_multiple_of(scale as u64) {
+                    assert_eq!(
+                        (k, negative, g),
+                        (r / scale as u64, false, wide(0)),
+                        "{a} {d}"
+                    );
+                    continue;
+                }
+                assert!(
+                    !g.is_zero() && (g.hi >> 63 == 0 || (g.hi, g.lo) == (1 << 63, 0)),
+                    "{a} {d}"
+                );
+                let rest = big(g).shl(FRAC - 128);
+                let got = if negative {
+                    Big::real(k).sub(&rest)
+                } else {
+                    Big::real(k).add(&rest)
+                };
+                // The reference quotient is itself 2^-256 short at most.
+                let want = Big::real(r).div_u64(scale as u64);
+                let short = want.add(&Big::from_u64(1)).sub(&got);
+                assert!(
+                    short.cmp(&Big::from_u64(1).shl(FRAC - 98)) == Ordering::Less,
+                    "{a} {d}"
+                );
+            }
+        }
+    }
+
+    /// `sin`, `cos`, `-sin`, `-cos` of zero, by the quarter.
+    fn at_quarter(k: i64, cosine: bool, one: i32) -> i32 {
+        [0, one, 0, -one][(k + cosine as i64).rem_euclid(4) as usize]
+    }
+
+    /// A whole number of quarter turns gives 0, 1 or -1 exactly, in every
+    /// mode and on both sides of zero, many turns away included.
+    #[test]
+    fn quarter_turns_are_exact() {
+        for m in MODES {
+            for k in -9i64..=9 {
+                for f in 2..=30u32 {
+                    let one: i32 = 1 << f;
+                    for far in [0, (i32::MAX / one - 3).max(0)] {
+                        let Some(raw) = (one / 4).checked_mul(k as i32 + 4 * far.min(i32::MAX / 8))
+                        else {
+                            continue;
+                        };
+                        for cosine in [false, true] {
+                            assert_eq!(
+                                fx_sin_cos_turns(raw, f, cosine, m),
+                                at_quarter(k, cosine, one),
+                                "fx {f} {raw} {cosine} {m:?}"
+                            );
+                        }
+                        let pair = (at_quarter(k, false, one), at_quarter(k, true, one));
+                        assert_eq!(fx_sin_cos_turns_pair(raw, f, m), pair, "fx {f} {raw}");
+                    }
+                }
+                // Below two fraction bits every value is a whole number of
+                // quarter turns: of half turns for one bit, of turns for none.
+                for (f, per) in [(0u32, 4), (1, 2)] {
+                    let (raw, one) = (k as i32, 1 << f);
+                    for cosine in [false, true] {
+                        assert_eq!(
+                            fx_sin_cos_turns(raw, f, cosine, m),
+                            at_quarter(per * k, cosine, one),
+                            "fx {f} {raw} {cosine}"
+                        );
+                    }
+                }
+                for d in 0..=9u32 {
+                    let one = 10i32.pow(d);
+                    // A quarter of the scale is a whole number from two
+                    // decimals, a half from one.
+                    let (step, per) = match d {
+                        0 => (1, 4),
+                        1 => (5, 2),
+                        _ => (one / 4, 1),
+                    };
+                    for far in [0, i32::MAX / one / 2] {
+                        let Some(raw) = step.checked_mul(k as i32).and_then(|r| {
+                            r.checked_add(if k < 0 { -far * one } else { far * one })
+                        }) else {
+                            continue;
+                        };
+                        for cosine in [false, true] {
+                            assert_eq!(
+                                dec_sin_cos_turns(raw, d as usize, cosine, m),
+                                at_quarter(per * k, cosine, one),
+                                "dec {d} {raw} {cosine} {m:?}"
+                            );
+                        }
+                        let pair = (
+                            at_quarter(per * k, false, one),
+                            at_quarter(per * k, true, one),
+                        );
+                        assert_eq!(
+                            dec_sin_cos_turns_pair(raw, d as usize, m),
+                            pair,
+                            "dec {d} {raw}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// One column per mode: Floor, Ceil, Trunc, then the three nearest.
+    /// The true values are in the comments.
+    #[test]
+    fn turns_round_once_in_every_mode() {
+        type Row = (bool, bool, i32, [i32; 6]);
+        // (fx, cosine, raw, results).
+        let rows: [Row; 15] = [
+            // sin(1/8 turn) = 46340.95 steps
+            (
+                true,
+                false,
+                8192,
+                [46340, 46341, 46340, 46341, 46341, 46341],
+            ),
+            // sin(1/16 turn) = 25079.54 steps
+            (
+                true,
+                false,
+                4096,
+                [25079, 25080, 25079, 25080, 25080, 25080],
+            ),
+            // cos(1/16 turn) = 60547.37 steps
+            (true, true, 4096, [60547, 60548, 60547, 60547, 60547, 60547]),
+            // the cosine is even
+            (
+                true,
+                true,
+                -4096,
+                [60547, 60548, 60547, 60547, 60547, 60547],
+            ),
+            // the sine is odd: the magnitude is rounded, then the sign applied
+            (
+                true,
+                false,
+                -4096,
+                [-25080, -25079, -25079, -25080, -25080, -25080],
+            ),
+            // cos(3/8 turn) = -46340.95 steps
+            (
+                true,
+                true,
+                24576,
+                [-46341, -46340, -46340, -46341, -46341, -46341],
+            ),
+            // five turns further
+            (
+                true,
+                true,
+                352256,
+                [-46341, -46340, -46340, -46341, -46341, -46341],
+            ),
+            // sin(0.125 turn) = 0.70710678...
+            (
+                false,
+                false,
+                125000,
+                [707106, 707107, 707106, 707107, 707107, 707107],
+            ),
+            // the sine is odd
+            (
+                false,
+                false,
+                -125000,
+                [-707107, -707106, -707106, -707107, -707107, -707107],
+            ),
+            // cos(0.375 turn) = -0.70710678...
+            (
+                false,
+                true,
+                375000,
+                [-707107, -707106, -707106, -707107, -707107, -707107],
+            ),
+            // sin(0.0625 turn) = 0.38268343...
+            (
+                false,
+                false,
+                62500,
+                [382683, 382684, 382683, 382683, 382683, 382683],
+            ),
+            // cos(0.0625 turn) = 0.92387953...
+            (
+                false,
+                true,
+                62500,
+                [923879, 923880, 923879, 923880, 923880, 923880],
+            ),
+            // sin(0.7 turn) = -0.95105651...
+            (
+                false,
+                false,
+                700000,
+                [-951057, -951056, -951056, -951057, -951057, -951057],
+            ),
+            // cos(0.2 turn) = 0.30901699...
+            (
+                false,
+                true,
+                200000,
+                [309016, 309017, 309016, 309017, 309017, 309017],
+            ),
+            // seven turns further
+            (
+                false,
+                true,
+                7200000,
+                [309016, 309017, 309016, 309017, 309017, 309017],
+            ),
+        ];
+        for (fx, cosine, raw, want) in rows {
+            for (m, w) in MODES.into_iter().zip(want) {
+                let (got, pair) = if fx {
+                    (
+                        fx_sin_cos_turns(raw, FX_ROW, cosine, m),
+                        fx_sin_cos_turns_pair(raw, FX_ROW, m),
+                    )
+                } else {
+                    (
+                        dec_sin_cos_turns(raw, DEC_ROW, cosine, m),
+                        dec_sin_cos_turns_pair(raw, DEC_ROW, m),
+                    )
+                };
+                assert_eq!(got, w, "{fx} {cosine} {raw} {m:?}");
+                assert_eq!(if cosine { pair.1 } else { pair.0 }, w, "pair {raw} {m:?}");
+            }
+        }
+    }
+
+    /// One reduction gives the two values of the separate calls, in
+    /// radians.
+    #[test]
+    fn the_pair_is_the_two_calls() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut raws = std::vec![0, 1, -1, 2, 1000, -1000, i32::MAX, i32::MIN];
+        for _ in 0..200 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            raws.push(x as i32 >> (x % i32::BITS as u64));
+        }
+        for raw in raws {
+            for m in MODES {
+                for f in [0, 1, 7, 16, 30] {
+                    let want = (fx_sin_cos(raw, f, false, m), fx_sin_cos(raw, f, true, m));
+                    assert_eq!(fx_sin_cos_pair(raw, f, m), want, "fx {f} {raw} {m:?}");
+                }
+                for d in [0, 1, 4, 9] {
+                    let want = (dec_sin_cos(raw, d, false, m), dec_sin_cos(raw, d, true, m));
+                    assert_eq!(dec_sin_cos_pair(raw, d, m), want, "dec {d} {raw} {m:?}");
                 }
             }
         }
