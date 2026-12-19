@@ -8,8 +8,8 @@ mod common;
 mod strategy;
 use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
-    check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi, check_trig,
-    exp_window, log_eta,
+    angle_ref, check_atan2, check_faithful, check_faithful_signed, check_pow, check_powi,
+    check_trig, exp_window, log_eta,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
@@ -530,3 +530,64 @@ atan!(atan_dec4_fx16, 4, 16);
 atan!(atan_dec1_fx1, 1, 1);
 
 atan!(atan_dec8_fx29, 8, 29);
+
+/// Angles to convert: any raw value, the small ones, and the values beside
+/// the largest one whose degrees fit (`i32::MAX * pi / 180`).
+fn angle_arg() -> impl Strategy<Value = i32> {
+    prop_oneof![
+        3 => raw(),
+        1 => -2000i32..=2000,
+        1 => (-40i32..=40).prop_map(|e| 37_480_660 + e),
+        1 => (-40i32..=40).prop_map(|e| -37_480_660 + e),
+    ]
+}
+
+macro_rules! angle {
+    ($name:ident, $d:literal, $f:literal) => {
+        mod $name {
+            use super::*;
+            proptest! {
+                /// The degrees and the radians are the correctly rounded
+                /// products, and the degrees are refused or clamped when
+                /// they do not fit.
+                #[test]
+                fn fx_degrees_radians(r in angle_arg(), m in mode()) {
+                    let x = Fx32::<$f>::from_raw(r);
+                    let deg = angle_ref(r as i64, true, m);
+                    prop_assert_eq!(x.checked_to_degrees(m).map(|y| y.raw() as i128), common::fit(deg));
+                    prop_assert_eq!(x.saturating_to_degrees(m).raw() as i128, common::sat(deg));
+                    prop_assert_eq!(x.to_radians(m).raw() as i128, angle_ref(r as i64, false, m));
+                }
+
+                #[test]
+                fn dec_degrees_radians(r in angle_arg(), m in mode()) {
+                    let x = Dec32::<$d>::from_raw(r);
+                    let deg = angle_ref(r as i64, true, m);
+                    prop_assert_eq!(x.checked_to_degrees(m).map(|y| y.raw() as i128), common::fit(deg));
+                    prop_assert_eq!(x.saturating_to_degrees(m).raw() as i128, common::sat(deg));
+                    prop_assert_eq!(x.to_radians(m).raw() as i128, angle_ref(r as i64, false, m));
+                }
+
+                /// The conversions are odd: the opposite angle gives the
+                /// opposite result, with the directed modes exchanged.
+                #[test]
+                fn symmetry(r in angle_arg(), m in mode()) {
+                    // -2^31 has no opposite.
+                    let r = r.max(-i32::MAX);
+                    let (x, y) = (Fx32::<$f>::from_raw(r), Fx32::<$f>::from_raw(-r));
+                    prop_assert_eq!(x.to_radians(m).raw(), -y.to_radians(mirror(m)).raw());
+                    prop_assert_eq!(
+                        x.checked_to_degrees(m).map(|d| d.raw()),
+                        y.checked_to_degrees(mirror(m)).map(|d| -d.raw())
+                    );
+                }
+            }
+        }
+    };
+}
+
+angle!(angle_dec2_fx24, 2, 24);
+
+angle!(angle_dec0_fx0, 0, 0);
+
+angle!(angle_dec9_fx30, 9, 30);

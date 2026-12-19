@@ -52,6 +52,9 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `sin(mode)`, `cos(mode)`                            | `sin(x) * 2^F` and `cos(x) * 2^F` for an angle in radians, faithful; `sin(0) = 0` and `cos(0) = 1` exactly; never above one in magnitude           | never: the result always fits                                                                                      |
 | `checked_atan2(x, mode)`                            | the angle of the point `(x, self)` in radians, in `(-pi, pi]`, times `2^F`, faithful; zero exactly on the positive `x` axis                        | `None` for `x = self = 0`, and if the result does not fit (only in `Fx32<30>`)                                     |
 | `atan(mode)`                                        | `atan(x) * 2^F`, faithful; `atan(0) = 0` exactly; never above its argument in magnitude                                                            | never: the result always fits                                                                                      |
+| `checked_to_degrees(mode)`                          | `fit(round(raw * 180 / pi, mode))`: radians to degrees, correctly rounded                                                                          | `None` if it does not fit in `i32` (the result is about 57.3 times the input)                                      |
+| `saturating_to_degrees(mode)`                       | the same with `sat`                                                                                                                                | never                                                                                                              |
+| `to_radians(mode)`                                  | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                               | never: the result is smaller than the input                                                                        |
 | `checked_lerp(to, t, mode)`                         | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                              | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`                    | piecewise-linear table value at `self`, rounded once                                                                                               | `None` outside the table, or for an empty or mismatched table                                                      |
 | `round_to_int(mode)`                                | `round(raw / 2^F, mode)` as `i32`                                                                                                                  | never                                                                                                              |
@@ -245,6 +248,14 @@ integer so that `checked_mul_int` applies it exactly.
   above that of `self`. The arctangent of a few raw steps `k` is correctly
   rounded: `k`, or `k - 1` in the modes that round toward zero. Derivation in
   [The arctangent](../math/atan.md).
+- **`checked_to_degrees`** and **`to_radians`** multiply the raw integer by
+  `180 / pi` and by `pi / 180`; the scale plays no part. The result is correctly
+  rounded for every input: the exact product rounded once per the mode. The
+  factor is irrational, so the product of a non-zero angle is never a value of
+  the format nor a tie: `Floor` and `Ceil` differ by one step, and the three
+  nearest modes agree. The conversions are odd, with `Floor` and `Ceil`
+  exchanged for the opposite angle. Derivation in
+  [Degrees and radians](../math/angles.md).
 
 ## Checked by
 
@@ -351,3 +362,8 @@ integer so that `checked_mul_int` applies it exactly.
   `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
   `src/atan.rs`; oracle tests `atan_*`; grid test `grid_atan`; exhaustive test
   `atan2_small_arguments`.
+- `checked_to_degrees`, `saturating_to_degrees`, `to_radians`: harnesses
+  `angle_total`, `angle_small`; unit tests of `src/angle.rs` (the factors
+  recomputed by the reference, the rounding table with one column per mode, the
+  products closest to a tie, the ends of the range); `just consts-check` for the
+  margins; oracle tests `angle_*`; grid test `grid_angle`.

@@ -5118,3 +5118,111 @@ fn pow64_of_zero_dec() {
         assert!(zero.unwrap().raw() == 100);
     }
 }
+
+/// Is `out` a rounding per `mode` of `raw * c`, for a factor `c` known to
+/// lie strictly between `lo / den` and `hi / den`? It is within one step of
+/// the product, on the side of a directed mode, and within half a step for
+/// a nearest mode, each up to the width of the enclosure. For 8-bit raw
+/// values: every term stays below 2^62.
+fn angle_within(raw: i64, out: i64, (lo, hi, den): (i64, i64, i64), mode: Rounding) -> bool {
+    // a <= raw * c * den <= b.
+    let (a, b) = if raw >= 0 {
+        (raw * lo, raw * hi)
+    } else {
+        (raw * hi, raw * lo)
+    };
+    let o = out * den;
+    let side = match mode {
+        Rounding::Floor => o <= b,
+        Rounding::Ceil => o >= a,
+        Rounding::Trunc => {
+            if raw >= 0 {
+                o <= b
+            } else {
+                o >= a
+            }
+        }
+        _ => 2 * o - den <= 2 * b && 2 * o + den >= 2 * a,
+    };
+    o - den < b && o + den > a && side
+}
+
+/// `180 / pi = 57.29577951308...`, between two fractions.
+const DEGREES_BOUNDS: (i64, i64, i64) = (57_295_779_513, 57_295_779_514, 1_000_000_000);
+/// `pi / 180 = 0.017453292519943...`, between two fractions.
+const RADIANS_BOUNDS: (i64, i64, i64) = (17_453_292_519, 17_453_292_520, 1_000_000_000_000);
+
+/// Is `out` a product of `raw` by a factor above one, or below one? It
+/// has the sign of `raw` or is zero, and its magnitude is on the stated
+/// side of that of `raw`.
+fn scaled(raw: i64, out: i64, grows: bool) -> bool {
+    let sign = out == 0 || (out < 0) == (raw < 0);
+    let size = if grows {
+        out.unsigned_abs() >= raw.unsigned_abs()
+    } else {
+        out.unsigned_abs() <= raw.unsigned_abs()
+    };
+    sign && size
+}
+
+/// Degrees and radians on 32 bits, every `i32` and every mode: no panic;
+/// the degrees have the sign of the angle and are not smaller than it,
+/// and `None` only for an angle whose degrees leave the range, beyond
+/// `i32::MAX * pi / 180`; the radians have the sign of the angle or are
+/// zero, and are not larger than it. The value is the subject of
+/// `angle_small`, of `docs/math/angles.md` and of the tests.
+#[kani::proof]
+fn angle_total() {
+    let raw: i32 = kani::any();
+    let mode = any_mode();
+    match Fx32::<24>::from_raw(raw).checked_to_degrees(mode) {
+        Some(v) => assert!(
+            raw != 0 && v.raw() != 0 && scaled(raw as i64, v.raw() as i64, true)
+                || raw == 0 && v.raw() == 0
+        ),
+        None => assert!(raw.unsigned_abs() >= 37_480_661),
+    }
+    let clamped = Dec32::<2>::from_raw(raw).saturating_to_degrees(mode).raw();
+    assert!(scaled(raw as i64, clamped as i64, true));
+    let rad = Fx32::<24>::from_raw(raw).to_radians(mode).raw();
+    assert!(scaled(raw as i64, rad as i64, false));
+    let rad = Dec32::<2>::from_raw(raw).to_radians(mode).raw();
+    assert!(scaled(raw as i64, rad as i64, false));
+}
+
+/// The same on 64 bits, every `i64` and every mode; `None` only beyond
+/// `i64::MAX * pi / 180`.
+#[kani::proof]
+fn wide_angle_total() {
+    let raw: i64 = kani::any();
+    let mode = any_mode();
+    match Fx64::<32>::from_raw(raw).checked_to_degrees(mode) {
+        Some(v) => assert!(
+            raw != 0 && v.raw() != 0 && scaled(raw, v.raw(), true) || raw == 0 && v.raw() == 0
+        ),
+        None => assert!(raw.unsigned_abs() >= 160_978_210_179_491_619),
+    }
+    let clamped = Dec64::<9>::from_raw(raw).saturating_to_degrees(mode).raw();
+    assert!(scaled(raw, clamped, true));
+    let rad = Fx64::<32>::from_raw(raw).to_radians(mode).raw();
+    assert!(scaled(raw, rad, false));
+    let rad = Dec64::<9>::from_raw(raw).to_radians(mode).raw();
+    assert!(scaled(raw, rad, false));
+}
+
+/// Degrees and radians of every 8-bit raw value, in every mode, through
+/// the kernel of each width: each result is a rounding per the mode of the
+/// product by a factor enclosed to ten digits.
+#[kani::proof]
+fn angle_small() {
+    let raw: i8 = kani::any();
+    let mode = any_mode();
+    let deg = crate::angle::degrees(raw as i32, mode);
+    assert!(angle_within(raw as i64, deg, DEGREES_BOUNDS, mode));
+    let rad = crate::angle::radians(raw as i32, mode);
+    assert!(angle_within(raw as i64, rad as i64, RADIANS_BOUNDS, mode));
+    let deg = crate::angle::degrees_wide(raw as i64, mode);
+    assert!(angle_within(raw as i64, deg as i64, DEGREES_BOUNDS, mode));
+    let rad = crate::angle::radians_wide(raw as i64, mode);
+    assert!(angle_within(raw as i64, rad, RADIANS_BOUNDS, mode));
+}

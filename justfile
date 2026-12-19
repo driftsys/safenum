@@ -230,9 +230,11 @@ insn-count-check:
     fi
     echo "insn-count-check: the counts match the recorded table."
 
-# The numbers of src/consts.rs, computed again: checks/consts/gen.py derives
-# each constant with 250 digits and compares the stored bits and the 37-digit
-# reference of the unit tests with what it finds (needs python3 and mpmath).
+# The numbers of src/consts.rs and src/angle.rs, computed again:
+# checks/consts/gen.py derives each constant with 250 digits and compares the
+# stored bits and the 37-digit reference of the unit tests with what it finds;
+# for the factors of the angle conversions it also checks that they round
+# every product correctly (needs python3 and mpmath).
 consts-check:
     python3 checks/consts/gen.py --check
 

@@ -4,6 +4,7 @@ use crate::log64::{dec_ln, dec_log2, dec_log10};
 use crate::pow64::{dec_pow, dec_powi};
 use crate::{
     Dec32, Fx64, Rounding,
+    angle::{degrees_wide, radians_wide},
     atan64::dec_atan2,
     convert::{
         Divisor, Reciprocal, at, div_nz, div_round, div_round_by, div_round_wide_by,
@@ -1203,6 +1204,63 @@ impl<const D: u32> Dec64<D> {
             Some(raw) => Self(raw),
             None => Self(0),
         }
+    }
+
+    /// `self`, an angle in radians, in degrees: `self * 180 / pi`, rounded
+    /// once per `mode`. `None` if the result does not fit: it is about 57.3
+    /// times `self`.
+    ///
+    /// The result is correctly rounded: it is the value that `mode` gives
+    /// for the exact product, for every input. The factor is irrational,
+    /// so no product but that of zero is a value of the format or a tie.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<4>>().unwrap();
+    /// // 180 / pi = 57.29577951...
+    /// assert_eq!(d("1").checked_to_degrees(Rounding::Floor), Some(d("57.2957")));
+    /// assert_eq!(d("1").checked_to_degrees(Rounding::Ceil), Some(d("57.2958")));
+    /// assert_eq!(d("-1").checked_to_degrees(Rounding::Floor), Some(d("-57.2958")));
+    /// assert_eq!(Dec64::<4>::MAX.checked_to_degrees(Rounding::Floor), None);
+    /// assert_eq!(Dec64::<4>::MAX.saturating_to_degrees(Rounding::Floor), Dec64::MAX);
+    /// ```
+    #[inline]
+    pub const fn checked_to_degrees(self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match fit_i64(degrees_wide(self.0, mode)) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// [`checked_to_degrees`](Self::checked_to_degrees), clamped to
+    /// `[MIN, MAX]` when the result does not fit.
+    #[inline]
+    pub const fn saturating_to_degrees(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(sat_i64(degrees_wide(self.0, mode)))
+    }
+
+    /// `self`, an angle in degrees, in radians: `self * pi / 180`, rounded
+    /// once per `mode`. It never fails: the result is smaller than `self`
+    /// in magnitude.
+    ///
+    /// The result is correctly rounded, as that of
+    /// [`checked_to_degrees`](Self::checked_to_degrees).
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<4>>().unwrap();
+    /// // pi = 3.14159265...
+    /// assert_eq!(d("180").to_radians(Rounding::Floor), d("3.1415"));
+    /// assert_eq!(d("180").to_radians(Rounding::Ceil), d("3.1416"));
+    /// assert_eq!(d("-180").to_radians(Rounding::Trunc), d("-3.1415"));
+    /// assert_eq!(d("0").to_radians(Rounding::Ceil), d("0"));
+    /// ```
+    #[inline]
+    pub const fn to_radians(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(radians_wide(self.0, mode))
     }
 }
 
