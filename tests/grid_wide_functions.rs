@@ -25,8 +25,9 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, log_ref};
 use faithful::{
-    angle_ref, check_atan2_wide, check_exp_wide, check_faithful_wide, check_trig_wide,
-    exp_ref_wide, exp_window_wide, log_eta_wide, pow_spec_wide, powi_spec_wide,
+    angle_ref, check_atan2_wide, check_exp_wide, check_faithful_wide, check_trig_turns_wide,
+    check_trig_wide, exp_ref_wide, exp_window_wide, log_eta_wide, pow_spec_wide, powi_spec_wide,
+    turns_exact,
 };
 use safenum::{Dec64, Fx64, Rounding};
 use shared::*;
@@ -440,6 +441,140 @@ fn grid_trig64() {
     );
     each!(
         dec64_trig_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+        ]
+    );
+}
+
+/// Angles in turns in a format of scale `den`: the smallest values, the
+/// values beside each sixteenth and each twelfth of a turn up to two
+/// turns, the same many turns away, the ends of the range, and a few
+/// random ones.
+fn turn_args64(den: u64, seed: u64) -> Vec<i64> {
+    let d = den as i128;
+    let far = (i64::MAX as i128 / d - 3).max(0) * d;
+    let mut v: Vec<i128> = vec![0, 1, 2, 3, 100, i64::MAX as i128];
+    for part in [12, 16] {
+        for k in 0..=2 * part {
+            let q = k * d / part;
+            v.extend([q - 1, q, q + 1, far + q - 1, far + q, far + q + 1]);
+        }
+    }
+    let mut r = Rng(seed | 1);
+    for _ in 0..12 {
+        v.push((r.i64() as i128).abs());
+    }
+    let neg: Vec<i128> = v.iter().map(|x| -x).collect();
+    v.extend(neg);
+    v.push(i64::MIN as i128);
+    v.retain(|&x| x >= i64::MIN as i128 && x <= i64::MAX as i128);
+    v.sort_unstable();
+    v.dedup();
+    v.into_iter().map(|x| x as i64).collect()
+}
+
+/// One angle in turns, in every mode: the contract, the pair against the
+/// two calls, and the six results against each other (equal where the
+/// result is exact).
+fn turns_chk64(
+    what: &str,
+    raw: i64,
+    den: u64,
+    single: impl Fn(bool, Rounding) -> i64,
+    pair: impl Fn(Rounding) -> (i64, i64),
+) {
+    for m in MODES {
+        for cosine in [false, true] {
+            if let Err(e) = check_trig_turns_wide(single(cosine, m), raw, den, cosine, m) {
+                panic!("{what} {raw} cosine {cosine} {m:?}: {e}");
+            }
+        }
+        assert_eq!(
+            pair(m),
+            (single(false, m), single(true, m)),
+            "{what} {raw} {m:?}"
+        );
+    }
+    for cosine in [false, true] {
+        // The mode check takes a zero for an exact result.
+        let exact = turns_exact(raw, den, cosine).is_some();
+        trig_modes_chk64(
+            &format!("{what} {raw} cosine {cosine}"),
+            !exact as i64,
+            |m| single(cosine, m),
+        );
+    }
+}
+
+fn fx64_turns_chk<const F: u32>() {
+    let den = 1u64 << F;
+    for raw in turn_args64(den, F as u64 * 1931 + 17) {
+        let x = Fx64::<F>::from_raw(raw);
+        turns_chk64(
+            &format!("Fx64<{F}> turns"),
+            raw,
+            den,
+            |cosine, m| {
+                if cosine {
+                    x.cos_turns(m)
+                } else {
+                    x.sin_turns(m)
+                }
+                .raw()
+            },
+            |m| {
+                let (s, c) = x.sin_cos_turns(m);
+                (s.raw(), c.raw())
+            },
+        );
+        for m in MODES {
+            assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)), "Fx64<{F}> {raw} {m:?}");
+        }
+    }
+}
+
+fn dec64_turns_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    for raw in turn_args64(den, D as u64 * 3517 + 19) {
+        let x = Dec64::<D>::from_raw(raw);
+        turns_chk64(
+            &format!("Dec64<{D}> turns"),
+            raw,
+            den,
+            |cosine, m| {
+                if cosine {
+                    x.cos_turns(m)
+                } else {
+                    x.sin_turns(m)
+                }
+                .raw()
+            },
+            |m| {
+                let (s, c) = x.sin_cos_turns(m);
+                (s.raw(), c.raw())
+            },
+        );
+        for m in MODES {
+            assert_eq!(x.sin_cos(m), (x.sin(m), x.cos(m)), "Dec64<{D}> {raw} {m:?}");
+        }
+    }
+}
+
+/// The sine and cosine of an angle in turns, and the pairs, in every
+/// format and every mode, against their contract.
+#[test]
+fn grid_turns64() {
+    each!(
+        fx64_turns_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+            46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62
+        ]
+    );
+    each!(
+        dec64_turns_chk,
         [
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
         ]

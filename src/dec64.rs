@@ -14,7 +14,7 @@ use crate::{
         fit_i64, interp_product, interp_round_run, interp_round_wide, round_magnitude_wide,
         sat_i64, sqrt_round_wide,
     },
-    trig64::dec_sin_cos,
+    trig64::{dec_sin_cos, dec_sin_cos_pair, dec_sin_cos_turns, dec_sin_cos_turns_pair},
 };
 
 /// Exact decimal on 64 bits: `value = raw * 10^-D`, stored in an `i64`.
@@ -1151,6 +1151,89 @@ impl<const D: u32> Dec64<D> {
     pub const fn cos(self, mode: Rounding) -> Self {
         let () = Self::SCALE_OK;
         Self(dec_sin_cos(self.0, D, true, mode))
+    }
+
+    /// The sine and the cosine of `self`, an angle in radians, from one
+    /// reduction of the argument: the values of [`sin`](Self::sin) and
+    /// [`cos`](Self::cos), in that order, for less than the cost of the
+    /// two calls.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let x: Dec64<6> = "1".parse().unwrap();
+    /// let (sin, cos) = x.sin_cos(Rounding::Floor);
+    /// assert_eq!((sin, cos), (x.sin(Rounding::Floor), x.cos(Rounding::Floor)));
+    /// assert_eq!((sin.to_string(), cos.to_string()), ("0.841470".to_string(), "0.540302".to_string()));
+    /// ```
+    pub const fn sin_cos(self, mode: Rounding) -> (Self, Self) {
+        let () = Self::SCALE_OK;
+        let (sin, cos) = dec_sin_cos_pair(self.0, D, mode);
+        (Self(sin), Self(cos))
+    }
+
+    /// The sine of `self`, an angle in turns: `sin(2 pi self)`. Never
+    /// `None`: the result is within one in magnitude.
+    ///
+    /// The angle is reduced exactly, with no constant: a whole number of
+    /// turns changes nothing, and a whole number of quarter turns gives 0,
+    /// 1 or -1 exactly, in every mode. Every other result is faithful,
+    /// with the bound of [`sin`](Self::sin), and has no representable
+    /// value.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<6>>().unwrap();
+    /// // An eighth of a turn: sin(pi / 4) = 0.70710678...
+    /// assert_eq!(d("0.125").sin_turns(Rounding::Floor), d("0.707106"));
+    /// assert_eq!(d("0.125").sin_turns(Rounding::Ceil), d("0.707107"));
+    /// // The quarter turns are exact, in every mode.
+    /// assert_eq!(d("0.25").sin_turns(Rounding::Floor), d("1"));
+    /// assert_eq!(d("0.5").sin_turns(Rounding::Ceil), d("0"));
+    /// assert_eq!(d("-0.25").sin_turns(Rounding::Ceil), d("-1"));
+    /// // A whole turn changes nothing.
+    /// assert_eq!(d("7.125").sin_turns(Rounding::Floor), d("0.125").sin_turns(Rounding::Floor));
+    /// ```
+    pub const fn sin_turns(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos_turns(self.0, D, false, mode))
+    }
+
+    /// The cosine of `self`, an angle in turns: `cos(2 pi self)`. Never
+    /// `None`: the result is within one in magnitude.
+    ///
+    /// Exact where [`sin_turns`](Self::sin_turns) is, and faithful
+    /// elsewhere, with the same bound.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<6>>().unwrap();
+    /// // A sixth of a turn: cos(pi / 3) = 0.5, but 1/6 is not a decimal.
+    /// assert_eq!(d("0.166667").cos_turns(Rounding::Floor), d("0.499998"));
+    /// // The quarter turns are exact, in every mode.
+    /// assert_eq!(d("0").cos_turns(Rounding::Floor), d("1"));
+    /// assert_eq!(d("0.25").cos_turns(Rounding::Ceil), d("0"));
+    /// assert_eq!(d("0.5").cos_turns(Rounding::Floor), d("-1"));
+    /// ```
+    pub const fn cos_turns(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        Self(dec_sin_cos_turns(self.0, D, true, mode))
+    }
+
+    /// The sine and the cosine of `self`, an angle in turns, from one
+    /// reduction: the values of [`sin_turns`](Self::sin_turns) and
+    /// [`cos_turns`](Self::cos_turns), in that order.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let x: Dec64<6> = "0.125".parse().unwrap();
+    /// let (sin, cos) = x.sin_cos_turns(Rounding::Ceil);
+    /// assert_eq!((sin, cos), (x.sin_turns(Rounding::Ceil), x.cos_turns(Rounding::Ceil)));
+    /// assert_eq!(sin.to_string(), "0.707107");
+    /// ```
+    pub const fn sin_cos_turns(self, mode: Rounding) -> (Self, Self) {
+        let () = Self::SCALE_OK;
+        let (sin, cos) = dec_sin_cos_turns_pair(self.0, D, mode);
+        (Self(sin), Self(cos))
     }
 
     /// The angle of the point `(x, self)`, in radians: `atan2(self, x)`, in

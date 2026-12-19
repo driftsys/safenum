@@ -182,7 +182,7 @@ impl U128 {
         self.hi < rhs.hi || (self.hi == rhs.hi && self.lo < rhs.lo)
     }
 
-    const fn is_zero(self) -> bool {
+    pub(crate) const fn is_zero(self) -> bool {
         self.hi == 0 && self.lo == 0
     }
 
