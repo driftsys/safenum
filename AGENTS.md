@@ -90,7 +90,7 @@ just insn-count-check  # the same, compared with checks/insn-count/counts.txt (r
 just consts-check  # the numbers of src/consts.rs against checks/consts/gen.py (needs python3 and mpmath; run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just kani-shard 0 4  # one part of them, as CI runs them side by side (needs jq)
-just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants)
+just mutants    # mutation testing: no mutant of src/ may survive (needs cargo-mutants); two passes, see checks/mutants/run.sh
 just mutants-diff  # the same, for the lines changed since main (what CI runs on a PR)
 just book       # build the book into target/book (needs mdbook)
 just verify     # commit-message lint + full gate — run before opening a PR
