@@ -21,7 +21,7 @@ use crate::int128::{
     Sum, div_round_wide, fit_i64, interp_round_run, isqrt_normalized, isqrt_rem_half,
     isqrt_rem_wide, isqrt_rem_word, round_magnitude_wide, sat_i64, shr_round_wide,
 };
-use crate::log::{log_round, log2_int};
+use crate::log::{log_round, log2_int, log2_short};
 use crate::log64;
 use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
@@ -2099,10 +2099,25 @@ fn log_kernel_total() {
     assert!(log2_int(a) < 31 << 59);
 }
 
+/// The short kernel of the logarithms never panics, for every positive raw
+/// value: no overflow or underflow in the reduction or in the polynomial,
+/// no index out of the tables. Its result is below 31, in units of 2^-38.
+/// (Its value is established by the tests.)
+#[kani::proof]
+#[kani::unwind(7)]
+#[kani::solver(kissat)]
+fn log_short_kernel_total() {
+    let a: u32 = kani::any();
+    kani::assume(a >= 1 && a <= i32::MAX as u32);
+    assert!(log2_short(a) < 31 << 38);
+}
+
 /// The scaling and the rounding of the logarithms never panic, for every
 /// kernel result below 31, every offset below 31, every normalised
-/// constant, every shift the formats use (33 to 65) and every mode. With
-/// `log_kernel_total` this covers the six functions in every format.
+/// constant, every shift the formats use (33 to 65, and 12 to 44 with the
+/// short kernel, whose units are 21 bits coarser) and every mode. With
+/// `log_kernel_total` and `log_short_kernel_total` this covers the six
+/// functions in every format.
 #[kani::proof]
 fn log_round_total() {
     let log: u64 = kani::any();
@@ -2111,7 +2126,7 @@ fn log_round_total() {
     let shift: u32 = kani::any();
     kani::assume(log < 31 << 59 && off < 31 << 59);
     kani::assume(mant >= 1 << 63);
-    kani::assume(shift >= 33 && shift <= 65);
+    kani::assume(shift >= 12 && shift <= 65);
     let _ = log_round(log, off, mant, shift, any_mode());
 }
 

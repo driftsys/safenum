@@ -13,8 +13,9 @@ fx32_recip                  6      100      121
 fx32_hypot                 64      330      448
 fx32_exp                   18      283      417
 fx32_exp2                 274      284      302
-fx32_ln                   210      511      572
-fx32_log2                  38      480      566
+fx32_ln                   221      301      322
+fx32_log2                  40      269      316
+fx32_ln_fine              214      516      576
 fx32_powi                  26      480     1494
 fx32_powi_large            31      357     1696
 fx32_pow                  195      928     1391
@@ -48,7 +49,8 @@ dec32_to_fx                51       68       71
 dec32_sqrt                162      299      370
 dec32_recip                 5       15       25
 dec32_exp                  22      268      422
-dec32_ln                  220      521      582
+dec32_ln                  230      310      331
+dec32_ln_fine             228      524      584
 dec32_powi                 44      589     1653
 dec32_powi_large           49      378     1599
 dec32_pow                 415     1074     1604

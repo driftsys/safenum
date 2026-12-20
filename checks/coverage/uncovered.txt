@@ -29,7 +29,7 @@ src/fx64.rs | return None; | 3
 src/int128.rs | None => 0, | 1
 src/int128.rs | None => return y0, | 1
 src/int128.rs | return 0; | 1
-src/log.rs | return 0; | 2
+src/log.rs | return 0; | 5
 src/log.rs | return None; | 1
 src/log64.rs | return ZERO; | 4
 src/pow.rs | None => None, | 2

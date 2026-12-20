@@ -638,7 +638,9 @@ impl<const D: u32> Dec32<D> {
     /// the true result, within `(1/2 + 2^-26)` of a step; `Floor` never
     /// returns a value above the true result and `Ceil` never one below,
     /// within `(1 + 2^-25)` of a step; `Trunc` never exceeds it in
-    /// magnitude. `ln 1` is exactly zero.
+    /// magnitude. For `D <= 4`, where a shorter computation is enough, the
+    /// two bounds are `(1/2 + 2^-19)` and `(1 + 2^-18)`. `ln 1` is exactly
+    /// zero.
     ///
     /// ```
     /// use safenum::{Dec32, Rounding};
