@@ -74,7 +74,8 @@ A range with `raw_min > raw_max` accepts nothing.
 
 The same coding with `factor` and `offset` two `Dec64<D>`, for values that leave
 32 bits. The raw integer stays an `i64` and the answer of `decode` is a
-`Signal<Dec64<D>>`.
+`Signal<Dec64<D>>`. `Debug` shows the values in the form of [`Dec64`](wide.md):
+`Valid(Dec64<2>(90.00))`.
 
 | Function                            | Result                                                | Fails                                   |
 | ----------------------------------- | ----------------------------------------------------- | --------------------------------------- |

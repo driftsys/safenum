@@ -43,6 +43,8 @@ fn fx64_chk<const F: u32>() {
             Fx64::<F>::checked_from_int(a).map(Fx64::raw),
             fit64(a as i128 * one)
         );
+        assert_eq!(format!("{x:?}"), format!("Fx64<{F}>(raw {a})"));
+        assert_eq!(format!("{x:#?}"), format!("Fx64<{F}>(\n    raw {a},\n)"));
         for m in MODES {
             assert_eq!(
                 x.round_to_int(m) as i128,
@@ -120,6 +122,8 @@ fn dec64_chk<const D: u32>() {
         );
         let shown = x.to_string();
         assert_eq!(shown.parse(), Ok(x), "{shown}");
+        assert_eq!(format!("{x:?}"), format!("Dec64<{D}>({shown})"));
+        assert_eq!(format!("{x:#?}"), format!("Dec64<{D}>(\n    {shown},\n)"));
         flags_chk(&x, &shown, a < 0, D, (a.unsigned_abs() % 1009) as u32);
         // The text is the integer with a point D digits from the end.
         let digits: String = shown.chars().filter(|c| *c != '.').collect();

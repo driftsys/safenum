@@ -42,7 +42,7 @@ use crate::{
 /// // D = 19 is out of range: 10^19 does not fit an i64.
 /// let _ = safenum::Dec64::<19>::from_raw(1);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Dec64<const D: u32>(pub(crate) i64);
 
 impl<const D: u32> Dec64<D> {

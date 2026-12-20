@@ -40,7 +40,7 @@ use crate::{
 /// // F = 63 is out of range: the value 1 would not fit.
 /// let _ = safenum::Fx64::<63>::from_raw(1);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Fx64<const F: u32>(pub(crate) i64);
 
 impl<const F: u32> Fx64<F> {
@@ -911,7 +911,7 @@ impl<const F: u32> Fx64<F> {
 /// exactly `DIGITS` fractional digits (`-12.34`, `0.05`, `7` for
 /// `DIGITS = 0`); a value that rounds to zero is written without a sign.
 /// Every formatter flag is ignored: width, fill, precision and `+`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FxDisplay64<const DIGITS: u32>(i128);
 
 impl<const DIGITS: u32> FxDisplay64<DIGITS> {

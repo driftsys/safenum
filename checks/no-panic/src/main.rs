@@ -363,6 +363,11 @@ macro_rules! fx64 {
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<18>(m).scaled());
+        // Debug, plain and pretty, into a sink that keeps nothing.
+        let mut sink = Sink;
+        let _ = write!(sink, "{a:?}{a:#?}{a:x?}");
+        let shown = a.display::<18>(m);
+        let _ = write!(sink, "{shown:?}{shown:#?}");
         bb(a.checked_exp(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
@@ -468,8 +473,10 @@ pub extern "C" fn _start() -> ! {
             bb(low_pass.update(b));
             low_pass.reset(a);
             bb(low_pass.value());
+            let _ = write!(Sink, "{low_pass:?}{low_pass:#?}");
         }
         let mut average = safenum::MovingAverage64::<32, 4>::new();
+        let _ = write!(Sink, "{average:?}{average:#?}");
         average.update(a);
         bb(average.value(m));
         bb(average.len());
@@ -481,6 +488,7 @@ pub extern "C" fn _start() -> ! {
             integrator.saturating_update(a);
             bb(integrator.value(m));
             bb(integrator.is_saturated());
+            let _ = write!(Sink, "{integrator:?}{integrator:#?}");
             integrator.reset();
         }
     }
@@ -531,6 +539,22 @@ pub extern "C" fn _start() -> ! {
     if let Some(coding) = Linear::<2>::new(d, d) {
         let _ = write!(sink, "{coding:?}{coding:#?}");
         let def = SignalDef {
+            coding,
+            raw_min: bb(0),
+            raw_max: bb(250),
+            not_available: bb(Some(255)),
+            error: bb(None),
+        };
+        let signal = def.decode(bb(5));
+        let _ = write!(sink, "{def:?}{def:#?}{signal:?}{signal:#?}");
+    }
+    let d = Dec64::<4>::from_raw(bb(1));
+    let _ = write!(sink, "{d:?}{d:#?}");
+    let d0 = Dec64::<0>::from_raw(bb(1));
+    let _ = write!(sink, "{d0:?}{d0:#?}");
+    if let Some(coding) = safenum::Linear64::<4>::new(d, d) {
+        let _ = write!(sink, "{coding:?}{coding:#?}");
+        let def = safenum::SignalDef64 {
             coding,
             raw_min: bb(0),
             raw_max: bb(250),
