@@ -184,6 +184,45 @@ rule decides: `NearestTiesEven` returns 0 where the nearest value is 1. The
 directed modes are right there. No search over the pairs of a format was made,
 and no other case is known.
 
+## The angle in turns
+
+`checked_atan2_turns` and `atan_turns` are those of
+[the 32-bit types](atan.md#the-angle-in-turns): the angle divided by \\( 2 \pi
+\\), in \\( (-\tfrac{1}{2}, \tfrac{1}{2}] \\), `None` at the origin only.
+
+```rust
+use safenum::{Dec64, Rounding};
+
+let d = |s: &str| s.parse::<Dec64<12>>().unwrap();
+assert_eq!(d("1").checked_atan2_turns(d("-1"), Rounding::Floor), Some(d("0.375")));
+// The point (4, 3) is at 0.102416382349566... turn.
+assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Floor), Some(d("0.102416382349")));
+assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Ceil), Some(d("0.102416382350")));
+assert_eq!(d("1").atan_turns(Rounding::Ceil), d("0.125"));
+```
+
+- **The eight directions.** On an axis or a diagonal the result is the whole
+  number of eighths of a turn times the scale, rounded once per `mode` on 128
+  bits: correctly rounded, ties included.
+- **Elsewhere** the result is irrational. The kernel gives the angle in units of
+  \\( 2^{-126} \\) radian, within 9 units. It is multiplied by \\( 1 / (2 \pi)
+  \\) on 128 bits, rounded down: the angle in units of \\( 2^{-126} \\) turn is
+  within \\( 9 / (2 \pi) + 2 < 4 \\) units. The allowance of the angle in
+  radians covers it, so the result is faithful with the \\( \eta \\) above.
+- The cap of the first octant, where the angle is below its tangent, is one of
+  radians and is not applied.
+- **The octant bounds the interval.** A point off the eight directions is
+  strictly inside its octant, and the two ends of an octant are whole eighths of
+  a turn, which are exact: \( S k / 8 \) and \( S (k + 1) / 8 \). The interval
+  is cut at them. Without the cut, a point beside an axis or a diagonal with
+  coordinates near \( 2^{63} \) is closer to the end than the allowance, and a
+  directed mode in a coarse format could return the step after it: a whole turn
+  for the point \( (-2^{63}, 1) \) of `Fx64<1>`, where the answer is half a
+  turn. With the cut no result is beyond half a turn, nor beyond the step that
+  holds an end of its octant.
+- **Cost.** One product of 128 bits by 128 bits more than `checked_atan2`, and
+  no division for the cap: the count is about the same.
+
 ## Measured worst case
 
 Against a reference computed with 256 fractional bits:
@@ -224,3 +263,10 @@ one: 2168 bytes with \\( \pi / 2 \\).
   origin, in small formats and in the finest.
 - Kani harnesses `atan64_fixed_cases`, `atan64_first_octant_total` and
   `atan64_interval_small`: see [Proofs and their limits](../guide/proofs.md).
+- In turns. Unit tests in `src/atan64.rs`: `inverse_of_a_turn`,
+  `turns_of_the_origin`, `turns_on_the_eight_directions_round_once` (one column
+  per mode, ties included) and `turns_round_once_in_every_mode`. Oracle tests
+  `atan_turns64_*`: the contract against the reference divided by \\( 2 \pi \\),
+  the eight directions, the symmetry and the common factor. Grid test
+  `grid_atan_turns64`: every `F` and every `D`, every mode. Kani harnesses
+  `atan64_turns_fixed_cases` and `atan64_turns_interval_small`.

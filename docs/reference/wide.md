@@ -76,15 +76,16 @@ integer so that `checked_mul_int` applies it exactly.
 
 On both types, with `S` the scale of the format and angles in radians:
 
-| Function                                                    | Result                                                                                                                                | Fails                                                                               |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `sin(mode)`, `cos(mode)`                                    | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                                               | never                                                                               |
-| `sin_cos(mode)`                                             | the pair `(sin, cos)` from one reduction of the angle                                                                                 | never                                                                               |
-| `sin_turns(mode)`, `cos_turns(mode)`, `sin_cos_turns(mode)` | `sin(2 pi x) * S` and `cos(2 pi x) * S` for an angle in turns, and their pair: faithful, and exact at a whole number of quarter turns | never                                                                               |
-| `checked_atan2(x, mode)`                                    | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step)                        | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians)      |
-| `atan(mode)`                                                | the angle of the point `(1, x)`, faithful, same bound                                                                                 | never                                                                               |
-| `checked_to_degrees(mode)`, `saturating_to_degrees(mode)`   | `round(raw * 180 / pi, mode)`: radians to degrees, correctly rounded                                                                  | `None`, or the bound, if it does not fit (the result is about 57.3 times the input) |
-| `to_radians(mode)`                                          | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                  | never                                                                               |
+| Function                                                    | Result                                                                                                                                         | Fails                                                                               |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `sin(mode)`, `cos(mode)`                                    | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                                                        | never                                                                               |
+| `sin_cos(mode)`                                             | the pair `(sin, cos)` from one reduction of the angle                                                                                          | never                                                                               |
+| `sin_turns(mode)`, `cos_turns(mode)`, `sin_cos_turns(mode)` | `sin(2 pi x) * S` and `cos(2 pi x) * S` for an angle in turns, and their pair: faithful, and exact at a whole number of quarter turns          | never                                                                               |
+| `checked_atan2(x, mode)`                                    | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step)                                 | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians)      |
+| `atan(mode)`                                                | the angle of the point `(1, x)`, faithful, same bound                                                                                          | never                                                                               |
+| `checked_atan2_turns(x, mode)`, `atan_turns(mode)`          | the same angles in turns, in `(-1/2, 1/2]`: faithful with the same bound, and the eighths of a turn rounded once on the axes and the diagonals | `None` at the origin only; `atan_turns` never                                       |
+| `checked_to_degrees(mode)`, `saturating_to_degrees(mode)`   | `round(raw * 180 / pi, mode)`: radians to degrees, correctly rounded                                                                           | `None`, or the bound, if it does not fit (the result is about 57.3 times the input) |
+| `to_radians(mode)`                                          | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                           | never                                                                               |
 
 - **The sine and the cosine** are faithful, as on 32 bits: a nearest mode is
   within `1/2 + 2^-45` of a step of the true value; `Floor` is never above it
@@ -109,6 +110,12 @@ On both types, with `S` the scale of the format and angles in radians:
   quadrant only, and `atan` is never above its argument in magnitude.
   [The 64-bit arctangent](../math/wide-atan.md) derives the bound and gives the
   one known case where a nearest mode takes the further neighbour.
+- **`checked_atan2_turns`** and **`atan_turns`** give the angle in turns, in
+  `(-1/2, 1/2]`: only the origin gives `None`. On an axis or a diagonal the
+  result is the whole number of eighths of a turn, rounded once, ties included;
+  elsewhere it is faithful with the bound of the arctangent, and never beyond
+  the eighth of a turn that ends the octant of the point. See
+  [the angle in turns](../math/wide-atan.md#the-angle-in-turns).
 
 - **The degrees and the radians** are correctly rounded, as on 32 bits: the
   exact product of the raw integer by `180 / pi` or `pi / 180`, rounded once.
@@ -348,6 +355,11 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   bound, the rounding table with one column per mode); oracle tests `atan64_*`
   and `trig64_narrow_*`; grid test `grid_atan64`; exhaustive test
   `atan2_64_small_arguments`.
+- `checked_atan2_turns`, `atan_turns`: harnesses `atan_turns_eighths_total`,
+  `atan64_turns_fixed_cases`, `atan64_turns_interval_small`; unit tests of
+  `src/atan64.rs` (`inverse_of_a_turn`, `turns_of_the_origin`,
+  `turns_on_the_eight_directions_round_once`, `turns_round_once_in_every_mode`);
+  oracle tests `atan_turns64_*`; grid test `grid_atan_turns64`.
 - Limit: the value of a product, a quotient or a conversion on full 64-bit
   operands is not proved, nor the absence of panic of the quotients, of the
   decimal product and of the conversions on such operands: a symbolic 128-bit

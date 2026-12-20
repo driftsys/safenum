@@ -25,8 +25,8 @@ mod wide;
 use Rounding::*;
 use big::{Base, Big, exp_ref, log_ref};
 use faithful::{
-    angle_ref, check_atan2, check_faithful, check_faithful_signed, check_trig, check_trig_turns,
-    exp_window, log_eta, pow_spec, powi_spec, turns_exact,
+    angle_ref, check_atan2, check_atan2_turns, check_faithful, check_faithful_signed, check_trig,
+    check_trig_turns, exp_window, log_eta, pow_spec, powi_spec, turn_eighths, turns_exact,
 };
 use safenum::{Dec32, Fx32, Rounding};
 use shared::*;
@@ -1056,4 +1056,104 @@ fn grid_angle() {
         ]
     );
     each!(dec_angle_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+fn fx_atan_turns_chk<const F: u32>() {
+    let den = 1u64 << F;
+    let coords = atan_coords(den, F as u64 * 2903 + 23);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Fx32::<F>::from_raw(y)
+                    .checked_atan2_turns(Fx32::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_turns(call(m), y, x, den, m) {
+                    panic!("Fx32<{F}> atan2_turns({y}, {x}) {m:?}: {e}");
+                }
+            }
+            // The directed modes bracket the others: one step apart, two
+            // within the allowance of a value, none or one on the eight
+            // directions.
+            if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+                let exact = turn_eighths(y as i64, x as i64).is_some();
+                assert!(
+                    if exact {
+                        hi - lo <= 1
+                    } else {
+                        hi - lo == 1 || hi - lo == 2
+                    },
+                    "Fx32<{F}> atan2_turns({y}, {x}): floor {lo}, ceil {hi}"
+                );
+                for m in NEAREST.into_iter().chain([Trunc]) {
+                    assert!(call(m).is_some_and(|n| lo <= n && n <= hi), "{y} {x} {m:?}");
+                }
+            }
+        }
+        for m in MODES {
+            assert_eq!(
+                Some(Fx32::<F>::from_raw(y).atan_turns(m)),
+                Fx32::<F>::from_raw(y).checked_atan2_turns(Fx32::ONE, m),
+                "Fx32<{F}> atan_turns({y}) {m:?}"
+            );
+        }
+    }
+}
+
+fn dec_atan_turns_chk<const D: u32>() {
+    let den = 10u64.pow(D);
+    let coords = atan_coords(den, D as u64 * 4133 + 29);
+    for &y in &coords {
+        for &x in &coords {
+            let call = |m| {
+                Dec32::<D>::from_raw(y)
+                    .checked_atan2_turns(Dec32::from_raw(x), m)
+                    .map(|v| v.raw())
+            };
+            for m in MODES {
+                if let Err(e) = check_atan2_turns(call(m), y, x, den, m) {
+                    panic!("Dec32<{D}> atan2_turns({y}, {x}) {m:?}: {e}");
+                }
+            }
+            // The directed modes bracket the others: one step apart, two
+            // within the allowance of a value, none or one on the eight
+            // directions.
+            if let (Some(lo), Some(hi)) = (call(Floor), call(Ceil)) {
+                let exact = turn_eighths(y as i64, x as i64).is_some();
+                assert!(
+                    if exact {
+                        hi - lo <= 1
+                    } else {
+                        hi - lo == 1 || hi - lo == 2
+                    },
+                    "Dec32<{D}> atan2_turns({y}, {x}): floor {lo}, ceil {hi}"
+                );
+                for m in NEAREST.into_iter().chain([Trunc]) {
+                    assert!(call(m).is_some_and(|n| lo <= n && n <= hi), "{y} {x} {m:?}");
+                }
+            }
+        }
+        for m in MODES {
+            assert_eq!(
+                Some(Dec32::<D>::from_raw(y).atan_turns(m)),
+                Dec32::<D>::from_raw(y).checked_atan2_turns(Dec32::ONE, m),
+                "Dec32<{D}> atan_turns({y}) {m:?}"
+            );
+        }
+    }
+}
+
+/// The arctangent in turns in every format and every mode, against its
+/// contract; and the six results of one call against each other.
+#[test]
+fn grid_atan_turns() {
+    each!(
+        fx_atan_turns_chk,
+        [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            24, 25, 26, 27, 28, 29, 30
+        ]
+    );
+    each!(dec_atan_turns_chk, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }

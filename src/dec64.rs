@@ -5,7 +5,7 @@ use crate::pow64::{dec_pow, dec_powi};
 use crate::{
     Dec32, Fx64, Rounding,
     angle::{degrees_wide, radians_wide},
-    atan64::dec_atan2,
+    atan64::{dec_atan2, dec_atan2_turns},
     convert::{
         Divisor, Reciprocal, at, div_nz, div_round, div_round_by, div_round_wide_by,
         div_round_wide_run, midpoint_i64,
@@ -1284,6 +1284,61 @@ impl<const D: u32> Dec64<D> {
     pub const fn atan(self, mode: Rounding) -> Self {
         let () = Self::SCALE_OK;
         match dec_atan2(self.0, Self::SCALE, D, mode) {
+            Some(raw) => Self(raw),
+            None => Self(0),
+        }
+    }
+
+    /// The angle of the point `(x, self)`, in turns: `atan2(self, x) / (2
+    /// pi)`, in `(-1/2, 1/2]`. `None` for `self = x = 0`, which has no
+    /// angle; every other result fits.
+    ///
+    /// On an axis or a diagonal the angle is a whole number of eighths of
+    /// a turn and the result is that value rounded once per `mode`: exact
+    /// wherever the format holds it. Every other result is faithful, with
+    /// the bound of [`checked_atan2`](Self::checked_atan2), and has no
+    /// representable value.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<4>>().unwrap();
+    /// // The eight directions are exact: (1, 1) is an eighth of a turn.
+    /// assert_eq!(d("1").checked_atan2_turns(d("1"), Rounding::Floor), Some(d("0.125")));
+    /// assert_eq!(d("2").checked_atan2_turns(d("0"), Rounding::Ceil), Some(d("0.25")));
+    /// assert_eq!(d("0").checked_atan2_turns(d("-5"), Rounding::Floor), Some(d("0.5")));
+    /// assert_eq!(d("-1").checked_atan2_turns(d("-1"), Rounding::Floor), Some(d("-0.375")));
+    /// // The point (4, 3) is at 0.10241638... turn.
+    /// assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Floor), Some(d("0.1024")));
+    /// assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Ceil), Some(d("0.1025")));
+    /// assert_eq!(d("0").checked_atan2_turns(d("0"), Rounding::Floor), None);
+    /// ```
+    pub const fn checked_atan2_turns(self, x: Self, mode: Rounding) -> Option<Self> {
+        let () = Self::SCALE_OK;
+        match dec_atan2_turns(self.0, x.0, D, mode) {
+            Some(raw) => Some(Self(raw)),
+            None => None,
+        }
+    }
+
+    /// The arctangent of `self`, in turns, in `(-1/4, 1/4)`: `atan(self) /
+    /// (2 pi)`. Never `None`.
+    ///
+    /// `atan_turns(0)` is zero and `atan_turns(1)` an eighth of a turn,
+    /// rounded once; every other result is faithful, with the bound of
+    /// [`checked_atan2`](Self::checked_atan2).
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// let d = |s: &str| s.parse::<Dec64<4>>().unwrap();
+    /// assert_eq!(d("1").atan_turns(Rounding::Floor), d("0.125"));
+    /// // atan(2) is 0.17620819... turn.
+    /// assert_eq!(d("2").atan_turns(Rounding::Floor), d("0.1762"));
+    /// assert_eq!(d("-2").atan_turns(Rounding::Floor), d("-0.1763"));
+    /// assert_eq!(d("0").atan_turns(Rounding::Ceil), d("0"));
+    /// ```
+    pub const fn atan_turns(self, mode: Rounding) -> Self {
+        let () = Self::SCALE_OK;
+        match dec_atan2_turns(self.0, Self::SCALE, D, mode) {
             Some(raw) => Self(raw),
             None => Self(0),
         }

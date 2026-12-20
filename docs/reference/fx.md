@@ -55,6 +55,8 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `sin_cos_turns(mode)`                               | the pair `(sin_turns, cos_turns)` from one reduction                                                                                                             | never                                                                                                              |
 | `checked_atan2(x, mode)`                            | the angle of the point `(x, self)` in radians, in `(-pi, pi]`, times `2^F`, faithful; zero exactly on the positive `x` axis                                      | `None` for `x = self = 0`, and if the result does not fit (only in `Fx32<30>`)                                     |
 | `atan(mode)`                                        | `atan(x) * 2^F`, faithful; `atan(0) = 0` exactly; never above its argument in magnitude                                                                          | never: the result always fits                                                                                      |
+| `checked_atan2_turns(x, mode)`                      | the angle of the point `(x, self)` in turns, in `(-1/2, 1/2]`, times `2^F`: faithful, and the eighths of a turn rounded once on the axes and the diagonals       | `None` for `self = x = 0` only                                                                                     |
+| `atan_turns(mode)`                                  | `atan(x) / (2 pi) * 2^F`, in `(-1/4, 1/4)`, faithful; `atan_turns(0) = 0`                                                                                        | never                                                                                                              |
 | `checked_to_degrees(mode)`                          | `fit(round(raw * 180 / pi, mode))`: radians to degrees, correctly rounded                                                                                        | `None` if it does not fit in `i32` (the result is about 57.3 times the input)                                      |
 | `saturating_to_degrees(mode)`                       | the same with `sat`                                                                                                                                              | never                                                                                                              |
 | `to_radians(mode)`                                  | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                                             | never: the result is smaller than the input                                                                        |
@@ -260,6 +262,13 @@ integer so that `checked_mul_int` applies it exactly.
   above that of `self`. The arctangent of a few raw steps `k` is correctly
   rounded: `k`, or `k - 1` in the modes that round toward zero. Derivation in
   [The arctangent](../math/atan.md).
+- **`checked_atan2_turns`** and **`atan_turns`** give the same angles in turns:
+  one is a full turn, and the result lies in `(-1/2, 1/2]`, so it always fits
+  and only the origin gives `None`. On an axis or a diagonal the angle is a
+  whole number of eighths of a turn and the result is that value rounded once
+  per mode, correctly, ties included. Every other result is faithful, with the
+  bound of `checked_atan2`, and is not representable. See
+  [The angle in turns](../math/atan.md#the-angle-in-turns).
 - **`checked_to_degrees`** and **`to_radians`** multiply the raw integer by
   `180 / pi` and by `pi / 180`; the scale plays no part. The result is correctly
   rounded for every input: the exact product rounded once per the mode. The
@@ -380,6 +389,12 @@ integer so that `checked_mul_int` applies it exactly.
   `atan2_known_values`, `atan2_modes_beside_a_boundary` and those of
   `src/atan.rs`; oracle tests `atan_*`; grid test `grid_atan`; exhaustive test
   `atan2_small_arguments`.
+- `checked_atan2_turns`, `atan_turns`: harnesses `atan_turns_eighths_total`,
+  `atan_turns_fixed_cases`, `atan_turns_small`; unit tests of `src/atan.rs`
+  (`inverse_of_a_turn`, `eighths_of_the_eight_directions`,
+  `turns_of_the_origin`, `turns_on_the_eight_directions_round_once`,
+  `turns_round_once_in_every_mode`); oracle tests `atan_turns_*`; grid test
+  `grid_atan_turns`.
 - `checked_to_degrees`, `saturating_to_degrees`, `to_radians`: harnesses
   `angle_total`, `angle_small`; unit tests of `src/angle.rs` (the factors
   recomputed by the reference, the rounding table with one column per mode, the

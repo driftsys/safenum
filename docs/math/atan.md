@@ -215,6 +215,59 @@ exact quotient and the table adds nothing. When that quotient is a whole number
 of steps, the true result is just below it: `Ceil` returns it, and `Floor` one
 step less, as it must.
 
+## The angle in turns
+
+`y.checked_atan2_turns(x, mode)` is the same angle counted in turns, \\( \theta
+/ (2 \pi) \\), in \\( (-\tfrac{1}{2}, \tfrac{1}{2}] \\); `atan_turns` is the
+angle of the point \\( (1, x) \\), in \\( (-\tfrac{1}{4}, \tfrac{1}{4}) \\). The
+result feeds `sin_turns` and `cos_turns`, or a phase counter, without a constant
+derived from \\( \pi \\).
+
+```rust
+use safenum::{Dec32, Rounding};
+
+let d = |s: &str| s.parse::<Dec32<4>>().unwrap();
+// The eight directions are exact.
+assert_eq!(d("1").checked_atan2_turns(d("1"), Rounding::Floor), Some(d("0.125")));
+assert_eq!(d("0").checked_atan2_turns(d("-2"), Rounding::Ceil), Some(d("0.5")));
+assert_eq!(d("-3").checked_atan2_turns(d("0"), Rounding::Ceil), Some(d("-0.25")));
+// The point (4, 3) is at 0.10241638... turn.
+assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Floor), Some(d("0.1024")));
+assert_eq!(d("3").checked_atan2_turns(d("4"), Rounding::Ceil), Some(d("0.1025")));
+assert_eq!(d("0").checked_atan2_turns(d("0"), Rounding::Floor), None);
+```
+
+**The range.** The result is at most half the scale in magnitude, which every
+format holds once rounded: `None` is returned for the origin only.
+
+**The eight directions.** On an axis or a diagonal the angle is a whole number
+\\( k \\) of eighths of a turn, \\( -3 \le k \le 4 \\), and the result is \\( k
+S / 8 \\) rounded once per `mode`: it is correctly rounded, ties included, and
+exact wherever the format holds it (three fraction bits, three decimals). The
+rounding is that of a signed value: `Floor` goes down for a negative angle.
+
+**Everywhere else the result is irrational.** If \\( \theta / (2 \pi) \\) is
+rational and \\( \tan \theta \\) is rational, then \\( \tan \theta \\) is 0 or
+\\( \pm 1 \\) (the tangent of a rational number of turns is an algebraic integer
+divided by a power of two only in these cases; this is the companion of Niven's
+theorem for the tangent). The quotient of two raw values is rational, so off the
+eight directions no result is representable nor halfway between two values, and
+the interval method applies.
+
+**The method and the bound.** The kernel gives the interval of \\( S \theta \\)
+in radians as above. The end that the mode reads (the lower one, the upper one,
+or their middle for a nearest mode) is multiplied by \\( 1 / (2 \pi) \\), stored
+on 128 bits and rounded down; an upper end is then raised by two units, for the
+constant and the two truncations. The interval of the angle in turns is \\( 2
+\pi \\) times narrower than that in radians, plus those two units: the derived
+bound of the angle in radians holds, and so does the stated one. The sign is
+that of the ordinate, and the directed modes are mirrored for a negative angle.
+
+**Cost.** One product of 128 bits by 128 bits, four 64-bit products: the count
+of `checked_atan2` on average, since the eight directions return early, and 140
+instructions more at most, on the target and the inputs of
+[the cost table](../guide/cost.md). The constant is 16 bytes.
+
 ## Measured worst case
 
 Against a reference computed with 256 fractional bits, on the sample of the unit
@@ -274,3 +327,13 @@ Monotonicity is not claimed for these functions.
   magnitude, in eight formats.
 - Kani harnesses `atan2_fixed_cases` and `atan_angle_small`: see
   [Proofs and their limits](../guide/proofs.md).
+- In turns. Unit tests in `src/atan.rs`: `inverse_of_a_turn` recomputes the
+  constant; `eighths_of_the_eight_directions`; `turns_of_the_origin`;
+  `turns_on_the_eight_directions_round_once` (one column per mode, ties
+  included, both signs) and `turns_round_once_in_every_mode` (the four
+  quadrants). Oracle tests `atan_turns_*`: the contract against the reference
+  divided by \\( 2 \pi \\), the eight directions at every magnitude,
+  `atan_turns` against `checked_atan2_turns`, the symmetry and the common
+  factor. Grid test `grid_atan_turns`: every `F` and every `D`, every mode. Kani
+  harnesses `atan_turns_eighths_total`, `atan_turns_fixed_cases` and
+  `atan_turns_small`.
