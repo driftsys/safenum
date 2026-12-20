@@ -103,6 +103,11 @@ Floor }`,
 are those of the internal state, which is exact; their names and their number
 are not part of the interface.
 
+The 64-bit filters have the same form under their own names:
+`LowPass64<32> { state: 72, shift: 3, mode: Floor }`. The 128-bit integers of
+their state are written in decimal whatever the flags: the formatting of `i128`
+in `core` has a panic path on a 32-bit target, so the crate writes them itself.
+
 ## Checked by
 
 - Harnesses `low_pass_stays_between_its_inputs` (every shift, state, sample and
@@ -120,8 +125,11 @@ are not part of the interface.
   samples, are established by the proofs of the book and by the tests, not by
   Kani. The tests check the bound over the whole range for shifts up to 8, and
   for small distances up to a shift of 16.
-- `Debug`: unit test `debug_names_the_format_and_shows_the_state`; the
-  panic-freedom check links `{:?}` and `{:#?}` of the three filters.
+- `Debug`: unit test `debug_names_the_format_and_shows_the_state`, in
+  `src/filter.rs` and in `src/filter64.rs`; unit test
+  `a_wide_integer_is_written_in_decimal` in `src/debug.rs` (the 128-bit state,
+  against the formatting of `i128`, at both ends and around `10^19`); the
+  panic-freedom check links `{:?}` and `{:#?}` of the six filters.
 - Unit tests in `src/filter.rs`: `low_pass_shift_range`,
   `low_pass_step_response` (one row per mode, both directions),
   `low_pass_reaches_a_constant_input_and_stays`,

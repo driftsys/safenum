@@ -145,10 +145,10 @@ On both types, with `S` the scale of the format and angles in radians:
 
 `parse(display(a)) == a` for every value.
 
-`Debug` of the two 64-bit types is still the derived one, the raw integer
-without its format (`Dec64(1234)`, `Fx64(4294967296)`). The readable form of the
-32-bit types (`Dec32<2>(12.34)`, `Fx32<24>(raw 8388608)`) comes to them in a
-separate change.
+`Debug` of the 64-bit types has the form of the 32-bit ones: the type with its
+format, then the exact decimal value or the raw integer, as a tuple struct
+(`Dec64<4>(12.3400)`, `Fx64<32>(raw 4294967296)`, `FxDisplay64<4>(0.3333)`).
+`{:#?}` and the flags behave as for [`Dec32`](dec.md) and [`Fx32`](fx.md).
 
 ## Fx64 only
 
@@ -311,6 +311,13 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `fx64_display_bound` (`display`: every `i64` without a dropped bit and with no
   digit, against the exact value; 16-bit raw values against the definition of
   each mode).
+- `Debug`: unit tests `debug_of_the_wide_types_is_that_of_the_narrow_ones` and
+  `debug_of_a_wide_signal_shows_its_values` in `src/debug.rs`; oracle tests
+  `debug` of each `Fx64` and `Dec64` format (an independent reader gets the raw
+  integer back from the plain and the pretty text) and the `fx64_display` tests
+  (`FxDisplay64`); grid tests `grid_fx64` and `grid_dec64` (every `F`, every
+  `D`); the harness `type_name_total` listed for [`Dec32`](dec.md). The
+  panic-freedom check links `{:?}` and `{:#?}` of every type.
 - Harnesses of the functions: `wide_isqrt_rem_definition` (the 128-bit integer
   root: every 16-bit radicand), `wide_isqrt_rem_high_radicands` (eight free bits
   at the top of a radicand below 2^125), `wide_isqrt_rem_two_words` (eight free
