@@ -169,6 +169,7 @@ operations! {
     fx32_sin_cos_fine: |a, b| Fx32::<24>::from_raw(a).sin_cos(MODE);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
     fx32_atan2_turns: |a, b| F::from_raw(a).checked_atan2_turns(F::from_raw(b), MODE);
+    fx32_atan2_fine: |a, b| Fx32::<24>::from_raw(a).checked_atan2(Fx32::from_raw(b), MODE);
     fx32_to_degrees: |a, b| (F::from_raw(a).checked_to_degrees(MODE), b);
     fx32_to_radians: |a, b| (F::from_raw(a).to_radians(MODE), b);
     fx32_lerp: |a, b| F::from_raw(a).checked_lerp(F::from_raw(b), Fx32::<16>::from_raw(a & 0xffff), MODE);
@@ -209,6 +210,7 @@ operations! {
     dec32_sin_cos_fine: |a, b| Dec32::<6>::from_raw(a).sin_cos(MODE);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
     dec32_atan2_turns: |a, b| D::from_raw(a).checked_atan2_turns(D::from_raw(b), MODE);
+    dec32_atan2_fine: |a, b| Dec32::<6>::from_raw(a).checked_atan2(Dec32::from_raw(b), MODE);
     dec32_to_degrees: |a, b| (D::from_raw(a).checked_to_degrees(MODE), b);
     dec32_to_radians: |a, b| (D::from_raw(a).to_radians(MODE), b);
 

@@ -28,8 +28,9 @@ fx32_sin_turns            103      319      373
 fx32_sin_cos_turns        143      568      658
 fx32_sin_fine              39      493      612
 fx32_sin_cos_fine          34      907     1061
-fx32_atan2                 60      970     1137
-fx32_atan2_turns           56      957     1279
+fx32_atan2                 61      340      388
+fx32_atan2_turns           55      314      401
+fx32_atan2_fine            61      938     1102
 fx32_to_degrees             9       32       35
 fx32_to_radians             3       21       24
 fx32_lerp                  13       19       23
@@ -62,8 +63,9 @@ dec32_sin_turns            91      338      387
 dec32_sin_cos_turns       131      602      672
 dec32_sin_fine             42      495      618
 dec32_sin_cos_fine         39      920     1069
-dec32_atan2                78      989     1155
-dec32_atan2_turns          74      975     1292
+dec32_atan2                79      359      406
+dec32_atan2_turns          73      332      415
+dec32_atan2_fine           79      956     1122
 dec32_to_degrees            9       32       35
 dec32_to_radians            3       21       24
 fx64_midpoint              14       19       19

@@ -43,6 +43,12 @@ derived below is much smaller, \\( \eta \le 2^{-64.8} S + 2^{-52.9} \\) with \\(
 S \\) the scale, at most \\( 2^{-34} \\); the stated value is the one common to
 the faithful functions.
 
+Up to the scale \\( 2^{16} \\), that is in `Fx32<F>` for \\( F \le 16 \\) and in
+`Dec32<D>` for \\( D \le 4 \\), a shorter kernel is used, since such a format
+needs fewer bits of the angle. Its derived bound is \\( \eta \le 6 \cdot 2^{-45}
+S \le 2^{-26.4} \\): larger than the one of the full kernel, and inside the
+stated value, which does not change. See [The short kernel](#the-short-kernel).
+
 **`None`.** For the origin, \\( x = y = 0 \\). Otherwise only when the value
 selected by these rules is outside the format, which needs a rounded angle of 2
 radians or more in `Fx32<30>`, or above 2.147 483 647 in `Dec32<9>` (on the
@@ -89,8 +95,8 @@ Let \\( a \\) and \\( b \\) be the magnitudes of the raw values of \\( y \\) and
    which of \\( a \\) and \\( b \\) is the larger. The scale plays no part in
    \\( l / h \\): the two values have the same format.
 2. **Rotation.** With \\( i \\) the integer nearest to \\( 64 l / h \\) (the
-   quotient \\( \lfloor 128 l / h \rfloor \\) is at most 128: eight steps of
-   comparison and subtraction give it, one bit a step),
+   quotient \\( \lfloor 128 l / h \rfloor \\) is at most 128: one division of 32
+   bits gives it, as shown below),
 
    \\[ \varphi = \arctan \frac{i}{64} + \arctan u, \qquad u = \frac{64 l - i
    h}{64 h + i l}, \qquad \lvert u \rvert \le \frac{1}{128}. \\]
@@ -124,6 +130,13 @@ A unit is \\( 2^{-62} \\) of a step.
 so \\( \lvert u \rvert \le 1 / 128 \\). The product \\( S \lvert 64 l - i h
 \rvert \\) is at most \\( 2^{60} \\) and the denominator at most \\( 2^{38} \\):
 a remainder shifted by 26 bits stays below \\( 2^{64} \\).
+
+**The index.** For \\( h < 2^{25} \\) the product \\( 128 l \\) fits in 32 bits
+and the quotient is one division. Above, the dividend is shifted by fewer bits,
+as many as fit, and the divisor loses the others: it keeps 24 bits at least, so
+the quotient of the division is the true one or one more, since \\( 128 \cdot
+2^{-24} < 1 \\). One comparison of the product \\( q h \\) with \\( 128 l \\)
+takes the excess back: the index is \\( \lfloor 128 l / h \rfloor \\), exactly.
 
 **The leading term** is below the true quotient by less than \\( 2^{-52} \\)
 step, that is \\( 2^{10} \\) units, and equal to it when the last remainder is
@@ -215,6 +228,109 @@ exact quotient and the table adds nothing. When that quotient is a whole number
 of steps, the true result is just below it: `Ceil` returns it, and `Floor` one
 step less, as it must.
 
+## The short kernel
+
+A format of a scale \\( S \le 2^{16} \\) has steps of \\( 2^{-16} \\) radian at
+least: an angle within \\( 2^{-42} \\) radian is within \\( 2^{-26} \\) step.
+For these formats the kernel works on single 64-bit words, in radians, and
+multiplies by the scale last. A unit is \\( 2^{-45} \\) radian.
+
+**The method.** The octant, the index and the rotation are those of the full
+kernel; \\( u = n / d \\) is the tangent of the rest, with \\( n \le 2^{30} \\)
+and \\( 64 \le d \le 2^{38} \\).
+
+1. **The quotient.** \\( U = \lfloor 2^{64} u \rfloor \\), exactly, from a
+   34-bit reciprocal \\( v \\) of \\( d \\), which is the table and the first
+   two steps of the reciprocal of [Division](division.md): \\( v \\) is below
+   \\( 2^{97} / (2^k d) \\), with \\( 2^k d \\) the normalised divisor, by less
+   than \\( 2^{-32} \\) of it. The product \\( n v \\) fits in 64 bits and gives
+   \\( U_0 \le 2^{64} u \\), short by \\( 2^{25} + 1 \\) at most. The remainder
+   \\( 2^{64} n - U_0 d \\) is then below \\( 2^{64} \\): computed modulo \\(
+   2^{64} \\) it is exact, and its quotient by \\( d \\), taken with \\( v \\)
+   again on its top 30 bits, is short by less than 1.2. A last remainder, below
+   \\( 2 d \\), tells whether one must be added.
+2. **The series.** \\( \arctan u = u - u (z / 3 - z^2 / 5) \\) with \\( z = u^2
+   \\), in products of 32 bits by 32 bits.
+3. **The angle.** The entry of the table and \\( \pi / 2 \\) are cut to \\(
+   2^{-45} \\); the sums and differences of the two steps of the full kernel are
+   made on single words.
+4. **The rounding.** The angle \\( A \\), in units, is multiplied by the scale:
+   `Floor` rounds \\( S (A - 6) \\) down, `Ceil` rounds \\( S (A + 6) \\) up and
+   a nearest mode rounds \\( S A \\), in units of \\( 2^{-45} \\) step.
+
+**The reciprocal.** With \\( D \in (\tfrac12, 1] \\) the top 40 bits of the
+normalised divisor, rounded up, and \\( y_0, y_1, y_2 \\) the three
+approximations of \\( 1 / D \\): the table gives \\( D \lvert 1/D - y_0 \rvert
+\le 2^{-8.67} \\), by inspection of its 256 entries; a step of Newton's
+iteration squares the relative error and adds its truncation, so \\( D (1/D -
+y_1) \le 2^{-17.34} + 2^{-19} \\) and \\( D (1/D - y_2) \le 2^{-33.9} + 2^{-33}
+< 2^{-32.4} \\), both positive. The rounding of the divisor to 40 bits adds \\(
+2^{-39} \\). So \\( v \\) is below the true reciprocal, by less than \\( 2^{-32}
+\\) of it, and below \\( 2^{34} \\).
+
+**The bound**, in units of \\( 2^{-45} \\) radian:
+
+- the series: \\( u \\) cut to \\( 2^{-45} \\) is short by less than 1; the
+  correction is rounded down, by less than 1, and is otherwise within 0.1 (the
+  truncations of \\( z \\) and of the two constants give \\( 2^{-43.4} \\) on
+  \\( z / 3 - z^2 / 5 \\), times \\( u \le 2^{-7} \\)); the first term left out,
+  \\( u^7 / 7 \le 2^{-51.8} \\), is 0.01. The two roundings have opposite signs:
+  within 1.2;
+- the table: rounded to \\( 2^{-64} \\) and cut, within 1.01;
+- \\( \pi / 2 \\), rounded down, taken once or twice: within 2.
+
+A sum of at most 4.3 on one side; the code allows 6. Hence \\( \eta \le 6 \cdot
+2^{-45} S \le 6 \cdot 2^{-29} < 2^{-26.4} \\) step, and the products fit: \\( A
+< \pi \cdot 2^{45} \\) and \\( S (A + 6) < 2^{63} \\).
+
+**Beside zero.** A step of \\( 2^{-45} \\) radian cannot tell a quotient that is
+a whole number of steps from the angle just below it: for \\( k \\) raw steps in
+`Fx32<16>` the correction is \\( k^3 / (3 \cdot 2^{32}) \\) step, less than the
+allowance up to \\( k = 6 \\). So a point of the first octant with \\( u <
+2^{-13} \\) and an index of zero takes a second path, in units of \\( 2^{-59}
+\\) radian: \\( A = \lfloor U / 32 \rfloor - \lfloor c / 2^{41} \rfloor \\),
+with \\( c \\) the correction \\( u^3 / 3 \\) in units of \\( 2^{-100} \\),
+rounded down by less than \\( 2^{33.5} \\). The first term is short by less than
+1.04, the second by less than 1.01, and \\( u^5 / 5 \le 2^{-67.3} \\) is 0.01:
+within 1.06 units, and the code allows 2, that is \\( \eta \le 2^{-42} \\) step.
+When \\( S u \\) is a whole number \\( k \ge 1 \\) of steps, \\( u \ge 2^{-16}
+\\) and the correction is \\( 2^{9.4} \\) units at least, far above the
+allowance: `Ceil` returns \\( k \\) and `Floor` \\( k - 1 \\), as the full
+kernel does. From \\( u = 2^{-13} \\) on, the correction is \\( 2^{4.4} \\)
+units of \\( 2^{-45} \\) at least, above the \\( 6 + 1.2 \\) that the upper end
+can be above the true angle there: the property holds on the first path too, up
+to \\( u = 1/128 \\). The magnitude of `atan` is therefore never above that of
+its argument, as in the other formats.
+
+**The quotient only.** \\( U \\) is the floor of \\( 2^{64} u \\) and the index
+that of \\( 128 l / h \\), both exactly: the result depends on \\( y / x \\) and
+the quadrant only, as in the full kernel.
+
+**In turns.** The end that the mode reads, \\( S (A \pm 6) \\) or \\( S A \\),
+is multiplied by \\( 1 / (2 \pi) \\), stored on 64 bits and rounded down, by
+three products of 32 bits: the product is short by less than two units, and an
+upper end is raised by two. The path beside zero is not used: no result in turns
+is representable there.
+
+**More often than with the full kernel.** The full kernel returns the next value
+outward about once in \\( 2^{34} \\) points; the short one about once in \\(
+2^{27} \\) directed calls in `Fx32<16>`, and less in a coarser format. On \\(
+10^9 \\) random points, the two kernels differ as follows:
+
+| Function, format              | `Floor` | `Ceil` | Nearest |
+| ----------------------------- | ------- | ------ | ------- |
+| `checked_atan2`, `Fx32<16>`   | 13      | 10     | 2       |
+| `checked_atan2_turns`, `<16>` | 4       | 1      | 0       |
+| `checked_atan2`, `Dec32<4>`   | 0       | 1      | 0       |
+| `checked_atan2_turns`, `<4>`  | 0       | 0      | 0       |
+
+Each of these results is the other faithful neighbour.
+
+**Cost.** One division of 32 bits, the reciprocal (a table of 256 entries shared
+with the division, five products), three products for the quotient, six for the
+series, one for the scale and shifts: about a third of the full kernel, on the
+target and the inputs of [the cost table](../guide/cost.md).
+
 ## The angle in turns
 
 `y.checked_atan2_turns(x, mode)` is the same angle counted in turns, \\( \theta
@@ -278,6 +394,9 @@ derived bound):
 | ----------------------------------------- | ----------------------------------- | ------------------- |
 | Middle of the interval, scales below 2^20 | \\( S / 8 + S / 128 + 520 \\) units | 98.5 % of the bound |
 | Middle of the interval, scales from 2^20  | the same                            | 93.5 % of the bound |
+| Short kernel, the series                  | 1.2 units of \\( 2^{-45} \\)        | 1.00 unit           |
+| Short kernel, the angle                   | 4.3 units of \\( 2^{-45} \\)        | 2.07 units          |
+| Short kernel, beside zero                 | 1.06 units of \\( 2^{-59} \\)       | 1.00 unit           |
 
 The sample, in every format: the axes, the diagonals, the ends of the range, the
 ends of the 64 table intervals with the largest coordinates, and 180 random
@@ -290,8 +409,8 @@ is rounded by almost half a unit.
 
 ## Cost
 
-Eight steps of comparison for the index, one reciprocal and one division by it
-for the quotient (no division instruction and no software division), three
+One division of 32 bits for the index, one reciprocal and one division by it for
+the quotient (no other division instruction and no software division), three
 128-bit products (the inverse of the scale, the correction, the quarter turn), a
 square, four products in the polynomial (a fixed loop over its four
 coefficients), one by the polynomial, one for the table, and shifts. No loop
@@ -312,7 +431,19 @@ Monotonicity is not claimed for these functions.
   value, its width, and the measurements above; `fixed_cases`,
   `rounds_once_in_every_mode` (one column per mode, every octant),
   `beside_zero_the_results_are_correctly_rounded` and
-  `the_range_ends_at_the_last_value` cover the fixed properties.
+  `the_range_ends_at_the_last_value` cover the fixed properties. For the short
+  kernel: `quotient_short_is_the_quotient` (against the 128-bit division),
+  `series_short_is_within_its_derived_bound`,
+  `short_kernel_is_within_its_derived_bound` and
+  `beside_zero_is_within_its_derived_bound` (against the reference, with the
+  measurements above), `short_kernel_keeps_a_whole_quotient_beside_zero` (every
+  whole quotient below 1/128, up to 600, in nine formats and four sizes of the
+  coordinates), `short_kernel_tells_a_quotient_just_above_a_whole_number`,
+  `short_kernel_is_for_the_small_scales` (the threshold, on both sides, in the
+  four functions), `short_kernel_rounds_once_in_every_mode` and
+  `short_kernel_steps_outward_beside_a_boundary`. In `src/convert.rs`,
+  `recip34_is_just_below_the_reciprocal` checks the reciprocal over every
+  interval of its table.
 - Unit tests `atan2_known_values` (`src/fx.rs`, `src/dec.rs`): values from an
   independent computation with 700 bits, in the six modes; the axes, the
   diagonals, the ends of the range, points beside the ends of the table

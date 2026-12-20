@@ -469,8 +469,23 @@ pub fn check_trig(
     check_faithful_signed(Some(got), negative, &y, mode, &trig_eta(den))
 }
 
-/// The bound of the arctangent: `eta = 2^-34`.
+/// The bound of the full kernel of the arctangent: `eta = 2^-34`.
 pub const ATAN_ETA_LOG2: u32 = 34;
+
+/// The largest scale that the short kernel of the arctangent serves.
+pub const ATAN_SHORT_SCALE: u64 = 1 << 16;
+
+/// The bound of the arctangent in a format of scale `den`, in steps: the
+/// one of the kernel that serves the format. Up to [`ATAN_SHORT_SCALE`]
+/// it is six units of `2^-45` of a radian, at most `2^-26.4` of a step;
+/// above, `2^-34`.
+pub fn atan_eta(den: u64) -> Big {
+    if den <= ATAN_SHORT_SCALE {
+        Big::real(6 * den).shr(45)
+    } else {
+        pow2(ATAN_ETA_LOG2)
+    }
+}
 
 /// Does `got` honour the contract of `checked_atan2` for the ordinate `y`
 /// and the abscissa `x`, two raw values of a format of scale `den`?
@@ -504,7 +519,7 @@ pub fn check_atan2(
     if got.is_some_and(|r| r != 0 && (r < 0) != negative) {
         return Err(format!("{got:?} has the sign opposite to the ordinate"));
     }
-    check_faithful_signed(got, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
+    check_faithful_signed(got, negative, &v, mode, &atan_eta(den))
 }
 
 /// The bound of the 64-bit sine and cosine in a format of scale `den`:
@@ -622,7 +637,7 @@ fn check_angle_turns(
             Some(Err(_)) => return Err(format!("{got:?} does not fit")),
             None => None,
         };
-        check_faithful_signed(narrow, negative, &v, mode, &pow2(ATAN_ETA_LOG2))
+        check_faithful_signed(narrow, negative, &v, mode, &atan_eta(den))
     }
 }
 
