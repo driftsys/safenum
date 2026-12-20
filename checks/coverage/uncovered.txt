@@ -42,7 +42,7 @@ src/pow64.rs | return ZERO; | 2
 src/trig.rs | _ => (0, 0), | 2
 src/trig.rs | _ => 0, | 1
 src/trig.rs | return (0, false, ZERO); | 1
-src/trig.rs | return 0; | 2
+src/trig.rs | return 0; | 3
 src/trig64.rs | _ => (0, 0), | 2
 src/trig64.rs | _ => 0, | 1
 src/trig64.rs | return (0, false, ZERO); | 1

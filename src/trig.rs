@@ -290,8 +290,13 @@ pub(crate) const fn high3(a: u64, b: u64) -> u64 {
     reason = "n > 0 in the loop; z and the halves of h are below 2^32, so the two products fit and their sum is at most h; the coefficients decrease by the precondition, so h <= q"
 )]
 pub(crate) const fn poly_short(c: &[u64], terms: usize, z: u64) -> u64 {
+    // The first terms, as a slice of its own: an index past them has no
+    // coefficient.
+    let Some((c, _)) = c.split_at_checked(terms) else {
+        return 0;
+    };
     let mut h = 0u64;
-    let mut n = terms;
+    let mut n = c.len();
     while n > 0 {
         n -= 1;
         let Some(q) = at(c, n) else {
