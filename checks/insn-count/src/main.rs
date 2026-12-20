@@ -164,6 +164,9 @@ operations! {
     fx32_sin_cos: |a, b| F::from_raw(a).sin_cos(MODE);
     fx32_sin_turns: |a, b| (F::from_raw(a).sin_turns(MODE), b);
     fx32_sin_cos_turns: |a, b| F::from_raw(a).sin_cos_turns(MODE);
+    // A format above `Fx32<16>`, which takes the full kernel of the sine.
+    fx32_sin_fine: |a, b| (Fx32::<24>::from_raw(a).sin(MODE), b);
+    fx32_sin_cos_fine: |a, b| Fx32::<24>::from_raw(a).sin_cos(MODE);
     fx32_atan2: |a, b| F::from_raw(a).checked_atan2(F::from_raw(b), MODE);
     fx32_atan2_turns: |a, b| F::from_raw(a).checked_atan2_turns(F::from_raw(b), MODE);
     fx32_to_degrees: |a, b| (F::from_raw(a).checked_to_degrees(MODE), b);
@@ -201,6 +204,9 @@ operations! {
     dec32_sin_cos: |a, b| D::from_raw(a).sin_cos(MODE);
     dec32_sin_turns: |a, b| (D::from_raw(a).sin_turns(MODE), b);
     dec32_sin_cos_turns: |a, b| D::from_raw(a).sin_cos_turns(MODE);
+    // A format above `Dec32<4>`, which takes the full kernel of the sine.
+    dec32_sin_fine: |a, b| (Dec32::<6>::from_raw(a).sin(MODE), b);
+    dec32_sin_cos_fine: |a, b| Dec32::<6>::from_raw(a).sin_cos(MODE);
     dec32_atan2: |a, b| D::from_raw(a).checked_atan2(D::from_raw(b), MODE);
     dec32_atan2_turns: |a, b| D::from_raw(a).checked_atan2_turns(D::from_raw(b), MODE);
     dec32_to_degrees: |a, b| (D::from_raw(a).checked_to_degrees(MODE), b);

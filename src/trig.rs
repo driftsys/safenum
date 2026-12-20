@@ -261,6 +261,111 @@ pub(crate) const fn magnitude(
     )
 }
 
+/// The largest scale of the short kernel: 2^16, so `Fx32<F>` up to `F =
+/// 16` and `Dec32<D>` up to `D = 4`.
+pub(crate) const SHORT_SCALE: u32 = 1 << 16;
+/// The terms of each polynomial that the short kernel keeps.
+const SHORT_COS_TERMS: usize = 6;
+const SHORT_SIN_TERMS: usize = 5;
+/// The allowance of the short kernel on its correction, in units of 2^-62
+/// relative to one: 2^-35 of one.
+const SHORT_ALLOWANCE: u32 = 27;
+
+/// The high half of `a * b`, less at most two: three products of 32 bits
+/// in place of four.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the halves are below 2^32: the first product is at most 2^64 - 2^33 + 1 and each shifted one at most 2^32 - 2"
+)]
+pub(crate) const fn high3(a: u64, b: u64) -> u64 {
+    let (a1, a0) = (a >> 32, a & 0xffff_ffff);
+    let (b1, b0) = (b >> 32, b & 0xffff_ffff);
+    a1 * b1 + ((a1 * b0) >> 32) + ((a0 * b1) >> 32)
+}
+
+/// [`poly`] on the first `terms` coefficients, for `z` in units of 2^-32,
+/// below 2^32: two products of 32 bits a step.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "n > 0 in the loop; z and the halves of h are below 2^32, so the two products fit and their sum is at most h; the coefficients decrease by the precondition, so h <= q"
+)]
+pub(crate) const fn poly_short(c: &[u64], terms: usize, z: u64) -> u64 {
+    // The first terms, as a slice of its own: an index past them has no
+    // coefficient.
+    let Some((c, _)) = c.split_at_checked(terms) else {
+        return 0;
+    };
+    let mut h = 0u64;
+    let mut n = c.len();
+    while n > 0 {
+        n -= 1;
+        let Some(q) = at(c, n) else {
+            return 0;
+        };
+        // h * z / 2^32, less at most one.
+        h = q - ((h >> 32) * z + (((h & 0xffff_ffff) * z) >> 32));
+    }
+    h
+}
+
+/// [`magnitude`] for a scale of at most [`SHORT_SCALE`], with products of
+/// 32 bits: the best value is within 2^-35 of one of the true one, that
+/// is 2^27 units for each unit of the scale. The scale is below 2^32 in any
+/// case, so its shifts and its product by 4 fit; p < 2^62, so p << 2 fits.
+pub(crate) const fn magnitude_short(
+    g: U128,
+    scale: u32,
+    cosine: bool,
+    exact: Option<u32>,
+) -> (U128, U128, U128) {
+    let s = scale as u64;
+    // g and z = g^2 in units of 2^-64, without normalisation: the error
+    // allowed is absolute. z also in units of 2^-32 for the polynomial.
+    let gh = g.hi;
+    let z = high3(gh, gh);
+    let zt = z >> 32;
+    // The result is base - delta.
+    let (base, base_err, delta) = if cosine {
+        // z B(z) in units of 2^-62, at most 0.3 * 2^62.
+        let p = high3(z, poly_short(&COS_POLY, SHORT_COS_TERMS, zt));
+        let base = U128 {
+            hi: s >> 2,
+            lo: s << 62,
+        };
+        (base, 0, U128::mul(p, s))
+    } else {
+        // (pi / 2) g in units of 2^-62, within four units.
+        let t = high3(gh, HALF_PI);
+        let (base, base_err) = match exact {
+            Some(a) => (
+                U128 {
+                    hi: a as u64 >> 2,
+                    lo: (a as u64) << 62,
+                },
+                0,
+            ),
+            None => (U128::mul(t, s), 4 * s),
+        };
+        // z A(z) in units of 2^-62, at most 0.11 * 2^62.
+        let p = high3(z, poly_short(&SIN_POLY, SHORT_SIN_TERMS, zt));
+        (base, base_err, U128::mul(high3(t, p << 2), s))
+    };
+    // delta is known to 2^27 units for each unit of the scale.
+    let err = U128 {
+        hi: 0,
+        lo: s << SHORT_ALLOWANCE,
+    };
+    let base_err = U128 {
+        hi: 0,
+        lo: base_err,
+    };
+    (
+        sat_sub(base, delta.add(err).add(base_err)),
+        sat_sub(base, delta),
+        sat_sub(base, sat_sub(delta, err)).add(base_err),
+    )
+}
+
 /// A count of quarter turns: its nearest integer, whether the rest `g` is
 /// negative, and `|g| <= 1/2` in units of 2^-128.
 type Quarters = (u64, bool, U128);
@@ -287,7 +392,12 @@ const fn quadrant(
     let exact = if q == 0 && !cosine { exact } else { None };
     // The sine is odd, in the reduced argument and in x.
     let negative = (quarter & 2 == 2) ^ (!use_cos && g_negative) ^ (!cosine && negative);
-    (negative, magnitude(g, scale, use_cos, exact))
+    let interval = if scale <= SHORT_SCALE {
+        magnitude_short(g, scale, use_cos, exact)
+    } else {
+        magnitude(g, scale, use_cos, exact)
+    };
+    (negative, interval)
 }
 
 /// The quarter turns of a non-zero `x = raw / scale` radians, with `|x| =
@@ -672,13 +782,217 @@ mod tests {
         assert!(at(low).cmp(&y) != Ordering::Greater, "low {what}");
         assert!(at(high).cmp(&y) != Ordering::Less, "high {what}");
         // The interval is the stated allowance: 2^-56 of the scale, in
-        // these units 64 times the scale, and a few units.
+        // these units 64 times the scale, and a few units; for the short
+        // kernel, 2^27 units and four more for each unit of the scale, on
+        // each side.
         let width = high.sub(low);
-        assert!(
-            width.hi == 0 && width.lo <= 64 * scale as u64 + 16,
-            "width {what}"
-        );
+        let allowed = if scale <= SHORT_SCALE {
+            ((2 << SHORT_ALLOWANCE) + 8) * scale as u64
+        } else {
+            64 * scale as u64 + 16
+        };
+        assert!(width.hi == 0 && width.lo <= allowed, "width {what}");
         at(mid).abs_diff(&y).shr(FRAC - 62 - 16)
+    }
+
+    /// `high3` against the product on 128 bits: the high half, less at
+    /// most two.
+    #[test]
+    fn high3_is_the_high_half_less_at_most_two() {
+        let high = |a: u64, b: u64| ((a as u128 * b as u128) >> 64) as u64;
+        // By hand: (2^32 + 1)^2 = 2^64 + 2^33 + 1, and the two cross
+        // products of 2^32 - 1 by 2^32 each lose nothing.
+        assert_eq!(high3((1 << 32) + 1, (1 << 32) + 1), 1);
+        assert_eq!(high3(u64::MAX, u64::MAX), u64::MAX - 2);
+        assert_eq!(high(u64::MAX, u64::MAX), u64::MAX - 1);
+        assert_eq!(high3(0xffff_ffff, 0xffff_ffff), 0);
+        assert_eq!(high3(1 << 63, 1 << 63), 1 << 62);
+        assert_eq!(high3(3 << 32, 5 << 32), 15);
+        // (2^33 - 1)^2 = 2^66 - 2^34 + 1: the high half is 3, and each
+        // cross product (2^32 - 1) gives 0 after the shift.
+        assert_eq!(high3((1 << 33) - 1, (1 << 33) - 1), 1);
+        assert_eq!(high((1 << 33) - 1, (1 << 33) - 1), 3);
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut seen = [false; 3];
+        for i in 0..20_000u32 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = x >> (i % 40);
+            let b = x.rotate_left(29) >> (i % 7);
+            let (got, want) = (high3(a, b), high(a, b));
+            assert!(got <= want && want - got <= 2, "{a:#x} {b:#x}");
+            seen[(want - got) as usize] = true;
+        }
+        assert_eq!(seen, [true; 3]);
+    }
+
+    /// The short polynomial is the long one cut to its first terms, on a
+    /// squared argument cut to 32 bits.
+    #[test]
+    fn short_polynomial_is_the_cut_one() {
+        // At zero: the first coefficient. With one term: that coefficient.
+        assert_eq!(poly_short(&COS_POLY, 6, 0), COS_POLY[0]);
+        assert_eq!(poly_short(&SIN_POLY, 1, 1 << 30), SIN_POLY[0]);
+        assert_eq!(poly_short(&SIN_POLY, 0, 1 << 30), 0);
+        // By hand, two terms at z = 1/4 (2^30): c0 - c1 / 4, the quotient
+        // rounded down in two parts.
+        let (c0, c1) = (COS_POLY[0], COS_POLY[1]);
+        let quarter = (c1 >> 32 << 30) + (((c1 & 0xffff_ffff) << 30) >> 32);
+        assert_eq!(poly_short(&COS_POLY, 2, 1 << 30), c0 - quarter);
+        assert_eq!(quarter, c1 >> 2);
+        // Against the long evaluation of the same terms: the two differ by
+        // the truncations only, less than two units.
+        for (c, terms) in [
+            (&COS_POLY[..], SHORT_COS_TERMS),
+            (&SIN_POLY[..], SHORT_SIN_TERMS),
+        ] {
+            for z in [1u64, 12_345, 1 << 20, (1 << 30) - 1, 1 << 30] {
+                let (short, long) = (poly_short(c, terms, z), poly(&c[..terms], z << 32));
+                assert!(short >= long && short - long <= 2, "{terms} {z}");
+            }
+        }
+        // The terms cut change the value: by the seventh coefficient of
+        // the cosine at one quarter, 2^-12 of it.
+        let cut = poly_short(&COS_POLY, 7, 1 << 30) - poly_short(&COS_POLY, 6, 1 << 30);
+        assert!(cut.abs_diff(COS_POLY[6] >> 12) <= 2, "{cut}");
+        let cut = poly_short(&SIN_POLY, 5, 1 << 30) - poly_short(&SIN_POLY, 6, 1 << 30);
+        assert!(cut.abs_diff(SIN_POLY[5] >> 10) <= 2, "{cut}");
+    }
+
+    /// The interval of the short kernel is its best value moved by the
+    /// stated allowances, and its upper end stops at an exact leading term.
+    #[test]
+    fn short_interval_is_the_stated_allowance() {
+        let unit = |v: u64| wide((v as u128) << 62);
+        let s = 1u64 << 16;
+        let allowance = wide((s as u128) << 27);
+        // g = 1/4 of a quarter turn, a sixteenth of a turn: z = 1/16.
+        let g = wide(1 << 126);
+        // The cosine: the leading term is exact.
+        let (low, mid, high) = magnitude_short(g, 1 << 16, true, None);
+        assert_eq!(mid.sub(low), allowance);
+        assert_eq!(high.sub(mid), allowance);
+        // cos(pi / 8) = 0.92387953...: 60547.3 steps.
+        assert_eq!(mid.shr(62).lo, 60_547);
+        // The sine, leading term computed: four more units for each unit
+        // of the scale.
+        let more = allowance.add(wide(4 * s as u128));
+        let (low, mid, high) = magnitude_short(g, 1 << 16, false, None);
+        assert_eq!(mid.sub(low), more);
+        assert_eq!(high.sub(mid), more);
+        // sin(pi / 8) = 0.38268343...: 25079.5 steps.
+        assert!(mid.shr(62).lo == 25_079 || mid.shr(62).lo == 25_080);
+        // The sine, leading term exact (any value: the kernel takes it as
+        // given).
+        let (low, mid, high) = magnitude_short(g, 1 << 16, false, Some(25_736));
+        assert_eq!(mid.sub(low), allowance);
+        assert_eq!(high.sub(mid), allowance);
+        assert!(high.lt(unit(25_736)));
+        // A correction below the allowance: the upper end is the leading
+        // term itself, and the lower end is below it.
+        let tiny = wide(1 << 90);
+        let (low, mid, high) = magnitude_short(tiny, 1 << 16, true, None);
+        assert_eq!(high, unit(s));
+        assert_eq!(mid, unit(s));
+        assert_eq!(unit(s).sub(low), allowance);
+        let (low, _, high) = magnitude_short(tiny, 1 << 16, false, Some(3));
+        assert_eq!(high, unit(3));
+        assert_eq!(unit(3).sub(low), allowance);
+        // A leading term below the allowance: the lower end stops at zero
+        // and the upper end is above it.
+        let (low, mid, high) = magnitude_short(tiny, 1 << 16, false, None);
+        assert!(low.is_zero() && mid.lt(high));
+        // The scale of one: the same allowances, for one unit of the scale.
+        let (low, mid, high) = magnitude_short(g, 1, false, None);
+        assert_eq!(mid.sub(low), wide((1 << 27) + 4));
+        assert_eq!(high.sub(mid), wide((1 << 27) + 4));
+    }
+
+    /// The short kernel serves the scales up to 2^16 and no other.
+    #[test]
+    fn short_kernel_is_for_the_small_scales() {
+        let g = wide(1 << 126);
+        let quarters = (0, false, g);
+        for (scale, short) in [
+            (1, true),
+            (10_000, true),
+            (1 << 16, true),
+            ((1 << 16) + 1, false),
+            (100_000, false),
+            (1 << 17, false),
+            (1 << 30, false),
+        ] {
+            for cosine in [false, true] {
+                let (_, got) = quadrant(false, None, quarters, scale, cosine);
+                let (short_one, long_one) = (
+                    magnitude_short(g, scale, cosine, None),
+                    magnitude(g, scale, cosine, None),
+                );
+                assert_ne!(short_one, long_one);
+                assert_eq!(got, if short { short_one } else { long_one }, "{scale}");
+            }
+        }
+    }
+
+    /// The best value of the short kernel against the reference, on a
+    /// denser sample of the formats it serves: within the derived bound.
+    #[test]
+    fn short_kernel_is_within_its_bound() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut worst = 0u128;
+        for (fx, n) in [(true, 16), (true, 13), (true, 5), (false, 4), (false, 2)] {
+            let (shift, c, scale) = format(fx, n);
+            for i in 0..6_000u32 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let raw = ((x as i32) >> ((x >> 40) % 31)) | 1;
+                let (_, (low, mid, high)) = interval(raw, shift, c, scale, i % 2 == 0);
+                let (_, y) = sin_cos_ref(raw as i64, scale as u64, scale as u64, i % 2 == 0);
+                let at = |v: U128| big(v).shl(FRAC - 62);
+                assert!(at(low).cmp(&y) != Ordering::Greater, "low {fx} {n} {raw}");
+                assert!(at(high).cmp(&y) != Ordering::Less, "high {fx} {n} {raw}");
+                // In units of 2^-62 relative to one.
+                let e = at(mid).abs_diff(&y).shr(FRAC - 62).low_u128() / scale as u128;
+                worst = worst.max(e);
+            }
+        }
+        // Derived in docs/math/trig.md: below 2^26.1 units. The measured
+        // worst case recorded in the book: 2^25.9.
+        assert!(worst < 71_930_000, "{worst}");
+        assert!(worst > 1 << 25, "{worst}");
+    }
+
+    /// Documented behaviour of the short kernel: a true result within its
+    /// allowance, 2^-34 of the scale, of a representable value makes a
+    /// directed mode step outward, and one within half of that of the
+    /// middle of two values lets a nearest mode take either. Three of the
+    /// arguments found by comparing the two kernels on every positive
+    /// argument of `Fx32<16>` and of `Dec32<4>`.
+    #[test]
+    fn short_kernel_steps_outward_beside_a_boundary() {
+        use Rounding::*;
+        let get = |cosine, mode| fx_sin_cos(510_752, 16, cosine, mode);
+        // sin: 65 415.999 999 12 steps, just below a value.
+        assert_eq!(get(false, Floor), 65_415);
+        assert_eq!(get(false, Trunc), 65_415);
+        assert_eq!(get(false, Ceil), 65_417);
+        assert_eq!(get(false, NearestTiesEven), 65_416);
+        // cos: 60 075.000 000 54 steps, just above a value.
+        let get = |mode| fx_sin_cos(1_208_381, 16, true, mode);
+        assert_eq!(get(Floor), 60_074);
+        assert_eq!(get(Ceil), 60_076);
+        assert_eq!(get(NearestTiesAway), 60_075);
+        // sin: -7 729.500 000 02 steps, just beyond the middle of two
+        // values; the three nearest modes take the nearer side of zero.
+        let get = |mode| dec_sin_cos(5_646_032, 4, false, mode);
+        for mode in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(get(mode), -7_729);
+        }
+        assert_eq!(get(Floor), -7_730);
+        assert_eq!(get(Ceil), -7_729);
+        assert_eq!(get(Trunc), -7_729);
     }
 
     /// The raw value closest to a multiple of pi / 2 in each format (from
@@ -729,13 +1043,16 @@ mod tests {
 
     #[test]
     fn kernel_contains_the_true_value() {
-        let mut worst = Big::zero();
+        // The worst error of the full kernel and of the short one.
+        let mut worst = [Big::zero(), Big::zero()];
         let mut check = |fx: bool, n: u32, raw: i32| {
             for cosine in [false, true] {
+                let scale = format(fx, n).2;
                 // In units of 2^-62 of the scale: the error relative to one.
-                let err = kernel_error(fx, n, raw, cosine).div_u64(format(fx, n).2 as u64);
-                if err.cmp(&worst) == Ordering::Greater {
-                    worst = err;
+                let err = kernel_error(fx, n, raw, cosine).div_u64(scale as u64);
+                let worst = &mut worst[(scale <= SHORT_SCALE) as usize];
+                if err.cmp(worst) == Ordering::Greater {
+                    *worst = err;
                 }
             }
         };
@@ -783,10 +1100,14 @@ mod tests {
         // Derived in docs/math/trig.md: below 2^-57 of one, that is 32
         // units of 2^-62. The measured worst case recorded in the book.
         // In 65536ths of a unit.
-        let worst = worst.low_u128();
+        let [worst, short] = worst.map(|w| w.low_u128());
         assert!(worst < 32 << 16, "{worst}");
-        // Recorded in the book: one unit.
-        assert!(worst > 62_000 && worst < 69_000, "{worst}");
+        // Recorded in the book: 0.77 unit.
+        assert!(worst > 48_000 && worst < 54_000, "{worst}");
+        // The short kernel: derived below 2^26.1 units, and 2^25.9
+        // recorded in the book.
+        assert!(short < 71_930_000 << 16, "{short}");
+        assert!(short > 60_000_000 << 16, "{short}");
     }
 
     #[test]
@@ -879,6 +1200,63 @@ mod tests {
             for (mode, w) in MODES.into_iter().zip(want) {
                 assert_eq!(
                     dec_sin_cos(raw, 4, cosine, mode),
+                    w,
+                    "{raw} {cosine} {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// The same table for the kernel of the fine formats, which the two
+    /// formats above no longer reach. One column per mode: Floor, Ceil,
+    /// Trunc, Away, Even, Up.
+    #[test]
+    fn fine_formats_round_once_in_every_mode() {
+        // Fx32<24>. sin(1): 14117540.47 steps. cos(1): 9064768.49.
+        // cos(2): -6981785.36. sin(-4): 12697038.93. sin(5.5):
+        // -11837002.44.
+        let one = 1 << 24;
+        let (a, b, c, d, e) = (14_117_540, 9_064_768, 6_981_785, 12_697_038, 11_837_002);
+        let cases = [
+            (one, false, [a, a + 1, a, a, a, a]),
+            (-one, false, [-a - 1, -a, -a, -a, -a, -a]),
+            (one, true, [b, b + 1, b, b, b, b]),
+            (2 * one, true, [-c - 1, -c, -c, -c, -c, -c]),
+            (-4 * one, false, [d, d + 1, d, d + 1, d + 1, d + 1]),
+            (11 * one / 2, false, [-e - 1, -e, -e, -e, -e, -e]),
+        ];
+        for (raw, cosine, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    fx_sin_cos(raw, 24, cosine, mode),
+                    w,
+                    "{raw} {cosine} {mode:?}"
+                );
+            }
+        }
+        // Dec32<6>. sin(0.5) = 0.4794255386..., cos(3) = -0.9899924966...,
+        // sin(100) = -0.5063656411...
+        let cases = [
+            (
+                500_000,
+                false,
+                [479_425, 479_426, 479_425, 479_426, 479_426, 479_426],
+            ),
+            (
+                3_000_000,
+                true,
+                [-989_993, -989_992, -989_992, -989_992, -989_992, -989_992],
+            ),
+            (
+                100_000_000,
+                false,
+                [-506_366, -506_365, -506_365, -506_366, -506_366, -506_366],
+            ),
+        ];
+        for (raw, cosine, want) in cases {
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(
+                    dec_sin_cos(raw, 6, cosine, mode),
                     w,
                     "{raw} {cosine} {mode:?}"
                 );

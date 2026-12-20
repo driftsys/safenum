@@ -6,10 +6,10 @@
 mod common;
 #[path = "common/strategy.rs"]
 mod strategy;
-use common::big::{Base, exp_ref, log_ref};
+use common::big::{Base, Big, exp_ref, log_ref, sin_cos_ref};
 use common::faithful::{
     angle_ref, check_atan2, check_atan2_turns, check_faithful, check_faithful_signed, check_pow,
-    check_powi, check_trig, check_trig_turns, exp_window, log_eta,
+    check_powi, check_trig, check_trig_turns, exp_window, log_eta, trig_eta,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
@@ -420,6 +420,60 @@ trig!(trig_dec4_fx16, 4, 16);
 trig!(trig_dec1_fx1, 1, 1);
 
 trig!(trig_dec7_fx27, 7, 27);
+
+trig!(trig_dec3_fx10, 3, 10);
+
+trig!(trig_dec5_fx17, 5, 17);
+
+/// Arguments whose true result is within the bound of the short kernel,
+/// `2^-35` of the scale, of a rounding boundary: found by comparing the
+/// two kernels on every positive argument of `Fx32<16>` and of `Dec32<4>`.
+/// Every mode honours the contract with that bound, both signs; and with
+/// the bound of the full kernel one mode at least would not, so that these
+/// are the arguments that tell the two bounds apart.
+#[test]
+fn trig_short_kernel_boundaries() {
+    let old = |den: u64| Big::real(den).shr(57);
+    let cases: [(u64, i32, bool); 14] = [
+        (1 << 16, 510_752, false),
+        (1 << 16, 752_137, false),
+        (1 << 16, 1_724_516, false),
+        (1 << 16, 3_095_718, false),
+        (1 << 16, 723_602, true),
+        (1 << 16, 848_950, true),
+        (1 << 16, 1_208_381, true),
+        (1 << 16, 546_099, true),
+        (10_000, 5_646_032, false),
+        (10_000, 5_659_325, false),
+        (10_000, 532_476, false),
+        (10_000, 877_567, false),
+        (10_000, 1_613_085, true),
+        (10_000, 453_242, true),
+    ];
+    for (den, raw, cosine) in cases {
+        let mut refused = 0;
+        for raw in [raw, -raw] {
+            let (negative, y) = sin_cos_ref(raw as i64, den, den, cosine);
+            for m in common::MODES {
+                let got = match (den, cosine) {
+                    (10_000, false) => Dec32::<4>::from_raw(raw).sin(m).raw(),
+                    (10_000, true) => Dec32::<4>::from_raw(raw).cos(m).raw(),
+                    (_, false) => Fx32::<16>::from_raw(raw).sin(m).raw(),
+                    (_, true) => Fx32::<16>::from_raw(raw).cos(m).raw(),
+                };
+                assert_eq!(
+                    check_trig(got, raw, den, cosine, m),
+                    Ok(()),
+                    "{den} {raw} {cosine} {m:?}"
+                );
+                assert!(check_faithful_signed(Some(got), negative, &y, m, &trig_eta(den)).is_ok());
+                refused +=
+                    check_faithful_signed(Some(got), negative, &y, m, &old(den)).is_err() as u32;
+            }
+        }
+        assert!(refused > 0, "{den} {raw} {cosine}");
+    }
+}
 
 /// Angles in turns: any raw value, small ones, and values beside the
 /// multiples of an eighth, a twelfth and a sixteenth of a turn, some of

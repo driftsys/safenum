@@ -231,13 +231,15 @@ integer so that `checked_mul_int` applies it exactly.
 - **`sin`** and **`cos`** take an angle in radians and return a value, not an
   `Option`. The result is faithful: a nearest mode within `1/2 + 2^-25` of a
   step, `Floor` never above the true value and `Ceil` never below it, within
-  `1 + 2^-24` of a step. `sin(0) = 0` and `cos(0) = 1` in every mode; no other
-  result is representable. No result is above one in magnitude, the sine is
-  never above its argument in magnitude, and the sign is never the opposite of
-  the true one. The results beside zero are correctly rounded. A directed mode
-  can return the next value outward when the true result is within the error
-  allowance of a representable value. Derivation in
-  [Sine and cosine](../math/trig.md).
+  `1 + 2^-24` of a step. For `F <= 16` a shorter kernel is used, since such a
+  format needs fewer bits of the result: its bounds are `1/2 + 2^-19` and
+  `1 + 2^-18` of a step, and it costs about a third less. `sin(0) = 0` and
+  `cos(0) = 1` in every mode; no other result is representable. No result is
+  above one in magnitude, the sine is never above its argument in magnitude, and
+  the sign is never the opposite of the true one. The results beside zero are
+  correctly rounded. A directed mode can return the next value outward when the
+  true result is within the error allowance of a representable value. Derivation
+  in [Sine and cosine](../math/trig.md).
 - **`sin_cos`** returns the two values of `sin` and `cos`, bit for bit, from one
   reduction of the angle: use it when both are needed.
 - **`sin_turns`**, **`cos_turns`** and **`sin_cos_turns`** take the angle in
@@ -375,9 +377,12 @@ integer so that `checked_mul_int` applies it exactly.
   of `src/pow.rs`; oracle tests `pow_*`; grid test `grid_pow`; exhaustive test
   `pow_small_arguments`.
 - `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
-  `trig_magnitude_total`, `trig_zero`, `trig_small_total`; unit tests
-  `trig_known_values` and those of `src/trig.rs`; oracle tests `trig_*`; grid
-  test `grid_trig`; exhaustive test `trig_small_arguments`.
+  `trig_magnitude_total`, `trig_zero`, `trig_small_total`, and for the short
+  kernel `trig_high3_total`, `trig_poly_short_total`,
+  `trig_magnitude_short_total`; unit tests `trig_known_values` and those of
+  `src/trig.rs`; oracle tests `trig_*` (`trig_short_kernel_boundaries` for the
+  arguments beside a boundary of the short kernel); grid test `grid_trig`;
+  exhaustive test `trig_small_arguments`.
 - `sin_cos`, `sin_turns`, `cos_turns`, `sin_cos_turns`: harnesses
   `turns_fx_reduce_total`, `turns_dec_reduce_total`, `turns_quarters_exact`,
   `turns_small_total`; unit tests of `src/trig.rs` (`inverse_powers_of_ten`,
