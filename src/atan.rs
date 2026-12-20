@@ -153,12 +153,12 @@ const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
 /// unreachable: the divisor keeps the top bit of `hi`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "a <= 7; q <= 129 and hi <= 2^31, so q * hi < 2^39; q is not zero when it is above the quotient"
+    reason = "hi <= 2^31 has 32 leading zeros at least, so what is taken from 7 is at most 7; q <= 129, so q * hi < 2^39; q is not zero when it is above the quotient"
 )]
 pub(crate) const fn quotient7(lo: u64, hi: u64) -> u64 {
-    // The room above hi in 32 bits, at most the seven bits of the quotient.
-    let room = hi.leading_zeros().saturating_sub(32);
-    let a = if room < 7 { room } else { 7 };
+    // The room above hi in 32 bits, at most the seven bits of the quotient:
+    // seven less what is missing of them.
+    let a = 7 - 39u32.saturating_sub(hi.leading_zeros());
     #[expect(
         clippy::cast_possible_truncation,
         reason = "lo << a <= hi << a < 2^32, since a is at most the room above hi"
@@ -227,9 +227,10 @@ pub(crate) const SHORT_SCALE: u32 = 1 << 16;
 const SHORT_HALF_PI: u64 = HALF_PI.hi >> 17;
 /// The error of [`angle_short`], in units of 2^-45 of a radian.
 pub(crate) const SHORT_ERR: u64 = 6;
-/// Below this quotient, in units of 2^-64, a point beside the positive
-/// `x` axis takes [`beside_zero`]: `2^-13`.
-const SHORT_TINY: u64 = 1 << 51;
+/// A quotient, in units of 2^-64, that has no bit from this one on is
+/// below `2^-13`: a point beside the positive `x` axis then takes
+/// [`beside_zero`].
+const SHORT_TINY: u32 = 51;
 /// The error of [`beside_zero`], in units of 2^-59 of a radian.
 const TINY_ERR: u64 = 2;
 
@@ -393,7 +394,7 @@ const fn atan2_short(
     let (twice, u) = rotation_short(lo, hi);
     let (negative, flip) = (y.is_negative(), x.is_negative());
     let mode = for_magnitude(negative, mode);
-    if twice == 0 && !flip && !swap && u < SHORT_TINY {
+    if twice == 0 && !flip && !swap && u >> SHORT_TINY == 0 {
         let value = picked_short(beside_zero(u), TINY_ERR, s, mode);
         return finish_short(negative, value, 59, mode);
     }
@@ -401,13 +402,22 @@ const fn atan2_short(
     finish_short(negative, value, 45, mode)
 }
 
-/// [`atan2_turns`] for a scale up to [`SHORT_SCALE`], after its exact
-/// cases. The product by `1 / (2 pi)` is short by less than two units: an
-/// upper end gets them back.
+/// An angle in radians times `1 / (2 pi)`, both in units of 2^-45 of a
+/// step, for an angle below 2^63. The constant is rounded down and the
+/// product is short of the high half by two at most: the result is short
+/// by less than two units, and an upper end gets them back.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "the turns are below the radians, below 2^63"
 )]
+const fn in_turns_short(value: u64, upper: bool) -> u64 {
+    // INV_TAU.hi is 1 / (2 pi) in units of 2^-66.
+    let turns = high3(value, INV_TAU.hi) >> 2;
+    if upper { turns + 2 } else { turns }
+}
+
+/// [`atan2_turns`] for a scale up to [`SHORT_SCALE`], after its exact
+/// cases.
 const fn turns_short(
     lo: u64,
     hi: u64,
@@ -426,13 +436,7 @@ const fn turns_short(
         s,
         mode,
     );
-    // INV_TAU.hi is 1 / (2 pi) in units of 2^-66.
-    let turns = high3(value, INV_TAU.hi) >> 2;
-    let turns = if matches!(mode, Rounding::Ceil) {
-        turns + 2
-    } else {
-        turns
-    };
+    let turns = in_turns_short(value, matches!(mode, Rounding::Ceil));
     finish_short(negative, turns, 45, mode)
 }
 
@@ -1260,6 +1264,20 @@ mod tests {
         }
     }
 
+    /// As `an_upper_end_in_turns_gets_two_units`, for the short kernel:
+    /// 2 pi * 2^45 rounded down is one turn in units of 2^-45, less the
+    /// roundings, below two units; the upper end is not below.
+    #[test]
+    fn a_short_upper_end_in_turns_gets_two_units() {
+        let tau = ((1u128 << 64 | 0x921f_b544_42d1_8469) >> 17) as u64;
+        let lower = in_turns_short(tau, false);
+        assert!(lower <= 1 << 45 && lower > (1 << 45) - 2);
+        assert_eq!(in_turns_short(tau, true), lower + 2);
+        assert!(lower + 2 >= 1 << 45);
+        assert_eq!(in_turns_short(0, false), 0);
+        assert_eq!(in_turns_short(0, true), 2);
+    }
+
     /// The points of the tests of the short kernel: the axes, the
     /// diagonals, the ends of the range, the ends of the intervals of the
     /// table with the largest coordinates, and random points.
@@ -1429,7 +1447,7 @@ mod tests {
             assert!(beside_zero(u) <= u >> 5, "{u:#x}");
             worst = worst.max(err);
         };
-        check(SHORT_TINY - 128);
+        check((1 << SHORT_TINY) - 128);
         check(0);
         let mut s = 0x9e37_79b9_7f4a_7c15u64;
         for _ in 0..4_000 {
