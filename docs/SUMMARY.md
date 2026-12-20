@@ -36,6 +36,7 @@
 - [When to choose SafeNum](guide/comparison.md)
 - [Choosing a format](guide/choosing.md)
 - [What an operation costs](guide/cost.md)
+- [Against a reference: accuracy and speed](guide/reference-libraries.md)
 - [How the claims are checked](guide/verification.md)
 - [Proofs and their limits](guide/proofs.md)
 - [What a version promises](guide/stability.md)

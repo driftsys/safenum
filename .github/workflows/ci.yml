@@ -274,6 +274,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-user
           qemu-arm --version
       - run: just insn-count-check
+      # The comparison harness: the accuracy against CORE-MATH and the
+      # instructions against CMSIS-DSP, compared with the recorded reports.
+      - run: just compare-check
 
   # Kani proof harnesses (proofs/). Kani brings its own pinned nightly.
   kani:

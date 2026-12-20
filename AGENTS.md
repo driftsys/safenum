@@ -56,6 +56,11 @@ Rules that hold for every change:
   in its module, an oracle test (`tests/oracle_*.rs`), a grid test over the
   parameter ranges (`tests/grid_*.rs`), a Kani harness (`proofs/mod.rs`), and
   its entry in `docs/reference/` (which names those tests).
+- A new function of one argument also gets its row in the comparison harness
+  (`checks/compare`, described in `docs/guide/reference-libraries.md`): the
+  accuracy against CORE-MATH, and the speed against CMSIS-DSP where it has the
+  function. The two C libraries are references of the harness, never a
+  dependency of the crate.
 - The oracle and grid tests are one file per topic (`arith`, `convert`, `roots`,
   `text`, `signal`, `functions`, `wide`, `wide_functions`, `float`): add a test
   to the file of its topic, not to a new catch-all. Each file is its own test
@@ -87,6 +92,9 @@ just no-panic   # link check: no panic path in the public operations (part of `j
 just no-fmt     # link check: `checked_text` does not link core::fmt (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
+just compare-accuracy  # largest error of each function against CORE-MATH, and of CMSIS-DSP (needs a C compiler)
+just compare-speed  # instructions of a function and of its CMSIS-DSP counterpart (needs clang and qemu-arm)
+just compare-check  # the two reports, compared with checks/compare/*.txt (run in CI)
 just consts-check  # the numbers of src/consts.rs against checks/consts/gen.py (needs python3 and mpmath; run in CI)
 just kani       # Kani proof harnesses (needs cargo-kani)
 just kani-shard 0 4  # one part of them, as CI runs them side by side (needs jq)
