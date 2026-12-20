@@ -32,8 +32,8 @@ use crate::pow::{
 use crate::pow64;
 use crate::text::field;
 use crate::trig::{
-    COS_POLY, SIN_POLY, dec_sin_cos, dec_sin_cos_turns, fx_sin_cos, fx_sin_cos_turns, magnitude,
-    poly, reduce,
+    COS_POLY, SHORT_SCALE, SIN_POLY, dec_sin_cos, dec_sin_cos_turns, fx_sin_cos, fx_sin_cos_turns,
+    high3, magnitude, magnitude_short, poly, poly_short, reduce,
 };
 use crate::trig64;
 use crate::wide::U128;
@@ -2607,6 +2607,84 @@ fn trig_magnitude_total() {
         lo: (scale as u64) << 62,
     };
     assert!(!mid.lt(low) && !high.lt(mid));
+    assert!(!top.lt(high));
+}
+
+/// The three-product high half never panics and is the high half of the
+/// product, less at most two: for every pair of words made of two 8-bit
+/// values, one at the bottom and one at the top of each 32-bit half (the
+/// carries between the halves), and for the largest words.
+#[kani::proof]
+fn trig_high3_total() {
+    let word = || {
+        let (lo, hi): (u8, u8) = (kani::any(), kani::any());
+        if kani::any() {
+            ((hi as u64) << 56) | lo as u64
+        } else {
+            ((hi as u64) << 24) | ((lo as u64) << 32)
+        }
+    };
+    let (a, b) = (word(), word());
+    let got = high3(a, b);
+    let want = U128::mul(a, b).hi;
+    assert!(got <= want && want - got <= 2);
+    assert!(high3(u64::MAX, u64::MAX) == u64::MAX - 2);
+}
+
+/// The short polynomials never underflow, for every squared argument of
+/// 32 bits (the kernel passes at most 2^30): each partial sum stays
+/// within its leading coefficient.
+#[kani::proof]
+#[kani::unwind(8)]
+fn trig_poly_short_total() {
+    let z: u32 = kani::any();
+    assert!(poly_short(&COS_POLY, 6, z as u64) <= 0x4ef4f326f9177969);
+    assert!(poly_short(&SIN_POLY, 5, z as u64) <= 0x1a51a6625307d323);
+}
+
+/// The short kernel never panics, at the scales `2^16`, `10^4` and one,
+/// for the sine and the cosine, with and without the exact leading term,
+/// for the reduced arguments of 8 significant bits at the top of the
+/// range (up to one half) and at its bottom: the interval is ordered and
+/// stays within the scale, and within an exact leading term.
+#[kani::proof]
+#[kani::unwind(8)]
+fn trig_magnitude_short_total() {
+    let k: u8 = kani::any();
+    kani::assume(k != 0);
+    let g = if kani::any() {
+        U128 {
+            hi: (k as u64) << 56,
+            lo: 0,
+        }
+    } else {
+        U128 {
+            hi: 0,
+            lo: k as u64,
+        }
+    };
+    kani::assume(g.hi <= 1 << 63);
+    let scale: u32 = if kani::any() {
+        SHORT_SCALE
+    } else if kani::any() {
+        10_000
+    } else {
+        1
+    };
+    let cosine: bool = kani::any();
+    let exact: Option<u32> = if kani::any() { Some(kani::any()) } else { None };
+    let (low, mid, high) = magnitude_short(g, scale, cosine, exact);
+    assert!(!mid.lt(low) && !high.lt(mid));
+    let top = match exact {
+        Some(a) if !cosine => U128 {
+            hi: a as u64 >> 2,
+            lo: (a as u64) << 62,
+        },
+        _ => U128 {
+            hi: scale as u64 >> 2,
+            lo: (scale as u64) << 62,
+        },
+    };
     assert!(!top.lt(high));
 }
 

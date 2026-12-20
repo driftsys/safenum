@@ -773,8 +773,10 @@ impl<const D: u32> Dec32<D> {
     ///
     /// The result is faithful: a nearest mode is within `(1/2 + 2^-25)` of
     /// a step of the true value; `Floor` never returns a value above it and
-    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. `sin(0)` is
-    /// zero, and the magnitude never exceeds one nor that of `self`.
+    /// `Ceil` never one below, within `(1 + 2^-24)` of a step. For
+    /// `D <= 4`, where a shorter computation is enough, the two bounds are
+    /// `(1/2 + 2^-19)` and `(1 + 2^-18)`. `sin(0)` is zero, and the
+    /// magnitude never exceeds one nor that of `self`.
     ///
     /// ```
     /// use safenum::{Dec32, Rounding};

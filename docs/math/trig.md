@@ -38,6 +38,15 @@ bound derived below is smaller, \\( \eta \le 2^{-57} S \\) with \\( S \\) the
 scale, at most \\( 2^{-27} \\); the stated value is the one common to the
 faithful functions.
 
+**The small formats.** Where the scale is at most \\( 2^{16} \\), that is in
+`Fx32<F>` for \\( F \le 16 \\) and in `Dec32<D>` for \\( D \le 4 \\), the same
+table holds with \\( \eta = 2^{-19} \\). Such a format has few fraction bits, so
+its result needs fewer bits of the sine: these formats are served by
+[a shorter kernel](#the-short-kernel), with the derived bound \\( \eta \le
+2^{-35} S \\), which costs about a third less. The bound is still far within the
+\\( 2^{-16} \\) that the [precision contract](functions.md) allows. Every other
+property of this page holds in these formats as in the others.
+
 **Exact points.** \\( \sin 0 = 0 \\) and \\( \cos 0 = 1 \\) in every mode. No
 other argument has a representable result, nor one halfway between two values:
 the sine and the cosine of a rational \\( x \ne 0 \\) are irrational (they are
@@ -91,7 +100,9 @@ The argument is counted in quarter turns:
    \\( g \\) is first normalised, so that it keeps 64 significant bits however
    small it is. The leading term of the cosine is exact. That of the sine is the
    raw argument itself when \\( q = 0 \\), since then \\( b = \lvert a \rvert
-   \\) exactly; otherwise it is a product by \\( \pi / 2 \\) on 64 bits.
+   \\) exactly; otherwise it is a product by \\( \pi / 2 \\) on 64 bits. Up to
+   the scale \\( 2^{16} \\) the same expressions are computed by
+   [the short kernel](#the-short-kernel).
 4. **Interval and rounding.** The kernel returns three values in units of \\(
    2^{-62} \\) of a step: a lower end, a best value and an upper end of the
    magnitude. `Floor` rounds the lower end down, `Ceil` rounds the upper end up
@@ -176,6 +187,79 @@ returns at most \\( S \\). For the sine with \\( q = 0 \\) the term is \\(
 and its sine is below it by more than \\( 0.07 S \\) steps, far more than the
 width of the interval.
 
+## The short kernel
+
+One step of a format of scale \\( S \le 2^{16} \\) is at least \\( 2^{-16} \\),
+so an error of \\( 2^{-35} \\) relative to one is at most \\( 2^{-19} \\) of a
+step. The formats `Fx32<F>` up to \\( F = 16 \\) and `Dec32<D>` up to \\( D = 4
+\\) take a kernel that computes the same two expressions,
+
+\\[ S \cos \theta = S - S z B(z), \qquad S \sin \theta = b - b z A(z), \\]
+
+to that precision, with multiplications of 32 bits by 32 bits:
+
+- \\( g \\) is taken in units of \\( 2^{-64} \\) and is not normalised: the
+  error allowed is absolute, not relative to \\( g \\);
+- the high half of a product of two 64-bit words is the sum of three products of
+  their halves. The product of the two low halves is left out, and the two cross
+  products are truncated: the sum is the true high half, less at most two;
+- \\( B \\) is cut after 6 terms and \\( A \\) after 5, and \\( z \\) is given
+  to Horner's rule in units of \\( 2^{-32} \\), so that a step is two products
+  of 32 bits.
+
+The reduction, the quadrant, the exact leading terms and the rounding of the
+interval are those of the method above.
+
+**The derivation.** A unit is \\( 2^{-62} \\) relative to one; the result in
+steps is \\( S \\) times that.
+
+- _The square._ The truncation of \\( g \\) lowers \\( g^2 \\) by less than \\(
+  2 g \cdot 2^{-64} \le 2^{-64} \\), and the three products by less than three
+  more: \\( z \\) in units of \\( 2^{-64} \\) is below \\( g^2 \\) by less than
+  4, that is one unit. Cut to \\( 2^{-32} \\) for the polynomial, it is below
+  \\( g^2 \\) by less than \\( 2^{-32} + 2^{-62} \\).
+- _The polynomials._ The derivative of \\( B \\) is at most its second
+  coefficient, 0.2537, and that of \\( A \\) at most 0.0507: the cut of \\( z
+  \\) moves \\( B \\) by less than \\( 2^{28.03} \\) units and \\( A \\) by less
+  than \\( 2^{25.70} \\). The series alternate with decreasing terms, so the
+  terms left out weigh less than the first of them: \\( (\pi / 2)^{14} z^6 / 14!
+  < 2^{-39.2} \\) for the cosine and \\( (\pi / 2)^{12} z^5 / 13! < 2^{-34.7}
+  \\) for the sine, that is \\( 2^{22.8} \\) and \\( 2^{27.3} \\) units. The
+  rounded coefficients and the truncated steps add less than 2 units, as in the
+  full kernel. In all, \\( B \\) is within \\( 2^{28.07} \\) units and \\( A \\)
+  within \\( 2^{27.72} \\).
+- _The correction of the cosine._ \\( z B \\) carries the error of \\( B \\)
+  times \\( z \le 1/4 \\), that of \\( z \\) times \\( B \le 1.24 \\), and three
+  units of its product: less than \\( 2^{26.07} + 5 < 2^{26.1} \\) units. The
+  product by \\( S \\) is exact, and so is the leading term.
+- _The sine._ \\( t = \pi g / 2 \\) is within 4 units: 0.4 from \\( g \\), 0.3
+  from the rounded constant, 3 from the product. \\( z A \\) is within \\(
+  2^{25.72} + 5 \\) units as above, and the correction \\( t \cdot z A \\), with
+  \\( t \le 0.786 \\) and \\( z A \le 0.11 \\), within \\( 0.786 (2^{25.72} + 5)
+  - 0.44 + 3 < 2^{25.4} \\). The leading term is exact when \\( q = 0 \\);
+    otherwise it is \\( t S \\), within 4 units for each unit of the scale.
+- _The reduction_ moves the result by less than \\( 2^{-34} \\) unit.
+
+The best value is therefore within \\( 2^{26.1} \\) units of the true one,
+relative to one. The code allows \\( 2^{27} \\) units for each unit of the scale
+on the correction, and four more on a computed leading term:
+
+\\[ \eta \le 2^{27 - 62} S = 2^{-35} S \le 2^{-19}. \\]
+
+**The interval.** Each end is the best value moved by that allowance, so the
+true value is inside, and an end is away from it by less than \\( (2^{27} + 4 +
+2^{26.1}) S < 2^{28} S \\) units, that is \\( 2^{-34} S \le 2^{-18} = 2 \eta \\)
+of a step. The upper end is cut at an exact leading term as in the full kernel,
+so the range, the sign and the results beside zero are those stated above: for
+one raw step the sine is the argument, or one step less toward zero, and the
+cosine is one, or one step less under `Floor` and `Trunc`.
+
+**The threshold.** \\( 2^{16} \\) is a choice. The same kernel would give \\(
+2^{-16} \\) of a step at the scale \\( 2^{19} \\), the limit of the contract; at
+\\( 2^{16} \\) it keeps a factor of eight below that limit and serves the most
+common binary format, `Fx32<16>`. A wider kernel for the formats in between
+would need its own derivation and its own tests.
+
 ## Directed modes near a representable value
 
 The contract allows a directed mode to return the next value outward when the
@@ -196,14 +280,32 @@ neighbour: the cosine of the raw argument 2 030 272 424 is -337 806 298.500 000
 000 06 steps, and the three nearest modes return -337 806 298, at \\(
 \tfrac{1}{2} + 2^{-33.9} \\) of the true value.
 
-**Not beside the fixed values.** The interval is relative to the correction and
-to the leading term, not to one. Beside zero the leading term of the sine is
-exact, and the results are correctly rounded. Beside a multiple of \\( \pi / 2
-\\) the result that is close to zero is known to \\( 2^{-58} \\) of the reduced
-argument plus four units of the kernel, far below one step of the result (a
-relative \\( 2^{-48} \\) at the closest approach in `Fx32<24>`), and the result
-that is close to one stays strictly below one: `Ceil` returns one, `Floor` one
-step less.
+**More often, in the small formats.** The interval of the short kernel is \\(
+2^{-34} S \\) steps wide at most: \\( 2^{-18} \\) in `Fx32<16>`. The two kernels
+were compared on every positive argument of `Fx32<16>`, \\( 2^{31} \\) values,
+where the full kernel is correctly rounded but for a handful of arguments. The
+short one returns the next value outward under `Floor` for 4 081 sines and 4 008
+cosines, under `Ceil` for 4 009 and 4 110, and the further neighbour in a
+nearest mode for 210 and 227: one argument in 500 000 for a directed mode, one
+in ten million for a nearest one. In `Dec32<4>` the counts are 620 and 624, 619
+and 606, 37 and 34. Three of these arguments are pinned by a unit test. In
+`Fx32<16>` the sine of the raw argument 510 752 is 65 415.999 999 12 steps:
+`Floor` returns 65 415 and `Ceil` 65 417. In `Dec32<4>` the sine of the raw
+argument 5 646 032 is -7 729.500 000 02 steps, and the three nearest modes
+return -7 729.
+
+**Not beside the fixed values.** In the full kernel the interval is relative to
+the correction and to the leading term, not to one. Beside zero the leading term
+of the sine is exact, and the results are correctly rounded. Beside a multiple
+of \\( \pi / 2 \\) the result that is close to zero is known to \\( 2^{-58} \\)
+of the reduced argument plus four units of the kernel, far below one step of the
+result (a relative \\( 2^{-48} \\) at the closest approach in `Fx32<24>`), and
+the result that is close to one stays strictly below one: `Ceil` returns one,
+`Floor` one step less. The short kernel has an absolute allowance, \\( 2^{-35} S
+\\) of a step on each side, and keeps the same results at these points: its
+upper end is cut at the exact leading term, and beside a multiple of \\( \pi / 2
+\\) the result that is close to zero is far less than one step, of the true
+sign.
 
 ## One reduction for both: `sin_cos`
 
@@ -271,10 +373,11 @@ the sine of a rational number of turns is rational only when it is 0, \\( \pm
 taken at twelfths of a turn only: the denominator of such an angle is a multiple
 of 3, which no binary and no decimal scale is. Every other result is irrational.
 
-**The bound.** Elsewhere the kernel is that of the angle in radians, on a rest
-with a smaller error, with the leading term of the sine always computed (the
-general case of the derivation). The stated bound, the derived bound \\( \eta
-\le 2^{-57} S \\), the range \\( \lvert r \rvert \le S \\), the sign and the
+**The bound.** Elsewhere the kernel is that of the angle in radians, the short
+one up to the scale \\( 2^{16} \\), on a rest with a smaller error, with the
+leading term of the sine always computed (the general case of the derivation).
+The stated bounds, the derived bounds \\( \eta \le 2^{-57} S \\) and \\( \eta
+\le 2^{-35} S \\), the range \\( \lvert r \rvert \le S \\), the sign and the
 symmetries hold as above. The property that the sine does not exceed its
 argument is one of radians and does not apply.
 
@@ -294,13 +397,16 @@ Against a reference computed with 256 fractional bits, on the sample of the unit
 test (another sample can give a slightly different worst case, within the
 derived bound):
 
-| Quantity                   | Derived bound | Measured worst case | Sample                                                                                                      |
-| -------------------------- | ------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Result, reduction included | 32 units      | 1.00 unit           | every format: the raw values closest to a multiple of \\( \pi / 2 \\), fixed fractions of a turn, 80 random |
-| Width of the interval      | 64 units      | within              | the same sample                                                                                             |
+| Quantity                            | Derived bound            | Measured worst case    | Sample                                                                                                                                     |
+| ----------------------------------- | ------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Result, reduction included          | 32 units                 | 0.77 unit              | every format above the scale \\( 2^{16} \\): the raw values closest to a multiple of \\( \pi / 2 \\), fixed fractions of a turn, 80 random |
+| Width of the interval               | 64 units                 | within                 | the same sample                                                                                                                            |
+| Result of the short kernel          | \\( 2^{26.1} \\) units   | \\( 2^{25.9} \\) units | every format up to the scale \\( 2^{16} \\): the same sample, and 6 000 random arguments in each of five formats                           |
+| Width of the interval, short kernel | \\( 2^{28} + 8 \\) units | within                 | the same sample                                                                                                                            |
 
 A unit is \\( 2^{-62} \\) relative to one. An error of one unit is \\( 2^{-32}
-\\) of a step in the finest format.
+\\) of a step in the finest format, and \\( 2^{25.9} \\) units are \\( 2^{-20.1}
+\\) of a step in `Fx32<16>`.
 
 ## Cost
 
@@ -311,6 +417,15 @@ cosine, five or seven for the sine: 15 to 19 in all. Each is four 32-bit by
 argument. The constants are eleven 128-bit inverses of \\( \pi \\), 19
 coefficients and \\( \pi / 2 \\): 336 bytes.
 
+The short kernel replaces everything after the reduction: three 32-bit
+multiplications for the square, two for each of the 6 or 5 steps of the
+polynomial, three for the correction of the cosine and nine for that of the sine
+and its leading term, and one or two products by the scale. On the measured
+target a sine of `Fx32<16>` takes about 320 instructions in the mean, 370 at
+most, where the full kernel takes about 490 and 610
+([What an operation costs](../guide/cost.md)). It adds no constant: it reads the
+first coefficients of the same tables.
+
 Monotonicity is not claimed for these functions.
 
 ## Checked by
@@ -319,17 +434,31 @@ Monotonicity is not claimed for these functions.
   (`tables_are_the_documented_values`); `polynomial_alternates` and
   `reduction_splits_the_product` check the two steps;
   `kernel_contains_the_true_value` asserts that the interval contains the true
-  value, and the two measurements above against their bounds; `zero_is_exact`,
-  `rounds_once_in_every_mode` (one column per mode, both signs),
+  value, and the measurements above against their bounds, for each kernel;
+  `zero_is_exact`, `rounds_once_in_every_mode` and
+  `fine_formats_round_once_in_every_mode` (one column per mode, both signs, for
+  the short kernel and for the full one),
   `beside_zero_the_results_are_correctly_rounded`,
   `beside_a_quarter_turn_the_sine_stays_below_one` and `never_above_one` cover
   the fixed properties.
+- The short kernel, in `src/trig.rs`: `high3_is_the_high_half_less_at_most_two`
+  and `short_polynomial_is_the_cut_one` check its two steps;
+  `short_interval_is_the_stated_allowance` its allowances and the cut at an
+  exact leading term; `short_kernel_is_for_the_small_scales` the threshold;
+  `short_kernel_is_within_its_bound` the derived bound on a denser sample;
+  `short_kernel_steps_outward_beside_a_boundary` pins three of the arguments
+  found by the comparison of the two kernels. Oracle test
+  `trig_short_kernel_boundaries`: fourteen such arguments, both signs, every
+  mode, which honour the contract with \\( \eta = 2^{-35} S \\) and would not
+  with the bound of the full kernel. Kani harnesses `trig_high3_total`,
+  `trig_poly_short_total` and `trig_magnitude_short_total`.
 - Unit tests `trig_known_values` (`src/fx.rs`, `src/dec.rs`): values from an
   independent computation with 700 bits, in the six modes; the raw values
   closest to a multiple of \\( \pi / 2 \\), both signs, both ends of the range.
-- Oracle tests `trig_*`: random arguments in six formats of each type, small
-  arguments, arguments beside the multiples of \\( \pi / 2 \\); the faithful
-  bound is checked against the reference, and the symmetries between the modes.
+- Oracle tests `trig_*`: random arguments in eight formats of each type, four on
+  each side of the threshold, small arguments, arguments beside the multiples of
+  \\( \pi / 2 \\); the faithful bound of the format is checked against the
+  reference, and the symmetries between the modes.
 - Grid test `grid_trig`: every `F` and every `D`, every mode; the six results of
   one argument checked against each other.
 - Exhaustive test `trig_small_arguments`: every raw value of a range around

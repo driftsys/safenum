@@ -418,11 +418,27 @@ pub fn check_powi(
 /// `2^-27` at the largest scale.
 pub const TRIG_ETA_LOG2: u32 = 57;
 
+/// The largest scale of the short kernel of the sine and cosine, and its
+/// bound: `2^-35` of the scale, in steps, so `2^-19` at that scale.
+pub const TRIG_SHORT_SCALE: u64 = 1 << 16;
+pub const TRIG_SHORT_ETA_LOG2: u32 = 35;
+
+/// The bound of the 32-bit sine and cosine in a format of scale `den`:
+/// that of the kernel that serves it.
+pub fn trig_eta(den: u64) -> Big {
+    if den <= TRIG_SHORT_SCALE {
+        Big::real(den).shr(TRIG_SHORT_ETA_LOG2)
+    } else {
+        Big::real(den).shr(TRIG_ETA_LOG2)
+    }
+}
+
 /// Does `got` honour the contract of `sin` (or `cos`) for `raw / den`?
 ///
 /// * `sin(0) = 0` and `cos(0) = 1`, exactly;
-/// * elsewhere the result is faithful, with `eta = 2^-57` of the scale,
-///   and never of the sign opposite to the true one;
+/// * elsewhere the result is faithful, with `eta = 2^-57` of the scale
+///   (`2^-35` of it up to the scale `2^16`: [`trig_eta`]), and never of
+///   the sign opposite to the true one;
 /// * the magnitude never exceeds one, nor, for the sine, that of the
 ///   argument.
 pub fn check_trig(
@@ -450,9 +466,7 @@ pub fn check_trig(
     if got != 0 && (got < 0) != negative {
         return Err(format!("{got} has the sign opposite to the true result"));
     }
-    // The derived bound: 2^-57 of the scale.
-    let eta = Big::real(den).shr(TRIG_ETA_LOG2);
-    check_faithful_signed(Some(got), negative, &y, mode, &eta)
+    check_faithful_signed(Some(got), negative, &y, mode, &trig_eta(den))
 }
 
 /// The bound of the arctangent: `eta = 2^-34`.
@@ -678,8 +692,7 @@ fn check_turns(
     if wide {
         check_faithful_wide(Some(got), negative, &y, mode, &trig_eta_wide(den))
     } else {
-        let eta = Big::real(den).shr(TRIG_ETA_LOG2);
-        check_faithful_signed(Some(got as i32), negative, &y, mode, &eta)
+        check_faithful_signed(Some(got as i32), negative, &y, mode, &trig_eta(den))
     }
 }
 
