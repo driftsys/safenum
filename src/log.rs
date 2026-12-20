@@ -202,6 +202,16 @@ const SHORT_TERMS: usize = 5;
 /// 2^-59: 21 bits less.
 pub(crate) const SHORT_SHIFT: u32 = 21;
 
+/// `h * z / 2^32` rounded down, for `z` below 2^32: two products of 32
+/// bits. The product of the high half is whole, so only the low one is cut.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "z and the halves of h are below 2^32, so the two products fit and their sum is below h"
+)]
+const fn times32(h: u64, z: u64) -> u64 {
+    (h >> 32) * z + (((h & 0xffff_ffff) * z) >> 32)
+}
+
 /// [`log2_int`] to 2^-37, for the formats of a scale up to
 /// [`SHORT_SCALE`], with products of 32 bits: within 2^21.8 units of the
 /// true value, and exact when `a` is a power of two.
@@ -241,8 +251,7 @@ pub(crate) const fn log2_short(a: u32) -> u64 {
         let Some(q) = at(c, n) else {
             return 0;
         };
-        // h * |r|, less at most one.
-        let t = (h >> 32) * z + (((h & 0xffff_ffff) * z) >> 32);
+        let t = times32(h, z);
         h = if negative {
             q.unsigned_abs() + t
         } else {
@@ -708,6 +717,27 @@ mod tests {
         assert!(worst.cmp(&Big::real(180).div_u64(100)) == Ordering::Less);
     }
 
+    /// The product of the short polynomial, against the one on 128 bits:
+    /// the quotient by 2^32, rounded down. Both halves of `h` count.
+    #[test]
+    fn times32_is_the_product() {
+        // By hand: the high half alone, the low half alone, and both.
+        assert_eq!(times32(5 << 32, 7), 35);
+        assert_eq!(times32(0xffff_ffff, 1 << 26), (1 << 26) - 1);
+        assert_eq!(times32((3 << 32) | (1 << 31), 10), 35);
+        // (2^32 - 1)^2 + (2^32 - 2) = 2^64 - 2^32 - 1.
+        assert_eq!(times32(u64::MAX, u32::MAX as u64), u64::MAX - (1 << 32));
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let (h, z) = (x, x.rotate_left(21) >> 38);
+            let want = ((h as u128 * z as u128) >> 32) as u64;
+            assert_eq!(times32(h, z), want, "{h:#x} {z:#x}");
+        }
+    }
+
     /// The error of `log2_short`, in units of 2^-38, as a fixed-point real.
     fn short_error(a: u32) -> Big {
         let got = Big::from_u64(log2_short(a)).shl(FRAC - 38);
@@ -873,9 +903,36 @@ mod tests {
         // The same value, one bit finer: 2 * (161 035.000 000 83 - ln 2 *
         // 2^16) = 231 217.12.
         assert_eq!(got, Some(231_217));
-        // The three functions of each type, on each side of the threshold:
-        // the short kernel differs from the full one in units, so the wide
-        // values tell which one ran.
+        // The six functions at an argument where the two kernels differ
+        // under Floor (found in the same way): each takes the short one at
+        // the threshold.
+        type FxLog = fn(i32, u32, Rounding) -> Option<i32>;
+        type DecLog = fn(i32, usize, Rounding) -> Option<i32>;
+        let fx: [(i32, (u64, u32), FxLog); 3] = [
+            (764_941, LN_2_POW10[0], fx_ln),
+            (2_166_731, POW10_SCALE[0], fx_log2),
+            (865_807, LOG10_2_POW10[0], fx_log10),
+        ];
+        for (raw, (m, s), call) in fx {
+            let (a, off) = (raw as u32, 16 << 59);
+            let short = log_scaled_short(a, off, m, s - 16, Floor);
+            assert_ne!(short, log_scaled(a, off, m, s - 16, Floor), "{raw}");
+            assert_eq!(call(raw, 16, Floor), short, "{raw}");
+        }
+        type Tables = [(u64, u32); 10];
+        let dec: [(i32, &Tables, DecLog); 3] = [
+            (15_127_735, &LN_2_POW10, dec_ln),
+            (33_757_679, &POW10_SCALE, dec_log2),
+            (7_120_328, &LOG10_2_POW10, dec_log10),
+        ];
+        for (raw, table, call) in dec {
+            let (a, off, (m, s)) = (raw as u32, LOG2_POW10[4], table[4]);
+            let short = log_scaled_short(a, off, m, s, Floor);
+            assert_ne!(short, log_scaled(a, off, m, s, Floor), "{raw}");
+            assert_eq!(call(raw, 4, Floor), short, "{raw}");
+        }
+        // The three functions of each type, on each side of the threshold,
+        // on other arguments.
         for raw in [3, 12_345, 764_941, 7_017_810, i32::MAX] {
             let a = raw as u32;
             for mode in MODES {
