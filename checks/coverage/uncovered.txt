@@ -34,7 +34,7 @@ src/log.rs | return None; | 1
 src/log64.rs | return ZERO; | 4
 src/pow.rs | None => None, | 2
 src/pow.rs | return None; | 2
-src/pow.rs | return int; | 4
+src/pow.rs | return int; | 2
 src/pow64.rs | None => None, | 2
 src/pow64.rs | return (false, ZERO, 128); | 2
 src/pow64.rs | return None; | 1

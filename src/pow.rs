@@ -614,7 +614,7 @@ pub(crate) const POW10: [u32; 10] = [
 /// logarithm, and exact when `a` is a power of two.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62; the table of coefficients is not empty, and n > 0 in the loop"
+    reason = "a is at most 2^31 and not a power of two here: e <= 30; m < 2^31 and inv1 < 2^32, so p1 < 2^63; p1 is within 2^56 of 2^62"
 )]
 pub(crate) const fn log2_wide(a: u32) -> U128 {
     // a = 2^e * m with m in [1, 2).
@@ -666,17 +666,15 @@ pub(crate) const fn log2_wide(a: u32) -> U128 {
     // by |r2|, brought back to those units, is a shift by 94 bits of a
     // product by a value of 96 bits. The sum starts at the last
     // coefficient: there is nothing to multiply before it.
-    let mut n = WIDE_POLY.len() - 1;
-    let Some(mut h) = at(&WIDE_POLY, n) else {
-        return int;
-    };
-    while n > 0 {
-        n -= 1;
-        let Some(q) = at(&WIDE_POLY, n) else {
-            return int;
-        };
+    // The table is read from its end with a pattern, not with an index:
+    // the loop has no counter to keep in range.
+    let [lower @ .., last] = &WIDE_POLY;
+    let mut h = *last;
+    let mut rest: &[U128] = lower;
+    while let [head @ .., q] = rest {
         let t = h.mul_shr94(r_lo, r_hi);
         h = if neg { q.add(t) } else { q.sub(t) };
+        rest = head;
     }
     let p = h.mul_shr94(r_lo, r_hi);
     // log2(m) = -log2(inv1) - log2(inv2) + log2(1 + r2), in (0, 1). The
