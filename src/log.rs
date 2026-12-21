@@ -5,6 +5,7 @@
 
 use crate::Rounding;
 use crate::convert::{at, to_i32};
+use crate::trig::high3;
 use crate::wide::U128;
 
 /// `round(2^32 / (1 + (2i + 1) / 64))` for `i` in `0..32`.
@@ -190,6 +191,79 @@ pub(crate) const fn log2_int(a: u32) -> u64 {
     ((e as u64) << 59) + (frac >> 3)
 }
 
+/// The largest scale served by [`log2_short`]: 2^16, so `Fx32<F>` up to
+/// `F = 16` and `Dec32<D>` up to `D = 4`.
+pub(crate) const SHORT_SCALE: u32 = 1 << 16;
+/// The largest `F` of that scale.
+const SHORT_F: u32 = 16;
+/// The terms of the polynomial that the short kernel keeps.
+const SHORT_TERMS: usize = 5;
+/// The short kernel works in units of 2^-38 of the base-2 logarithm, not
+/// 2^-59: 21 bits less.
+pub(crate) const SHORT_SHIFT: u32 = 21;
+
+/// `h * z / 2^32` rounded down, for `z` below 2^32: two products of 32
+/// bits. The product of the high half is whole, so only the low one is cut.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "z and the halves of h are below 2^32, so the two products fit and their sum is below h"
+)]
+const fn times32(h: u64, z: u64) -> u64 {
+    (h >> 32) * z + (((h & 0xffff_ffff) * z) >> 32)
+}
+
+/// [`log2_int`] to 2^-37, for the formats of a scale up to
+/// [`SHORT_SCALE`], with products of 32 bits: within 2^21.8 units of the
+/// true value, and exact when `a` is a power of two.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "a is below 2^31 and not a power of two here: e <= 30; m < 2^31 and inv < 2^32, so p < 2^63; each difference is taken in the branch where it is not negative; z < 2^26 and the halves of h are below 2^32; h stays below 1.02 * 1.45 * 2^62; rho < 2^56; the table entry is below 2^62 and w below 2^57; e * 2^59 + 2^61 < 2^64"
+)]
+pub(crate) const fn log2_short(a: u32) -> u64 {
+    let e = (a | 1).ilog2();
+    if a.is_power_of_two() {
+        return (e as u64) << 38;
+    }
+    let m = a << (30 - e);
+    let i = ((m >> 25) & 31) as usize;
+    let (Some(inv), Some(table)) = (at(&LOG2_INV, i), at(&LOG2_TABLE, i)) else {
+        return 0;
+    };
+    // m * inv = 1 + r exactly, with |r| < 1/64: its sign, and |r| * 2^62.
+    let p = m as u64 * inv as u64;
+    let negative = p < 1 << 62;
+    let rho = if negative {
+        (1 << 62) - p
+    } else {
+        p - (1 << 62)
+    };
+    // |r| in units of 2^-32 for the polynomial.
+    let z = rho >> 30;
+    // log2(1 + r) = r (q1 - r (q2 - ...)): the coefficients alternate, so
+    // for a negative r every term has the sign of the first.
+    let Some((c, _)) = LOG2_POLY.split_at_checked(SHORT_TERMS) else {
+        return 0;
+    };
+    let mut h = 0u64;
+    let mut n = c.len();
+    while n > 0 {
+        n -= 1;
+        let Some(q) = at(c, n) else {
+            return 0;
+        };
+        let t = times32(h, z);
+        h = if negative {
+            q.unsigned_abs() + t
+        } else {
+            q.unsigned_abs() - t
+        };
+    }
+    // |log2(1 + r)| in units of 2^-62, less at most two.
+    let w = high3(rho << 2, h);
+    let frac = if negative { table - w } else { table + w };
+    ((e as u64) << 38) + (frac >> 24)
+}
+
 /// `(log - off) * mant` as a sign (`true` for negative) and a
 /// magnitude, where `log` is `log2_int(a)`, `off` is a multiple of 2^-59 and the product is in
 /// units of 2^-59 of the constant: within `LOG_ERR * mant` of the true
@@ -212,11 +286,28 @@ const fn log_scaled(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> 
     log_round(log2_int(a), off, mant, shift, mode)
 }
 
+/// [`log_scaled`] with the short kernel, for a scale of at most
+/// [`SHORT_SCALE`]: the same value in units of 2^-38, so that the allowance
+/// of `log_round`, `LOG_ERR` units, is 2^21 times wider.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the shift is a constant of the tables less at most 16, 33 at least"
+)]
+const fn log_scaled_short(a: u32, off: u64, mant: u64, shift: u32, mode: Rounding) -> Option<i32> {
+    log_round(
+        log2_short(a),
+        off >> SHORT_SHIFT,
+        mant,
+        shift - SHORT_SHIFT,
+        mode,
+    )
+}
+
 /// The scaling and the rounding of `log_scaled`, for a logarithm `log` in
 /// units of 2^-59.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "the shift is at most 65, a constant of the tables; mag < 2^36"
+    reason = "the shift is at most 65, a constant of the tables; mag < 2^57"
 )]
 pub(crate) const fn log_round(
     log: u64,
@@ -287,7 +378,7 @@ pub(crate) const fn log_round(
         ),
         _ => (neg, wide.shr_round(n, mode)),
     };
-    // The shift is at least 92 bits: the magnitude is below 2^36.
+    // The shift is at least 71 bits: the magnitude is below 2^57.
     let mag = mag.lo.cast_signed();
     exact(if neg { -mag } else { mag })
 }
@@ -321,6 +412,9 @@ pub(crate) const fn fx_log2(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
         return exact((a.trailing_zeros() as i64 - f as i64) * (1 << f));
     }
     let (mant, shift) = POW10_SCALE[0];
+    if f <= SHORT_F {
+        return log_scaled_short(a, (f as u64) << 59, mant, shift - f, mode);
+    }
     log_scaled(a, (f as u64) << 59, mant, shift - f, mode)
 }
 
@@ -337,6 +431,9 @@ pub(crate) const fn fx_ln(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
         return Some(0);
     }
     let (mant, shift) = LN_2_POW10[0];
+    if f <= SHORT_F {
+        return log_scaled_short(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode);
+    }
     log_scaled(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode)
 }
 
@@ -356,6 +453,9 @@ pub(crate) const fn fx_log10(raw: i32, f: u32, mode: Rounding) -> Option<i32> {
         }
     }
     let (mant, shift) = LOG10_2_POW10[0];
+    if f <= SHORT_F {
+        return log_scaled_short(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode);
+    }
     log_scaled(raw.unsigned_abs(), (f as u64) << 59, mant, shift - f, mode)
 }
 
@@ -390,6 +490,9 @@ pub(crate) const fn dec_log2(raw: i32, d: usize, mode: Rounding) -> Option<i32> 
             return exact(-(q.trailing_zeros() as i64) * scale as i64);
         }
     }
+    if scale <= SHORT_SCALE {
+        return log_scaled_short(a, off, mant, shift, mode);
+    }
     log_scaled(a, off, mant, shift, mode)
 }
 
@@ -405,6 +508,9 @@ pub(crate) const fn dec_ln(raw: i32, d: usize, mode: Rounding) -> Option<i32> {
     }
     if raw.unsigned_abs() == scale {
         return Some(0);
+    }
+    if scale <= SHORT_SCALE {
+        return log_scaled_short(raw.unsigned_abs(), off, mant, shift, mode);
     }
     log_scaled(raw.unsigned_abs(), off, mant, shift, mode)
 }
@@ -427,6 +533,9 @@ pub(crate) const fn dec_log10(raw: i32, d: usize, mode: Rounding) -> Option<i32>
     if let Some(k) = power_of_ten(raw.unsigned_abs()) {
         // k and d are at most 9.
         return exact((k.cast_signed() as i64 - d.cast_signed() as i64) * scale as i64);
+    }
+    if scale <= SHORT_SCALE {
+        return log_scaled_short(raw.unsigned_abs(), off, mant, shift, mode);
     }
     log_scaled(raw.unsigned_abs(), off, mant, shift, mode)
 }
@@ -606,6 +715,334 @@ mod tests {
         // The measured worst case recorded in the book: 1.79.
         assert!(worst.cmp(&Big::real(178).div_u64(100)) == Ordering::Greater);
         assert!(worst.cmp(&Big::real(180).div_u64(100)) == Ordering::Less);
+    }
+
+    /// The product of the short polynomial, against the one on 128 bits:
+    /// the quotient by 2^32, rounded down. Both halves of `h` count.
+    #[test]
+    fn times32_is_the_product() {
+        // By hand: the high half alone, the low half alone, and both.
+        assert_eq!(times32(5 << 32, 7), 35);
+        assert_eq!(times32(0xffff_ffff, 1 << 26), (1 << 26) - 1);
+        assert_eq!(times32((3 << 32) | (1 << 31), 10), 35);
+        // (2^32 - 1)^2 + (2^32 - 2) = 2^64 - 2^32 - 1.
+        assert_eq!(times32(u64::MAX, u32::MAX as u64), u64::MAX - (1 << 32));
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let (h, z) = (x, x.rotate_left(21) >> 38);
+            let want = ((h as u128 * z as u128) >> 32) as u64;
+            assert_eq!(times32(h, z), want, "{h:#x} {z:#x}");
+        }
+    }
+
+    /// The error of `log2_short`, in units of 2^-38, as a fixed-point real.
+    fn short_error(a: u32) -> Big {
+        let got = Big::from_u64(log2_short(a)).shl(FRAC - 38);
+        got.abs_diff(&log2_real(a as u64)).shl(38)
+    }
+
+    #[test]
+    fn short_kernel_is_within_its_derived_bound() {
+        // Derived in docs/math/log.md: below 2.74 units of 2^-38.
+        let bound = Big::real(274).div_u64(100);
+        let mut worst = Big::zero();
+        let mut check = |a: u32| {
+            let err = short_error(a);
+            assert!(err.cmp(&bound) == Ordering::Less, "log2_short({a})");
+            if err.cmp(&worst) == Ordering::Greater {
+                worst = err;
+            }
+        };
+        for a in 1..=4096 {
+            check(a);
+        }
+        // Both ends of each table interval, where |r| is largest, at
+        // several exponents.
+        for e in [6, 7, 12, 20, 29, 30] {
+            for i in 0..32u32 {
+                let lo = (32 + i) << (e - 5);
+                check(lo);
+                check(lo + 1);
+                check(lo + (1 << (e - 5)) - 1);
+            }
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..20_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let a = (x >> 33) as u32;
+            check(a.max(1) >> (x % 31) as u32 | 1);
+        }
+        check(i32::MAX as u32);
+        // The measured worst case recorded in the book: 1.40.
+        assert!(
+            worst.cmp(&Big::real(SHORT_WORST.0).div_u64(100)) == Ordering::Greater
+                && worst.cmp(&Big::real(SHORT_WORST.1).div_u64(100)) == Ordering::Less,
+            "{:?}",
+            worst.shl(7).shr(FRAC).low_u128()
+        );
+    }
+
+    /// The band of the measured worst error of `log2_short`, in hundredths
+    /// of a unit of 2^-38.
+    const SHORT_WORST: (u64, u64) = (135, 145);
+
+    #[test]
+    fn short_kernel_is_exact_on_powers_of_two() {
+        for e in 0..31 {
+            assert_eq!(log2_short(1 << e), (e as u64) << 38);
+        }
+    }
+
+    /// The short kernel is the full one, to its precision: by hand at a few
+    /// arguments, and the two signs of the reduced argument.
+    #[test]
+    fn short_kernel_is_the_full_one_cut() {
+        // log2(3) = 1.584962500721156...: in units of 2^-38,
+        // 435 671 174 782.96.
+        assert!(log2_short(3).abs_diff(435_671_174_782) <= 2);
+        // log2(10) = 3.321928094887362...: 913 124 641 741.11.
+        assert!(log2_short(10).abs_diff(913_124_641_741) <= 2);
+        for a in [3u32, 5, 7, 10, 1000, 65_537, 123_456_789, i32::MAX as u32] {
+            let (short, full) = (log2_short(a), log2_int(a) >> SHORT_SHIFT);
+            assert!(short.abs_diff(full) <= 3, "{a}: {short} {full}");
+        }
+        // 65/64 and 67/64 are the two ends of the first table interval:
+        // the product by its inverse is above one for the second and
+        // below it for the first.
+        let inv = LOG2_INV[0] as u64;
+        assert!((65u64 << 24) * inv < 1 << 62 && (67u64 << 24) * inv > 1 << 62);
+        for a in [65u32, 67] {
+            let (short, full) = (log2_short(a), log2_int(a) >> SHORT_SHIFT);
+            assert!(short.abs_diff(full) <= 3, "{a}: {short} {full}");
+        }
+    }
+
+    /// The whole error of the short path before the final rounding, in
+    /// units of 2^-38 of the constant: logarithm, offset and constant.
+    #[test]
+    fn short_wide_value_is_within_its_derived_bound() {
+        // Derived in docs/math/log.md: below 3.75 units; the allowance of
+        // the rounding is LOG_ERR = 5.
+        let bound = Big::real(15).shr(2);
+        let mut worst = Big::zero();
+        let log10_2 = ln2().mul_real(&inv_ln(Base::Ten));
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        for d in 0..=4usize {
+            let scale = 10u64.pow(d as u32);
+            assert!(scale <= SHORT_SCALE as u64);
+            let off_true = ln10().mul_real(&inv_ln(Base::Two)).mul_u64(d as u64);
+            for (table, c) in [
+                (&POW10_SCALE, Big::real(scale)),
+                (&LN_2_POW10, ln2().mul_u64(scale)),
+                (&LOG10_2_POW10, log10_2.mul_u64(scale)),
+            ] {
+                let (mant, shift) = table[d];
+                for i in 0..400 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let a = match i {
+                        0 => 1,
+                        1 => i32::MAX as u32,
+                        2 => 3,
+                        _ => ((x >> 33) as u32 >> (x % 31) as u32) | 1,
+                    };
+                    let (neg, wide) = log_wide(log2_short(a), LOG2_POW10[d] >> SHORT_SHIFT, mant);
+                    let log = log2_real(a as u64);
+                    assert_eq!(neg, log.cmp(&off_true) == Ordering::Less, "sign {a} {d}");
+                    let want = log.abs_diff(&off_true).mul_real(&c);
+                    let got = Big(std::vec![wide.lo, wide.hi]).shl(FRAC - 38 - shift);
+                    let units = got.abs_diff(&want).shl(38 + shift).div_u64(mant);
+                    assert!(units.cmp(&bound) == Ordering::Less, "{a} D={d}");
+                    if units.cmp(&worst) == Ordering::Greater {
+                        worst = units;
+                    }
+                }
+            }
+        }
+        // The measured worst case recorded in the book: 1.69.
+        assert!(
+            worst.cmp(&Big::real(SHORT_WIDE_WORST.0).div_u64(100)) == Ordering::Greater
+                && worst.cmp(&Big::real(SHORT_WIDE_WORST.1).div_u64(100)) == Ordering::Less,
+            "{:?}",
+            worst.shl(7).shr(FRAC).low_u128()
+        );
+    }
+
+    /// The band of the measured worst error of the short path, in
+    /// hundredths of a unit.
+    const SHORT_WIDE_WORST: (u64, u64) = (164, 174);
+
+    /// The short kernel serves the scales up to 2^16 and no other: at an
+    /// argument where the two kernels differ, each entry point returns the
+    /// value of its own.
+    #[test]
+    fn short_kernel_is_for_the_small_scales() {
+        use Rounding::Floor;
+        // Found by comparing the two kernels on every argument: in
+        // `Fx32<16>`, ln(764941 / 2^16) is 161 035.000 000 83 steps.
+        let a = 764_941;
+        let (mant, shift) = LN_2_POW10[0];
+        let at = |f: u32| {
+            let off = (f as u64) << 59;
+            (
+                fx_ln(a, f, Floor),
+                log_scaled_short(a as u32, off, mant, shift - f, Floor),
+                log_scaled(a as u32, off, mant, shift - f, Floor),
+            )
+        };
+        assert_eq!(at(16), (Some(161_034), Some(161_034), Some(161_035)));
+        // One more bit of scale: the full kernel.
+        let (got, _, full) = at(17);
+        assert_eq!(got, full);
+        // The same value, one bit finer: 2 * (161 035.000 000 83 - ln 2 *
+        // 2^16) = 231 217.12.
+        assert_eq!(got, Some(231_217));
+        // The six functions at an argument where the two kernels differ
+        // under Floor (found in the same way): each takes the short one at
+        // the threshold.
+        type FxLog = fn(i32, u32, Rounding) -> Option<i32>;
+        type DecLog = fn(i32, usize, Rounding) -> Option<i32>;
+        let fx: [(i32, (u64, u32), FxLog); 3] = [
+            (764_941, LN_2_POW10[0], fx_ln),
+            (2_166_731, POW10_SCALE[0], fx_log2),
+            (865_807, LOG10_2_POW10[0], fx_log10),
+        ];
+        for (raw, (m, s), call) in fx {
+            let (a, off) = (raw as u32, 16 << 59);
+            let short = log_scaled_short(a, off, m, s - 16, Floor);
+            assert_ne!(short, log_scaled(a, off, m, s - 16, Floor), "{raw}");
+            assert_eq!(call(raw, 16, Floor), short, "{raw}");
+        }
+        type Tables = [(u64, u32); 10];
+        let dec: [(i32, &Tables, DecLog); 3] = [
+            (15_127_735, &LN_2_POW10, dec_ln),
+            (33_757_679, &POW10_SCALE, dec_log2),
+            (7_120_328, &LOG10_2_POW10, dec_log10),
+        ];
+        for (raw, table, call) in dec {
+            let (a, off, (m, s)) = (raw as u32, LOG2_POW10[4], table[4]);
+            let short = log_scaled_short(a, off, m, s, Floor);
+            assert_ne!(short, log_scaled(a, off, m, s, Floor), "{raw}");
+            assert_eq!(call(raw, 4, Floor), short, "{raw}");
+        }
+        // The three functions of each type, on each side of the threshold,
+        // on other arguments.
+        for raw in [3, 12_345, 764_941, 7_017_810, i32::MAX] {
+            let a = raw as u32;
+            for mode in MODES {
+                for f in [0, 9, 16] {
+                    let off = (f as u64) << 59;
+                    let short = |(m, s): (u64, u32)| log_scaled_short(a, off, m, s - f, mode);
+                    assert_eq!(fx_log2(raw, f, mode), short(POW10_SCALE[0]));
+                    assert_eq!(fx_ln(raw, f, mode), short(LN_2_POW10[0]));
+                    assert_eq!(fx_log10(raw, f, mode), short(LOG10_2_POW10[0]));
+                }
+                for f in [17, 24, 30] {
+                    let off = (f as u64) << 59;
+                    let full = |(m, s): (u64, u32)| log_scaled(a, off, m, s - f, mode);
+                    assert_eq!(fx_log2(raw, f, mode), full(POW10_SCALE[0]));
+                    assert_eq!(fx_ln(raw, f, mode), full(LN_2_POW10[0]));
+                    assert_eq!(fx_log10(raw, f, mode), full(LOG10_2_POW10[0]));
+                }
+                for d in 0..=9usize {
+                    let off = LOG2_POW10[d];
+                    let run = |(m, s): (u64, u32)| {
+                        if d <= 4 {
+                            log_scaled_short(a, off, m, s, mode)
+                        } else {
+                            log_scaled(a, off, m, s, mode)
+                        }
+                    };
+                    assert_eq!(dec_log2(raw, d, mode), run(POW10_SCALE[d]), "{raw} {d}");
+                    assert_eq!(dec_ln(raw, d, mode), run(LN_2_POW10[d]), "{raw} {d}");
+                    assert_eq!(dec_log10(raw, d, mode), run(LOG10_2_POW10[d]), "{raw} {d}");
+                }
+            }
+        }
+    }
+
+    /// The short kernel, one column per mode: Floor, Ceil, Trunc, Away,
+    /// Even, Up.
+    #[test]
+    fn short_kernel_rounds_once_in_every_mode() {
+        type Call = fn(i32, Rounding) -> Option<i32>;
+        // Fx32<16>. ln(3) = 71 998.65 steps, log2(3) = 103 872.10,
+        // log10(3) = 31 268.62; of 21845 / 2^16 (one third, rounded down):
+        // -71 999.65, -103 873.55, -31 269.05; ln(10) = 150 902.22;
+        // ln(100 / 2^16) = -425 013.06.
+        let fx: [(Call, i32, i32, bool); 8] = [
+            (|r, m| fx_ln(r, 16, m), 196_608, 71_998, true),
+            (|r, m| fx_log2(r, 16, m), 196_608, 103_872, false),
+            (|r, m| fx_log10(r, 16, m), 196_608, 31_268, true),
+            (|r, m| fx_ln(r, 16, m), 21_845, -72_000, false),
+            (|r, m| fx_log2(r, 16, m), 21_845, -103_874, false),
+            (|r, m| fx_log10(r, 16, m), 21_845, -31_270, true),
+            (|r, m| fx_ln(r, 16, m), 655_360, 150_902, false),
+            (|r, m| fx_ln(r, 16, m), 100, -425_014, true),
+        ];
+        // Dec32<4>. ln(3) = 10 986.12, log2(3) = 15 849.63, log10(3) =
+        // 4 771.21; of 0.3333: -10 987.12, -15 851.07, -4 771.65;
+        // ln(123.4567) = 48 158.90; log10(0.0007) = -31 549.02.
+        let dec: [(Call, i32, i32, bool); 8] = [
+            (|r, m| dec_ln(r, 4, m), 30_000, 10_986, false),
+            (|r, m| dec_log2(r, 4, m), 30_000, 15_849, true),
+            (|r, m| dec_log10(r, 4, m), 30_000, 4_771, false),
+            (|r, m| dec_ln(r, 4, m), 3_333, -10_988, true),
+            (|r, m| dec_log2(r, 4, m), 3_333, -15_852, true),
+            (|r, m| dec_log10(r, 4, m), 3_333, -4_772, false),
+            (|r, m| dec_ln(r, 4, m), 1_234_567, 48_158, true),
+            (|r, m| dec_log10(r, 4, m), 7, -31_550, true),
+        ];
+        // `floor` is the result of Floor, and `up` whether the nearest
+        // value is the one above it.
+        for (call, raw, floor, up) in fx.into_iter().chain(dec) {
+            let near = floor + up as i32;
+            let trunc = if floor < 0 { floor + 1 } else { floor };
+            let want = [floor, floor + 1, trunc, near, near, near];
+            for (mode, w) in MODES.into_iter().zip(want) {
+                assert_eq!(call(raw, mode), Some(w), "{raw} {mode:?}");
+            }
+        }
+    }
+
+    /// Documented behaviour of the short kernel: a true result within its
+    /// allowance of a representable value makes a directed mode step
+    /// outward, and one beside the middle of two values lets a nearest
+    /// mode take either. Arguments found by comparing the two kernels on
+    /// every positive argument of `Fx32<16>` and of `Dec32<4>`.
+    #[test]
+    fn short_kernel_steps_outward_beside_a_boundary() {
+        use Rounding::*;
+        // ln: 161 035.000 000 83 steps, just above a value.
+        let get = |mode| fx_ln(764_941, 16, mode);
+        assert_eq!(get(Floor), Some(161_034));
+        assert_eq!(get(Trunc), Some(161_034));
+        assert_eq!(get(Ceil), Some(161_036));
+        assert_eq!(get(NearestTiesEven), Some(161_035));
+        // log2: 315 681.999 999 31 steps, just below a value.
+        let get = |mode| fx_log2(1_847_221, 16, mode);
+        assert_eq!(get(Floor), Some(315_681));
+        assert_eq!(get(Ceil), Some(315_683));
+        assert_eq!(get(NearestTiesAway), Some(315_682));
+        // ln: 306 289.500 000 06 steps, just above the middle of two
+        // values; the three nearest modes take the lower one.
+        let get = |mode| fx_ln(7_017_810, 16, mode);
+        for mode in [NearestTiesAway, NearestTiesEven, NearestTiesUp] {
+            assert_eq!(get(mode), Some(306_289));
+        }
+        assert_eq!(get(Floor), Some(306_289));
+        assert_eq!(get(Ceil), Some(306_290));
+        // Dec32<4>, ln: 87 160.000 000 11 steps.
+        let get = |mode| dec_ln(60_997_313, 4, mode);
+        assert_eq!(get(Floor), Some(87_159));
+        assert_eq!(get(Ceil), Some(87_161));
+        assert_eq!(get(NearestTiesUp), Some(87_160));
     }
 
     #[test]

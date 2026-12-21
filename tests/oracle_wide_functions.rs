@@ -10,7 +10,7 @@ use common::big::{Base, exp_ref, log_ref};
 use common::faithful::{
     PowiSpec, angle_ref, check_atan2_turns_wide, check_atan2_wide, check_exp_wide, check_faithful,
     check_faithful_signed, check_faithful_wide, check_trig_turns_wide, check_trig_wide,
-    exp_ref_wide, exp_window_wide, log_eta, log_eta_wide, pow_spec, pow_spec_wide, powi_spec,
+    exp_ref_wide, exp_window_wide, log_eta_full, log_eta_wide, pow_spec, pow_spec_wide, powi_spec,
     powi_spec_wide,
 };
 use proptest::prelude::*;
@@ -532,7 +532,7 @@ mod exp_log_64_agrees_with_the_contract_of_32 {
             let wide = Dec64::<4>::from_raw(r).checked_ln(m).map(|x| x.raw());
             let (neg, y) = log_ref(Base::E, r as u64, 10_000, 10_000);
             let v = wide.and_then(|v| i32::try_from(v).ok());
-            prop_assert_eq!(check_faithful_signed(v, neg, &y, m, &log_eta(10_000)), Ok(()));
+            prop_assert_eq!(check_faithful_signed(v, neg, &y, m, &log_eta_full(10_000)), Ok(()));
         }
     }
 }

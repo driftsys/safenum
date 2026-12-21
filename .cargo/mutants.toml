@@ -56,6 +56,9 @@ exclude_re = [
   # Equivalent: one more turn of the search for a root tries a bit of
   # weight zero, which leaves the root as it is.
   "replace > with >= in root_search",
+  # Equivalent: when the reduced argument of the short logarithm is zero,
+  # its two signs give the same sum, the table entry alone.
+  "replace < with <= in log2_short",
   # Not equivalent, but it cannot be tested: `n /= 1` leaves the counter of
   # the loop over the coefficients as it is, so the loop never ends and
   # every test of the logarithm runs until the time limit. cargo-mutants

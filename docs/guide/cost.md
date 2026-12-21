@@ -25,18 +25,18 @@ divisor, a result out of range, an exact case.
 ```
 
 The formats are `Fx32<16>`, `Dec32<4>`, `Fx64<32>` and `Dec64<4>`. The rows
-`_sin_fine` and `_sin_cos_fine` take `Fx32<24>` and `Dec32<6>`: the sine and the
-cosine have a shorter kernel up to `Fx32<16>` and `Dec32<4>`, and these rows
-measure the other one. The inputs of the exponentials and of the powers are kept
-inside their domain, and those of the square roots and of the logarithms, and
-the bases of the powers with a fractional exponent, are positive. The rows
-`_div_to_down` and `dec64_mul_to_two` take the other path of an operation: a
-quotient with fewer bits or digits than its operands (`Fx64<32>` by `Fx64<8>`
-into `Fx64<8>`, `Dec64<4>` by `Dec64<1>` into `Dec64<1>`), and a decimal product
-whose step is \\( 10^{24} \\) (two `Dec64<18>` into a `Dec64<12>`). The other
-mixed rows are `Fx64<32>` by `Fx64<40>` into `Fx64<20>` and `Dec64<4>` by
-`Dec64<6>` into `Dec64<2>`. `hypot64` is one row: the two types run the same
-code.
+`_sin_fine`, `_sin_cos_fine` and `_ln_fine` take `Fx32<24>` and `Dec32<6>`: the
+sine, the cosine and the logarithms have a shorter kernel up to `Fx32<16>` and
+`Dec32<4>`, and these rows measure the other one. The inputs of the exponentials
+and of the powers are kept inside their domain, and those of the square roots
+and of the logarithms, and the bases of the powers with a fractional exponent,
+are positive. The rows `_div_to_down` and `dec64_mul_to_two` take the other path
+of an operation: a quotient with fewer bits or digits than its operands
+(`Fx64<32>` by `Fx64<8>` into `Fx64<8>`, `Dec64<4>` by `Dec64<1>` into
+`Dec64<1>`), and a decimal product whose step is \\( 10^{24} \\) (two
+`Dec64<18>` into a `Dec64<12>`). The other mixed rows are `Fx64<32>` by
+`Fx64<40>` into `Fx64<20>` and `Dec64<4>` by `Dec64<6>` into `Dec64<2>`.
+`hypot64` is one row: the two types run the same code.
 
 A power has more than one row, because its cost depends on the exponent more
 than on the base:
@@ -93,9 +93,10 @@ instruction pays more for every division.
 | A product by a 94-bit constant            | degrees and radians                                                                                                                  | 20 to 35                |
 | A software 64-bit division                | quotient of two values, binary reciprocal, signal encoding                                                                           | 100 to 250              |
 | A loop of up to 32 steps                  | square root, hypotenuse (one step per bit of the root)                                                                               | 300 to 330, 450 at most |
-| Wide products                             | exponentials, logarithms; sine and cosine, in radians or in turns, above `Fx32<16>` and `Dec32<4>`                                   | 270 to 650              |
+| Wide products                             | exponentials; logarithms, sine and cosine, in radians or in turns, above `Fx32<16>` and `Dec32<4>`                                   | 270 to 650              |
 | The same, twice, less one reduction       | `sin_cos` and `sin_cos_turns`, above `Fx32<16>` and `Dec32<4>`                                                                       | 900 to 1,100            |
 | Two wide products, then 32-bit ones       | sine and cosine, in radians or in turns, up to `Fx32<16>` and `Dec32<4>`; twice less one reduction for `sin_cos`                     | 320 to 390, 570 to 670  |
+| 32-bit products, then two wide ones       | logarithms, up to `Fx32<16>` and `Dec32<4>`                                                                                          | 270 to 340              |
 | Wide products and divisions               | arctangent, powers (the most is the exponent 1/2)                                                                                    | 900 to 2,200            |
 | Four 64-bit multiplications               | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\)       | 160 to 280              |
 | A product by a 134-bit constant           | the degrees and radians of the 64-bit types                                                                                          | 55 to 80                |
@@ -131,9 +132,10 @@ Three points follow for the choice of a format and of an operation.
   the exact root of the numerator and of the denominator of the base, with
   square roots and no search by bits, and then takes the general method when
   there is none. Use `checked_sqrt` for a square root.
-- **A mathematical function costs the same at every format, but for the sine and
-  the cosine.** A kernel works at one precision, whatever `F` or `D` is. The
-  sine and the cosine have two: up to `Fx32<16>` and `Dec32<4>` a result needs
-  fewer bits, and a shorter kernel takes about a third less, with a bound of
-  `2^-19` of a step in place of `2^-25`
-  ([Sine and cosine](../math/trig.md#the-short-kernel)).
+- **A mathematical function costs the same at every format, but for the sine,
+  the cosine and the logarithms.** A kernel works at one precision, whatever `F`
+  or `D` is. These functions have two: up to `Fx32<16>` and `Dec32<4>` a result
+  needs fewer bits, and a shorter kernel takes a third to two fifths less, with
+  a bound of `2^-19` of a step in place of `2^-25` or `2^-26`
+  ([Sine and cosine](../math/trig.md#the-short-kernel),
+  [The logarithms](../math/log.md#the-short-kernel)).

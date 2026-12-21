@@ -44,7 +44,7 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `checked_exp(mode)`                                 | `e^x * 2^F`, faithful (error bound `2^-25` of a step)                                                                                                            | `None` if the result does not fit                                                                                  |
 | `checked_exp2(mode)`                                | `2^x * 2^F`, faithful; exact power rounded once for an integer `x`                                                                                               | `None` if the result does not fit                                                                                  |
 | `checked_exp10(mode)`                               | `10^x * 2^F`, faithful; exact for an integer `x >= 0`                                                                                                            | `None` if the result does not fit                                                                                  |
-| `checked_ln(mode)`                                  | `ln(x) * 2^F`, faithful (error bound `2^-26` of a step)                                                                                                          | `None` for zero or a negative value, or if the result does not fit                                                 |
+| `checked_ln(mode)`                                  | `ln(x) * 2^F`, faithful (error bound `2^-26` of a step, `2^-19` for `F <= 16`)                                                                                   | `None` for zero or a negative value, or if the result does not fit                                                 |
 | `checked_log2(mode)`                                | `log2(x) * 2^F`, faithful; exact for a power of two                                                                                                              | `None` for zero or a negative value, or if the result does not fit                                                 |
 | `checked_log10(mode)`                               | `log10(x) * 2^F`, faithful; exact for a power of ten                                                                                                             | `None` for zero or a negative value, or if the result does not fit                                                 |
 | `checked_powi(n, mode)`                             | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                                          | `None` if the result does not fit, and for zero to a negative power                                                |
@@ -203,10 +203,13 @@ integer so that `checked_mul_int` applies it exactly.
   never above it and `Ceil` never below it, within `1 + 2^-25` of a step;
   `Trunc` is `Floor` for a positive result and `Ceil` for a negative one, and
   never of the opposite sign. The precise bound is `2^-56 * 2^F` of a step in
-  place of `2^-26`. Zero and the negative values give `None`, and so does a
-  logarithm that is not a value of the format. `ln 1`, `log2` of a power of two
-  and `log10` of a power of ten are exact in every mode. Derivation and measured
-  error in [The logarithms](../math/log.md).
+  place of `2^-26`. For `F <= 16` a shorter kernel is used, since such a format
+  needs fewer bits of the logarithm: its bound is `2^-35 * 2^F` of a step, at
+  most `2^-19`, in place of `2^-26`, and it costs about 40% less. Zero and the
+  negative values give `None`, and so does a logarithm that is not a value of
+  the format. `ln 1`, `log2` of a power of two and `log10` of a power of ten are
+  exact in every mode. Derivation and measured error in
+  [The logarithms](../math/log.md).
 
 - **`checked_powi`** computes `x^n` for an integer `n` of either sign. `x^0` is
   one (for zero too), and zero to a negative power is `None`. With `x = p / q`
@@ -361,10 +364,11 @@ integer so that `checked_mul_int` applies it exactly.
   `exp_known_values` and those of `src/exp.rs` and `src/wide.rs`; oracle tests
   `exp_*`; grid test `grid_exp`; exhaustive test `exp_whole_window`.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log_kernel_total`,
-  `log_round_total`, `log_exact_points`, `log_of_non_positive_is_none`; unit
-  tests `log_known_values`, `log2_directed_modes_step_outward_by_chance` and
-  those of `src/log.rs`; oracle tests `log_*`; grid test `grid_log`; exhaustive
-  test `log_small_arguments`.
+  `log_short_kernel_total`, `log_round_total`, `log_exact_points`,
+  `log_of_non_positive_is_none`; unit tests `log_known_values`,
+  `log2_directed_modes_step_outward_by_chance` and those of `src/log.rs`; oracle
+  tests `log_*` (`log_short_kernel_boundaries` for the short kernel); grid test
+  `grid_log`; exhaustive test `log_small_arguments`.
 - `checked_powi`: harnesses `powi_trivial`, `powi_small_total`, `pow_log_total`,
   `wide_mul_shr94_total`, `wide_mul_shr94_small_limbs`,
   `pow_u64_small_exponents`, `pow_exponent_total`, `pow_round_total`; unit tests
