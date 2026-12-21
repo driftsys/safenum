@@ -151,6 +151,8 @@ operations! {
     fx32_exp2: |a, b| (F::from_raw(small(a)).checked_exp2(MODE), b);
     fx32_ln: |a, b| (F::from_raw(positive(a)).checked_ln(MODE), b);
     fx32_log2: |a, b| (F::from_raw(positive(a)).checked_log2(MODE), b);
+    // A format above `Fx32<16>`, which takes the full kernel of the logarithm.
+    fx32_ln_fine: |a, b| (Fx32::<24>::from_raw(positive(a)).checked_ln(MODE), b);
     fx32_powi: |a, b| F::from_raw(small(a)).checked_powi(b & 7, MODE);
     fx32_powi_large: |a, b| F::from_raw(small(a)).checked_powi(large(b), MODE);
     fx32_pow: |a, b| F::from_raw(positive(small(a))).checked_pow(F::from_raw(small(b)), MODE);
@@ -193,6 +195,8 @@ operations! {
     dec32_recip: |a, b| (D::from_raw(a).checked_recip(MODE), b);
     dec32_exp: |a, b| (D::from_raw(small(a)).checked_exp(MODE), b);
     dec32_ln: |a, b| (D::from_raw(positive(a)).checked_ln(MODE), b);
+    // A format above `Dec32<4>`, which takes the full kernel of the logarithm.
+    dec32_ln_fine: |a, b| (Dec32::<6>::from_raw(positive(a)).checked_ln(MODE), b);
     dec32_powi: |a, b| D::from_raw(small(a)).checked_powi(b & 7, MODE);
     dec32_powi_large: |a, b| D::from_raw(small(a)).checked_powi(large(b), MODE);
     dec32_pow: |a, b| D::from_raw(positive(small(a))).checked_pow(D::from_raw(small(b)), MODE);

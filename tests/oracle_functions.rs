@@ -9,7 +9,7 @@ mod strategy;
 use common::big::{Base, Big, atan2_ref, exp_ref, log_ref, sin_cos_ref};
 use common::faithful::{
     angle_ref, check_atan2, check_atan2_turns, check_faithful, check_faithful_signed, check_pow,
-    check_powi, check_trig, check_trig_turns, exp_window, log_eta, trig_eta,
+    check_powi, check_trig, check_trig_turns, exp_window, log_eta, log_eta_full, trig_eta,
 };
 use proptest::prelude::*;
 use safenum::{Dec32, Fx32, Rounding};
@@ -175,6 +175,56 @@ log!(log_dec4_fx16, 4, 16);
 log!(log_dec1_fx1, 1, 1);
 
 log!(log_dec7_fx27, 7, 27);
+
+log!(log_dec3_fx10, 3, 10);
+
+log!(log_dec5_fx17, 5, 17);
+
+/// Arguments whose true logarithm is within the bound of the short kernel,
+/// `2^-35` of the scale, of a rounding boundary: found by comparing the two
+/// kernels on every positive argument of `Fx32<16>` and of `Dec32<4>`.
+/// Every mode honours the contract with that bound; with the bound of the
+/// full kernel one mode at least would not.
+#[test]
+fn log_short_kernel_boundaries() {
+    // The format (true for Fx32<16>, false for Dec32<4>), the base and
+    // the raw argument.
+    let cases: [(bool, Base, i32); 14] = [
+        (true, Base::E, 764_941),
+        (true, Base::E, 1_813_509),
+        (true, Base::E, 7_017_810),
+        (true, Base::E, 4_370_142),
+        (true, Base::E, 2_809_675),
+        (true, Base::Two, 1_847_221),
+        (true, Base::Two, 10_388_521),
+        (true, Base::Two, 17_642_454),
+        (true, Base::Two, 3_062_406),
+        (false, Base::E, 60_997_313),
+        (false, Base::E, 66_243_001),
+        (false, Base::E, 28_038_535),
+        (false, Base::E, 14_984_702),
+        (false, Base::E, 12_616_807),
+    ];
+    for (fx, base, raw) in cases {
+        let den: u64 = if fx { 1 << 16 } else { 10_000 };
+        let (neg, y) = log_ref(base, raw as u64, den, den);
+        let mut refused = 0;
+        for m in common::MODES {
+            let got = match (fx, base) {
+                (true, Base::E) => Fx32::<16>::from_raw(raw).checked_ln(m).map(|x| x.raw()),
+                (true, _) => Fx32::<16>::from_raw(raw).checked_log2(m).map(|x| x.raw()),
+                (false, _) => Dec32::<4>::from_raw(raw).checked_ln(m).map(|x| x.raw()),
+            };
+            assert_eq!(
+                check_faithful_signed(got, neg, &y, m, &log_eta(den)),
+                Ok(()),
+                "{fx} {raw} {m:?}"
+            );
+            refused += check_faithful_signed(got, neg, &y, m, &log_eta_full(den)).is_err() as u32;
+        }
+        assert!(refused > 0, "{fx} {raw}");
+    }
+}
 
 /// A base and an exponent for an integer power: any pair, small pairs
 /// (where the result is often exact), and bases beside one with an

@@ -123,8 +123,23 @@ pub fn exp_window(base: super::big::Base, den: u64) -> (i32, i32) {
 }
 
 /// The error bound of a logarithm whose result has `scale` steps per unit:
-/// `2^-56 * scale` of a step, which is at most `2^-26`.
+/// `2^-56 * scale` of a step, which is at most `2^-26`; up to the scale
+/// `2^16`, where the short kernel serves the format, `2^-35 * scale`,
+/// which is at most `2^-19`.
 pub fn log_eta(scale: u64) -> Big {
+    if scale <= LOG_SHORT_SCALE {
+        Big::real(scale).shr(35)
+    } else {
+        log_eta_full(scale)
+    }
+}
+
+/// The largest scale of the short kernel of the logarithms.
+pub const LOG_SHORT_SCALE: u64 = 1 << 16;
+
+/// The bound of the full kernel of the logarithms, at any scale: `2^-56 *
+/// scale` of a step.
+pub fn log_eta_full(scale: u64) -> Big {
     Big::real(scale).shr(56)
 }
 
