@@ -267,12 +267,13 @@ more digits are exact: there is no rounding inside them.
   result is zero in every mode; no other result is representable. Elsewhere it
   is faithful: a nearest mode within `1/2 + 2^-25` of a step, `Floor` never
   above the true value and `Ceil` never below it, within `1 + 2^-24` of a step
-  (the derived bound is `2^-34`). The result depends on the quotient and the
-  quadrant only: a common factor of the two coordinates does not change it.
-  **`atan`** is the angle of the point `(1, self)`; it always fits, and its
-  magnitude is never above that of `self`. The arctangent of a few raw steps `k`
-  is correctly rounded: `k`, or `k - 1` in the modes that round toward zero.
-  Derivation in [The arctangent](../math/atan.md).
+  (the derived bound is `2^-34`; for `D <= 4` a shorter kernel is used, which
+  costs about a third, and its derived bound is `2^-26`). The result depends on
+  the quotient and the quadrant only: a common factor of the two coordinates
+  does not change it. **`atan`** is the angle of the point `(1, self)`; it
+  always fits, and its magnitude is never above that of `self`. The arctangent
+  of a few raw steps `k` is correctly rounded: `k`, or `k - 1` in the modes that
+  round toward zero. Derivation in [The arctangent](../math/atan.md).
 - **`checked_atan2_turns`** and **`atan_turns`** give the same angles in turns:
   one is a full turn, and the result lies in `(-1/2, 1/2]`, so it always fits
   and only the origin gives `None`. On an axis or a diagonal the angle is a
@@ -408,15 +409,15 @@ more digits are exact: there is no rounding inside them.
   `quarter_turns_are_exact`, `turns_round_once_in_every_mode`,
   `the_pair_is_the_two_calls`); oracle tests `turns_*`; grid test `grid_turns`.
 - `checked_atan2`, `atan`: harnesses `atan2_fixed_cases`, `atan_angle_small`,
-  `atan_quotient7_total`, `atan_quotient7_small`; unit tests
+  `atan_quotient7_total`, `atan_quotient7_small`, `atan_short_small`; unit tests
   `atan2_known_values` and those of `src/atan.rs`; oracle tests `atan_*`; grid
   test `grid_atan`; exhaustive test `atan2_small_arguments`.
 - `checked_atan2_turns`, `atan_turns`: harnesses `atan_turns_eighths_total`,
-  `atan_turns_fixed_cases`, `atan_turns_small`; unit tests of `src/atan.rs`
-  (`inverse_of_a_turn`, `eighths_of_the_eight_directions`,
-  `turns_of_the_origin`, `turns_on_the_eight_directions_round_once`,
-  `turns_round_once_in_every_mode`); oracle tests `atan_turns_*`; grid test
-  `grid_atan_turns`.
+  `atan_turns_fixed_cases`, `atan_turns_small`, `atan_turns_short_small`; unit
+  tests of `src/atan.rs` (`inverse_of_a_turn`,
+  `eighths_of_the_eight_directions`, `turns_of_the_origin`,
+  `turns_on_the_eight_directions_round_once`, `turns_round_once_in_every_mode`);
+  oracle tests `atan_turns_*`; grid test `grid_atan_turns`.
 - `checked_to_degrees`, `saturating_to_degrees`, `to_radians`: harnesses
   `angle_total`, `angle_small`; unit tests of `src/angle.rs` (the factors
   recomputed by the reference, the rounding table with one column per mode, the

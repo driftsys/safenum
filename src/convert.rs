@@ -232,6 +232,32 @@ const RECIP_SEED: [u16; 256] = {
     t
 };
 
+/// `2^97 / norm` to 34 bits, for `norm` with its top bit set: the table
+/// and the first two steps of [`Reciprocal::of`], written again here so
+/// that the compiled form of that function does not move. The value is
+/// below `2^34` and below the true quotient, by less than `2^-32` of it.
+/// Zero is unreachable: the top nine bits of `norm` are in `256..=511`.
+///
+/// Every step is arithmetic modulo `2^64` by design.
+#[inline]
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "norm >> 24 is below 2^40, plus one"
+)]
+pub(crate) const fn recip34(norm: u64) -> u64 {
+    let Some(v0) = at(&RECIP_SEED, ((norm >> 55) as usize).wrapping_sub(256)) else {
+        return 0;
+    };
+    let v0 = v0 as u64;
+    let d40 = (norm >> 24) + 1;
+    // 21 bits, then 34.
+    let v1 = (v0 << 11)
+        .wrapping_sub(v0.wrapping_mul(v0).wrapping_mul(d40) >> 40)
+        .wrapping_sub(1);
+    let rest = (1u64 << 60).wrapping_sub(v1.wrapping_mul(d40));
+    (v1 << 13).wrapping_add(v1.wrapping_mul(rest) >> 47)
+}
+
 impl Reciprocal {
     /// For a divisor known when the program is compiled, by one 128-bit
     /// division. Precondition: `d >= 1`, checked by [`Divisor::new`].
@@ -1417,6 +1443,31 @@ mod tests {
         }
         ds.extend(sequence(20_000).iter().map(|x| x | (1 << 63)));
         ds
+    }
+
+    /// The 34-bit reciprocal: below `2^34` and below `2^97 / norm`, by
+    /// less than `2^-32` of it. Over every interval of the table and on
+    /// random divisors; the largest shortfall is recorded.
+    #[test]
+    fn recip34_is_just_below_the_reciprocal() {
+        // By hand: for 2^63 the table gives 2045, then 2^21 - 1 and
+        // 2^34 - 1; for the largest divisor the quotient is just above
+        // 2^33, and the value just below.
+        assert_eq!(recip34(1 << 63), (1 << 34) - 1);
+        assert_eq!(recip34(u64::MAX), (1 << 33) - 1);
+        let mut worst = 0u128;
+        for norm in normalised() {
+            let v = recip34(norm);
+            assert!(v >> 34 == 0, "{norm:#x}");
+            let (full, got) = (1u128 << 97, v as u128 * norm as u128);
+            assert!(got < full, "{norm:#x}");
+            // The shortfall in units of 2^-40 of the quotient.
+            let short = (full - got) >> 57;
+            assert!(short < 256, "{norm:#x}: {short}");
+            worst = worst.max(short);
+        }
+        // 2^-32.6 at the worst: between 150 and 170 units.
+        assert!(worst > 150 && worst < 170, "{worst}");
     }
 
     #[test]

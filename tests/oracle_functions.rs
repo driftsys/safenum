@@ -6,7 +6,7 @@
 mod common;
 #[path = "common/strategy.rs"]
 mod strategy;
-use common::big::{Base, Big, exp_ref, log_ref, sin_cos_ref};
+use common::big::{Base, Big, atan2_ref, exp_ref, log_ref, sin_cos_ref};
 use common::faithful::{
     angle_ref, check_atan2, check_atan2_turns, check_faithful, check_faithful_signed, check_pow,
     check_powi, check_trig, check_trig_turns, exp_window, log_eta, log_eta_full, trig_eta,
@@ -822,6 +822,65 @@ atan!(atan_dec4_fx16, 4, 16);
 atan!(atan_dec1_fx1, 1, 1);
 
 atan!(atan_dec8_fx29, 8, 29);
+
+atan!(atan_dec3_fx10, 3, 10);
+
+atan!(atan_dec5_fx17, 5, 17);
+
+atan_turns!(atan_turns_dec3_fx10, 3, 10);
+
+/// Points whose true angle is within the bound of the short kernel, six
+/// units of `2^-45` of a radian, of a rounding boundary: found by
+/// comparing the two kernels on random points of `Fx32<16>` and of
+/// `Dec32<4>`. Every mode honours the contract with that bound, in radians
+/// and in turns; and with the bound of the full kernel, `2^-34`, one mode
+/// at least would not in radians, so that these are the points that tell
+/// the two bounds apart.
+#[test]
+fn atan_short_kernel_boundaries() {
+    let old = Big::real(1).shr(34);
+    let cases: [(u64, i32, i32, bool); 10] = [
+        (1 << 16, 371_638_127, 1_864_776_330, false),
+        (1 << 16, 517_816_073, 181_913_391, false),
+        (1 << 16, -1_679_695_436, -1_647_981_510, false),
+        (1 << 16, -1_486_089_832, 817_966_079, false),
+        (1 << 16, 1_390_610_342, 1_029_075_470, true),
+        (1 << 16, 850_250_176, 2_031_717_858, true),
+        (10_000, 1_074_810_920, 1_242_651_753, false),
+        (10_000, 1_196_786_554, 519_586_510, false),
+        (10_000, 569_819_297, 1_132_368_675, true),
+        (10_000, 66_009_922, 108_789_547, true),
+    ];
+    for (den, y, x, turns) in cases {
+        let mut refused = 0;
+        let (negative, v) = atan2_ref(y as i64, x as i64, den);
+        for m in common::MODES {
+            let (dy, dx) = (Dec32::<4>::from_raw(y), Dec32::<4>::from_raw(x));
+            let (fy, fx) = (Fx32::<16>::from_raw(y), Fx32::<16>::from_raw(x));
+            let got = match (den, turns) {
+                (10_000, false) => dy.checked_atan2(dx, m).map(|r| r.raw()),
+                (10_000, true) => dy.checked_atan2_turns(dx, m).map(|r| r.raw()),
+                (_, false) => fy.checked_atan2(fx, m).map(|r| r.raw()),
+                (_, true) => fy.checked_atan2_turns(fx, m).map(|r| r.raw()),
+            };
+            if turns {
+                assert_eq!(
+                    check_atan2_turns(got, y, x, den, m),
+                    Ok(()),
+                    "{den} {y} {x} {m:?}"
+                );
+            } else {
+                assert_eq!(
+                    check_atan2(got, y, x, den, m),
+                    Ok(()),
+                    "{den} {y} {x} {m:?}"
+                );
+                refused += check_faithful_signed(got, negative, &v, m, &old).is_err() as u32;
+            }
+        }
+        assert!(turns || refused > 0, "{den} {y} {x}");
+    }
+}
 
 /// Angles to convert: any raw value, the small ones, and the values beside
 /// the largest one whose degrees fit (`i32::MAX * pi / 180`).

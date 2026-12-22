@@ -2969,6 +2969,46 @@ fn atan_turns_small() {
     }
 }
 
+/// The short kernel of the arctangent, in the largest formats that take
+/// it, `Fx32<16>` and `Dec32<4>`: no panic for every pair of 4-bit signed
+/// coordinates and every mode, `None` at the origin only, and a result
+/// within `pi` steps (205 887.4 and 31 415.9), rounded outward.
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_short_small() {
+    let (y, x): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(y >= -15 && y <= 15 && x >= -15 && x <= 15);
+    let mode = any_mode();
+    let (r, top) = if kani::any() {
+        (crate::atan::fx_atan2(y, x, 16, mode), 205_888)
+    } else {
+        (crate::atan::dec_atan2(y, x, 4, mode), 31_416)
+    };
+    match r {
+        Some(r) => assert!((y != 0 || x != 0) && r >= -top && r <= top),
+        None => assert!(y == 0 && x == 0),
+    }
+}
+
+/// The same in turns: within half a turn, for every pair of 4-bit signed
+/// coordinates and every mode.
+#[kani::proof]
+#[kani::unwind(10)]
+fn atan_turns_short_small() {
+    let (y, x): (i32, i32) = (kani::any(), kani::any());
+    kani::assume(y >= -15 && y <= 15 && x >= -15 && x <= 15);
+    let mode = any_mode();
+    let (r, half) = if kani::any() {
+        (crate::atan::fx_atan2_turns(y, x, 16, mode), 1 << 15)
+    } else {
+        (crate::atan::dec_atan2_turns(y, x, 4, mode), 5_000)
+    };
+    match r {
+        Some(r) => assert!((y != 0 || x != 0) && r >= -half && r <= half),
+        None => assert!(y == 0 && x == 0),
+    }
+}
+
 /// The low-pass filter, from any state it can be in: with every sample and
 /// the state between two bounds, the output and the next state stay between
 /// them. By induction the output never leaves the range of the initial

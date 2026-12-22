@@ -4,9 +4,9 @@
 //! division. See `docs/math/atan.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{Reciprocal, at, shr_round, to_i32};
+use crate::convert::{Reciprocal, at, recip34, shr_round, to_i32};
 use crate::pow::{Scale, dec_scale, fx_scale};
-use crate::trig::{poly, sat_sub};
+use crate::trig::{high3, poly, sat_sub};
 use crate::wide::U128;
 
 /// `atan(i / 64) * 2^64`, rounded, for `i` in `0..=64`.
@@ -143,25 +143,32 @@ const fn small(n: u64, dn: u64, scale: Scale) -> (U128, U128) {
     )
 }
 
-/// `floor(128 lo / hi)` for `lo <= hi <= 2^31`, `hi` not zero: at most 128,
-/// one bit for each step. Each step keeps the remainder below `hi`.
+/// `floor(128 lo / hi)` for `lo <= hi <= 2^31`, `hi` not zero: at most 128.
+///
+/// One division of 32 bits. Up to `hi < 2^25` it is the division itself.
+/// Above, `128 lo` does not fit, so the divisor loses its low bits in its
+/// place: it keeps at least 24 bits, the quotient is then too large by
+/// less than `128 * 2^-24`, at most one once rounded down, and one
+/// comparison takes that back. The zero of a division by zero is
+/// unreachable: the divisor keeps the top bit of `hi`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "r <= hi before a step and r < hi after its subtraction: twice r is below 2^32"
+    reason = "hi <= 2^31 has 32 leading zeros at least, so what is taken from 7 is at most 7; q <= 129, so q * hi < 2^39; q is not zero when it is above the quotient"
 )]
 pub(crate) const fn quotient7(lo: u64, hi: u64) -> u64 {
-    let mut r = lo;
-    let mut q = 0;
-    let mut bit = 128u64;
-    while bit != 0 {
-        if r >= hi {
-            r -= hi;
-            q |= bit;
-        }
-        r <<= 1;
-        bit >>= 1;
-    }
-    q
+    // The room above hi in 32 bits, at most the seven bits of the quotient:
+    // seven less what is missing of them.
+    let a = 7 - 39u32.saturating_sub(hi.leading_zeros());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "lo << a <= hi << a < 2^32, since a is at most the room above hi"
+    )]
+    let (n, d) = ((lo << a) as u32, (hi >> (7 - a)) as u32);
+    let q = match n.checked_div(d) {
+        Some(q) => q as u64,
+        None => 0,
+    };
+    if q * hi > lo << 7 { q - 1 } else { q }
 }
 
 /// `scale * atan2(lo, hi)`, the angle of the point `(hi, lo)` moved to its
@@ -213,6 +220,226 @@ pub(crate) const fn angle(lo: u64, hi: u64, swap: bool, flip: bool, scale: Scale
     }
 }
 
+/// The largest scale that the short kernel serves: `Fx32<16>`, and
+/// `Dec32<4>` below it.
+pub(crate) const SHORT_SCALE: u32 = 1 << 16;
+/// `pi / 2 * 2^45`, rounded down.
+const SHORT_HALF_PI: u64 = HALF_PI.hi >> 17;
+/// The error of [`angle_short`], in units of 2^-45 of a radian.
+pub(crate) const SHORT_ERR: u64 = 6;
+/// A quotient, in units of 2^-64, that has no bit from this one on is
+/// below `2^-13`: a point beside the positive `x` axis then takes
+/// [`beside_zero`].
+const SHORT_TINY: u32 = 51;
+/// The error of [`beside_zero`], in units of 2^-59 of a radian.
+const TINY_ERR: u64 = 2;
+
+/// `floor(n * 2^64 / dn)`, for `n / dn <= 1/128`, `n <= 2^30` and
+/// `64 <= dn <= 2^38`: the quotient in units of 2^-64, exactly, so that it
+/// depends on `n / dn` only. Products of 64 bits only.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "sh is in 25..=57; n <= 2^30 and v < 2^34; the shifted values are below 2^64, as the comments show"
+)]
+pub(crate) const fn quotient_short(n: u64, dn: u64) -> u64 {
+    // v is 2^97 / (dn * 2^sh), less at most 2^-32 of it: n * v is the
+    // quotient u in units of 2^-(97 - sh), below 2^(90 - sh) since
+    // u <= 2^-7.
+    let sh = dn.leading_zeros();
+    let v = recip34(dn << sh);
+    let p = n * v;
+    let u0 = if sh >= 33 {
+        p << (sh - 33)
+    } else {
+        p >> (33 - sh)
+    };
+    // u0 is not above u * 2^64, and below it by at most 2^25 + 1. What is
+    // left, n * 2^64 - u0 * dn, is then at most dn * (2^25 + 1), below
+    // 2^64: computed modulo 2^64, it is exact. Its quotient by dn is taken
+    // with the same reciprocal, on its top bits: r * 2^(sh - 26) is below
+    // 2^38 * (2^25 + 1), and its quotient by dn * 2^sh is the one of r by
+    // dn in units of 2^-26. Only dn = 2^38 has sh = 25, and n is then zero.
+    let r = u0.wrapping_mul(dn).wrapping_neg();
+    let u1 = u0 + ((((r << sh.saturating_sub(26)) >> 34) * v) >> 37);
+    // u1 is the floor or one below it: what is left is below twice dn, and
+    // tells which.
+    if u1.wrapping_mul(dn).wrapping_neg() >= dn {
+        u1 + 1
+    } else {
+        u1
+    }
+}
+
+/// `atan(u)` in units of 2^-45, for `u <= 2^-7` in units of 2^-64: within
+/// 1.2 units.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "uh <= 2^31, z <= 2^32 and zz <= 2^18: the products fit; the second term is far below the first, and the correction far below u"
+)]
+const fn series_short(u: u64) -> u64 {
+    // atan(u) = u - u (z / 3 - z^2 / 5), with z = u^2 in units of 2^-46.
+    let uh = u >> 26;
+    let z = (uh * uh) >> 30;
+    let zz = ((z >> 16) * (z >> 16)) >> 14;
+    let w = ((z * 0x5555_5555) >> 32) - ((zz * 0x3333_3333) >> 32);
+    (u >> 19) - ((uh * w) >> 39)
+}
+
+/// The rotation of [`angle`]: the doubled index of the table, and the
+/// tangent of the rest in units of 2^-64.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "as in angle: the products are at most 2^37 and the divisor at most 2^38"
+)]
+const fn rotation_short(lo: u64, hi: u64) -> (u64, u64) {
+    let twice = quotient7(lo, hi);
+    let i = (twice + 1) >> 1;
+    let n = (lo << 6).abs_diff(i * hi);
+    (twice, quotient_short(n, (hi << 6) + i * lo))
+}
+
+/// The angle of the point moved to its octant as in [`angle`], in units of
+/// 2^-45 of a radian, from its rotation: within [`SHORT_ERR`] units of the
+/// true angle.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the table and the rest are below 2^45, and the base at most pi * 2^45"
+)]
+pub(crate) const fn angle_short(twice: u64, u: u64, swap: bool, flip: bool) -> u64 {
+    let rest = series_short(u);
+    let table = match at(&ATAN_TABLE, ((twice + 1) >> 1) as usize) {
+        Some(a) => a >> 19,
+        None => 0,
+    };
+    // An odd doubled quotient has an index of one at least: the table is
+    // then above the rest.
+    let a = if twice & 1 == 1 {
+        table.saturating_sub(rest)
+    } else {
+        table + rest
+    };
+    let base = (flip as u64 + (flip ^ swap) as u64) * SHORT_HALF_PI;
+    if flip ^ swap {
+        base.saturating_sub(a)
+    } else {
+        base + a
+    }
+}
+
+/// The mode that rounds the magnitude of a result whose sign is
+/// `negative`: the directed modes are exchanged for a negative result.
+const fn for_magnitude(negative: bool, mode: Rounding) -> Rounding {
+    match (negative, mode) {
+        (true, Rounding::Floor) => Rounding::Ceil,
+        (true, Rounding::Ceil) => Rounding::Floor,
+        (_, m) => m,
+    }
+}
+
+/// The magnitude that `mode` reads, from the angle and its error in the
+/// same unit of a radian, in that unit of a step: the angle less its error
+/// for a magnitude rounded down, plus its error for one rounded up, and
+/// the angle itself for a nearest mode.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the scale is at most 2^16 and the angle below 2^47: the product is below 2^63, and the error times the scale below 2^19"
+)]
+const fn picked_short(a: u64, err: u64, scale: u32, mode: Rounding) -> u64 {
+    let (mid, err) = (a * scale as u64, err * scale as u64);
+    match mode {
+        Rounding::Floor | Rounding::Trunc => mid.saturating_sub(err),
+        Rounding::Ceil => mid + err,
+        Rounding::NearestTiesAway | Rounding::NearestTiesEven | Rounding::NearestTiesUp => mid,
+    }
+}
+
+/// An angle in steps of the format, from its magnitude in units of
+/// `2^-bits` of a step, below 2^63, the mode for the magnitude and its
+/// sign.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "r is at most 2^18, far from i64::MIN"
+)]
+const fn finish_short(negative: bool, value: u64, bits: u32, mode: Rounding) -> Option<i32> {
+    let r = shr_round(value.cast_signed(), bits, mode);
+    to_i32(if negative { -r } else { r })
+}
+
+/// `atan(u)` in units of 2^-59, for `u` below 2^-13 in units of 2^-64:
+/// within [`TINY_ERR`] units, and not above `u`. Beside the positive `x`
+/// axis the angle is the quotient less `u^3 / 3`, far below one step: at
+/// this precision a quotient that is a whole number of steps gives that
+/// number, or one less in a mode that rounds the magnitude down.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "u < 2^51: uh < 2^31, z < 2^30 and c < 2^61, which is u^3 / 3 in units of 2^-100, far below u"
+)]
+const fn beside_zero(u: u64) -> u64 {
+    let uh = u >> 20;
+    let z = (uh * uh) >> 32;
+    let c = uh * ((z * 0x5555_5555) >> 32);
+    (u >> 5) - (c >> 41)
+}
+
+/// [`atan2`] for a scale up to [`SHORT_SCALE`], after its exact cases.
+const fn atan2_short(
+    lo: u64,
+    hi: u64,
+    swap: bool,
+    y: i32,
+    x: i32,
+    s: u32,
+    mode: Rounding,
+) -> Option<i32> {
+    let (twice, u) = rotation_short(lo, hi);
+    let (negative, flip) = (y.is_negative(), x.is_negative());
+    let mode = for_magnitude(negative, mode);
+    if twice == 0 && !flip && !swap && u >> SHORT_TINY == 0 {
+        let value = picked_short(beside_zero(u), TINY_ERR, s, mode);
+        return finish_short(negative, value, 59, mode);
+    }
+    let value = picked_short(angle_short(twice, u, swap, flip), SHORT_ERR, s, mode);
+    finish_short(negative, value, 45, mode)
+}
+
+/// An angle in radians times `1 / (2 pi)`, both in units of 2^-45 of a
+/// step, for an angle below 2^63. The constant is rounded down and the
+/// product is short of the high half by two at most: the result is short
+/// by less than two units, and an upper end gets them back.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the turns are below the radians, below 2^63"
+)]
+const fn in_turns_short(value: u64, upper: bool) -> u64 {
+    // INV_TAU.hi is 1 / (2 pi) in units of 2^-66.
+    let turns = high3(value, INV_TAU.hi) >> 2;
+    if upper { turns + 2 } else { turns }
+}
+
+/// [`atan2_turns`] for a scale up to [`SHORT_SCALE`], after its exact
+/// cases.
+const fn turns_short(
+    lo: u64,
+    hi: u64,
+    swap: bool,
+    y: i32,
+    x: i32,
+    s: u32,
+    mode: Rounding,
+) -> Option<i32> {
+    let (twice, u) = rotation_short(lo, hi);
+    let negative = y.is_negative();
+    let mode = for_magnitude(negative, mode);
+    let value = picked_short(
+        angle_short(twice, u, swap, x.is_negative()),
+        SHORT_ERR,
+        s,
+        mode,
+    );
+    let turns = in_turns_short(value, matches!(mode, Rounding::Ceil));
+    finish_short(negative, turns, 45, mode)
+}
+
 /// `atan2(y, x)` in steps of the format: `None` for `y = x = 0` and when
 /// the result does not fit.
 #[expect(
@@ -231,6 +458,9 @@ const fn atan2(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     }
     if y == 0 && x.is_positive() {
         return Some(0);
+    }
+    if scale.value <= SHORT_SCALE {
+        return atan2_short(lo, hi, swap, y, x, scale.value, mode);
     }
     let (low, high) = angle(lo, hi, swap, x.is_negative(), scale);
     rounded(y.is_negative(), low, high, mode)
@@ -320,6 +550,9 @@ const fn atan2_turns(y: i32, x: i32, scale: Scale, mode: Rounding) -> Option<i32
     let (lo, hi) = (ay - over, ax + over);
     if hi == 0 {
         return None;
+    }
+    if scale.value <= SHORT_SCALE {
+        return turns_short(lo, hi, over != 0, y, x, scale.value, mode);
     }
     let (low, high) = angle(lo, hi, over != 0, x.is_negative(), scale);
     // Only the end that the mode reads is brought to turns.
@@ -764,6 +997,8 @@ mod tests {
                     Some(w),
                     "{y} {x} {mode:?}"
                 );
+                // The full kernel gives the same values there.
+                assert_eq!(full(y, x, format(true, 16), false, mode), Some(w));
             }
         }
         // Dec32<4>: pi / 4 = 7853.98; pi = 31415.93; atan2(-4, 3) =
@@ -776,6 +1011,7 @@ mod tests {
         for (y, x, want) in cases {
             for (mode, w) in MODES.into_iter().zip(want) {
                 assert_eq!(dec_atan2(y, x, 4, mode), Some(w), "{y} {x} {mode:?}");
+                assert_eq!(full(y, x, format(false, 4), false, mode), Some(w));
             }
         }
     }
@@ -1009,6 +1245,8 @@ mod tests {
         for (y, x, want) in fx {
             for (m, w) in MODES.into_iter().zip(want) {
                 assert_eq!(fx_atan2_turns(y, x, 16, m), Some(w), "fx {y} {x} {m:?}");
+                // The full kernel gives the same values there.
+                assert_eq!(full(y, x, format(true, 16), true, m), Some(w));
             }
         }
         let dec: [(i32, i32, [i32; 6]); 5] = [
@@ -1021,6 +1259,417 @@ mod tests {
         for (y, x, want) in dec {
             for (m, w) in MODES.into_iter().zip(want) {
                 assert_eq!(dec_atan2_turns(y, x, 4, m), Some(w), "dec {y} {x} {m:?}");
+                assert_eq!(full(y, x, format(false, 4), true, m), Some(w));
+            }
+        }
+    }
+
+    /// As `an_upper_end_in_turns_gets_two_units`, for the short kernel:
+    /// 2 pi * 2^45 rounded down is one turn in units of 2^-45, less the
+    /// roundings, below two units; the upper end is not below.
+    #[test]
+    fn a_short_upper_end_in_turns_gets_two_units() {
+        let tau = ((1u128 << 64 | 0x921f_b544_42d1_8469) >> 17) as u64;
+        let lower = in_turns_short(tau, false);
+        assert!(lower <= 1 << 45 && lower > (1 << 45) - 2);
+        assert_eq!(in_turns_short(tau, true), lower + 2);
+        assert!(lower + 2 >= 1 << 45);
+        assert_eq!(in_turns_short(0, false), 0);
+        assert_eq!(in_turns_short(0, true), 2);
+    }
+
+    /// The points of the tests of the short kernel: the axes, the
+    /// diagonals, the ends of the range, the ends of the intervals of the
+    /// table with the largest coordinates, and random points.
+    fn short_points() -> std::vec::Vec<(i32, i32)> {
+        let mut pairs = std::vec![
+            (1, 1),
+            (0, 1),
+            (0, -1),
+            (1, 0),
+            (-1, 0),
+            (1, -1),
+            (-1, -1),
+            (1, i32::MAX),
+            (i32::MAX, 1),
+            (i32::MIN, i32::MIN),
+            (i32::MIN, 1),
+            (1, i32::MIN),
+            (i32::MAX, i32::MIN),
+            (i32::MAX, i32::MAX - 1),
+            (1, 65_536),
+            (2, 65_536),
+            (511, 65_536),
+            (65_536, 1),
+            (-65_536, 3),
+            (1, 128),
+            (1, 127),
+            (1, 129),
+        ];
+        for i in 0..64 {
+            pairs.push((2 * i + 1, 128));
+            pairs.push(((2 * i + 1) << 20, (128 << 20) + 1));
+            pairs.push((((2 * i + 1) << 20) + 1, 128 << 20));
+            pairs.push((i << 24, 1 << 30));
+            pairs.push(((2 * i + 1) << 24, i32::MIN));
+        }
+        // Every size of the divisor of the quotient.
+        for k in 0..31 {
+            pairs.push((1 << k, 1 << k));
+            pairs.push((1, 1 << k));
+            pairs.push(((1 << k) / 3, 1 << k));
+            pairs.push((((1 << k) / 3) | 1, (1 << k) | 1));
+        }
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..4_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let (a, b) = (s as i32, (s >> 32) as i32);
+            pairs.push((a, b));
+            pairs.push((a >> (s % 31), b));
+            pairs.push((a, b >> (s % 29)));
+        }
+        pairs
+    }
+
+    /// The smaller and the larger magnitude of a point, and whether they
+    /// were exchanged.
+    fn octant(y: i32, x: i32) -> (u64, u64, bool) {
+        let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
+        if ay > ax {
+            (ax, ay, true)
+        } else {
+            (ay, ax, false)
+        }
+    }
+
+    /// The quotient of the short kernel is the one of the 128-bit
+    /// division.
+    #[test]
+    fn quotient_short_is_the_quotient() {
+        // By hand: a zero dividend with the smallest and the largest
+        // divisor, two exact quotients (for a power of two the reciprocal
+        // is 2^34 - 1, one below the true one, and the first two steps
+        // are one unit short), and floor(5 * 2^64 / 643).
+        assert_eq!(quotient_short(0, 64), 0);
+        assert_eq!(quotient_short(0, 1 << 38), 0);
+        assert_eq!(quotient_short(3, 1 << 20), 3 << 44);
+        assert_eq!(quotient_short(1 << 30, 1 << 37), 1 << 57);
+        assert_eq!(quotient_short(5, 643), 143_442_799_951_085_160);
+        for (y, x) in short_points() {
+            let (lo, hi, _) = octant(y, x);
+            if hi == 0 {
+                continue;
+            }
+            let i = (quotient7(lo, hi) + 1) >> 1;
+            let (n, dn) = ((lo << 6).abs_diff(i * hi), (hi << 6) + i * lo);
+            let want = (((n as u128) << 64) / dn as u128) as u64;
+            assert_eq!(quotient_short(n, dn), want, "{n} / {dn}");
+        }
+    }
+
+    /// The series of the short kernel against the reference, in 1024ths
+    /// of a unit of 2^-45: derived within 1.2 units.
+    #[test]
+    fn series_short_is_within_its_derived_bound() {
+        // By hand: zero, and 2^-20, whose correction 2^-60 / 3 is below a
+        // unit.
+        assert_eq!(series_short(0), 0);
+        assert_eq!(series_short(1 << 44), 1 << 25);
+        let mut worst = 0u128;
+        let mut check = |u: u64| {
+            let want = atan_ratio(u >> 7, 1 << 57);
+            let got = Big::from_u64(series_short(u)).shl(FRAC - 45);
+            let err = got.abs_diff(&want).shr(FRAC - 55).low_u128();
+            assert!(err <= 1_229, "{u:#x}: {err}");
+            worst = worst.max(err);
+        };
+        for k in 0..=128u64 {
+            check(k << 50);
+            check((k << 50).saturating_sub(128));
+        }
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..4_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            check((s >> 7) & !127);
+            check((s >> (7 + s % 30)) & !127);
+        }
+        // Recorded in the book.
+        assert!(worst > SERIES_WORST.0 && worst < SERIES_WORST.1, "{worst}");
+    }
+    const SERIES_WORST: (u128, u128) = (990, 1_060);
+
+    /// The error of the angle of the short kernel, in 1024ths of a unit of
+    /// 2^-45 of a radian.
+    fn short_error(y: i32, x: i32) -> u128 {
+        let (lo, hi, swap) = octant(y, x);
+        let (twice, u) = rotation_short(lo, hi);
+        let got = Big::from_u64(angle_short(twice, u, swap, x < 0)).shl(FRAC - 45);
+        let (_, want) = atan2_ref(y as i64, x as i64, 1);
+        got.abs_diff(&want).shr(FRAC - 55).low_u128()
+    }
+
+    /// The angle of the short kernel is within the bound derived in
+    /// docs/math/atan.md, 4.3 units, which the allowance of six covers.
+    #[test]
+    fn short_kernel_is_within_its_derived_bound() {
+        let mut worst = 0u128;
+        for (y, x) in short_points() {
+            if y != 0 || x != 0 {
+                let err = short_error(y, x);
+                assert!(err <= 4_404, "{y} {x}: {err}");
+                worst = worst.max(err);
+            }
+        }
+        assert!((SHORT_ERR as u128) << 10 > 4_404);
+        // Recorded in the book.
+        assert!(worst > SHORT_WORST.0 && worst < SHORT_WORST.1, "{worst}");
+    }
+    const SHORT_WORST: (u128, u128) = (2_050, 2_200);
+
+    /// The angle beside zero, in 1024ths of a unit of 2^-59 of a radian:
+    /// derived within 1.06 units, and never above the quotient.
+    #[test]
+    fn beside_zero_is_within_its_derived_bound() {
+        // By hand: 2^-20, whose correction is 2^-60 / 3, below a unit; and
+        // 2^-14, whose correction is 2^-42 / 3 = 43 690.67 units of 2^-59.
+        assert_eq!(beside_zero(1 << 44), 1 << 39);
+        assert_eq!(beside_zero(1 << 50), (1 << 45) - 43_690);
+        let mut worst = 0u128;
+        let mut check = |u: u64| {
+            let want = atan_ratio(u >> 7, 1 << 57);
+            let got = Big::from_u64(beside_zero(u)).shl(FRAC - 59);
+            let err = got.abs_diff(&want).shr(FRAC - 69).low_u128();
+            assert!(err <= 1_086, "{u:#x}: {err}");
+            assert!(beside_zero(u) <= u >> 5, "{u:#x}");
+            worst = worst.max(err);
+        };
+        check((1 << SHORT_TINY) - 128);
+        check(0);
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..4_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            check((s >> 13) & !127);
+            check((s >> (13 + s % 25)) & !127);
+        }
+        assert!((TINY_ERR as u128) << 10 > 1_086);
+        // Recorded in the book.
+        assert!(worst > TINY_WORST.0 && worst < TINY_WORST.1, "{worst}");
+    }
+    const TINY_WORST: (u128, u128) = (990, 1_060);
+
+    /// In the formats of the short kernel, a quotient that is a whole
+    /// number of steps, within 1/128 of the positive `x` axis, gives that
+    /// number, or one less in a mode that rounds the magnitude down:
+    /// whatever the size of the coordinates.
+    #[test]
+    fn short_kernel_keeps_a_whole_quotient_beside_zero() {
+        let formats = [
+            (true, 16),
+            (true, 15),
+            (true, 14),
+            (true, 13),
+            (true, 12),
+            (true, 10),
+            (true, 8),
+            (false, 4),
+            (false, 3),
+        ];
+        for (fx, n) in formats {
+            let scale = format(fx, n);
+            let one = scale.value as i32;
+            for k in 1..(one / 128).min(600) {
+                for by in [1, 7, 1_000, i32::MAX / one] {
+                    if k.checked_mul(by).is_none() || by == 0 {
+                        continue;
+                    }
+                    let (y, x) = (k * by, one * by);
+                    for (mode, w) in MODES.into_iter().zip([k - 1, k, k - 1, k, k, k]) {
+                        assert_eq!(atan2(y, x, scale, mode), Some(w), "{fx} {n} {k} {by}");
+                    }
+                    for (mode, w) in MODES.into_iter().zip([-k, 1 - k, 1 - k, -k, -k, -k]) {
+                        assert_eq!(atan2(-y, x, scale, mode), Some(w), "{fx} {n} -{k} {by}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Beside zero the short kernel is far more precise than a step of
+    /// 2^-45: a quotient just above a whole number, by more than its
+    /// correction, is told from that number.
+    #[test]
+    fn short_kernel_tells_a_quotient_just_above_a_whole_number() {
+        // Fx32<16>: y / x = 4 / (65536 - 2^-13), 4 steps and 7.45e-9; the
+        // correction is 4^3 / (3 * 2^32) = 4.97e-9 step.
+        let scale = format(true, 16);
+        for (mode, w) in MODES.into_iter().zip([4, 5, 4, 4, 4, 4]) {
+            assert_eq!(atan2(1 << 16, (1 << 30) - 2, scale, mode), Some(w));
+        }
+        // Dec32<4>: y / x = 1 / (10^4 - 10^-4), one step and 1.0e-8; the
+        // correction is 1 / (3 * 10^8) = 3.3e-9 step.
+        let scale = format(false, 4);
+        for (mode, w) in MODES.into_iter().zip([1, 2, 1, 1, 1, 1]) {
+            assert_eq!(atan2(100_000, 999_999_990, scale, mode), Some(w));
+        }
+        // One raw step over the largest abscissa: 2^-15 step in Fx32<16>,
+        // far below the allowance of the other path.
+        let scale = format(true, 16);
+        for (mode, w) in MODES.into_iter().zip([0, 1, 0, 0, 0, 0]) {
+            assert_eq!(atan2(1, i32::MAX, scale, mode), Some(w));
+        }
+    }
+
+    /// The full kernel on the arguments of `atan2`, whatever the scale.
+    fn full(y: i32, x: i32, scale: Scale, turns: bool, mode: Rounding) -> Option<i32> {
+        let (ay, ax) = (y.unsigned_abs() as u64, x.unsigned_abs() as u64);
+        let swap = ay > ax;
+        let (lo, hi) = if swap { (ax, ay) } else { (ay, ax) };
+        let (low, high) = angle(lo, hi, swap, x < 0, scale);
+        if !turns {
+            return rounded(y < 0, low, high, mode);
+        }
+        let (value, mode) = picked(y < 0, low, high, mode);
+        finish(y < 0, in_turns(value, matches!(mode, Rounding::Ceil)), mode)
+    }
+
+    /// A point with its results in the six modes, in radians or in turns.
+    type Point = (i32, i32, bool, [i32; 6]);
+
+    /// Points whose true result is within the allowance of the short
+    /// kernel of a rounding boundary, found by comparing the two kernels
+    /// on random points: a directed mode returns the next value outward,
+    /// or a nearest mode the other neighbour, where the full kernel does
+    /// not. The first of each list is the one of the test of the
+    /// threshold.
+    const FX_OUTWARD: [Point; 6] = [
+        // 12892 and a little: `Floor` gives 12891.
+        (
+            371_638_127,
+            1_864_776_330,
+            false,
+            [12_891, 12_893, 12_891, 12_892, 12_892, 12_892],
+        ),
+        // A little below 80803: `Ceil` gives 80804.
+        (
+            517_816_073,
+            181_913_391,
+            false,
+            [80_802, 80_804, 80_802, 80_803, 80_803, 80_803],
+        ),
+        // A magnitude a little below 153791, negative: `Floor` gives
+        // -153792.
+        (
+            -1_679_695_436,
+            -1_647_981_510,
+            false,
+            [-153_792, -153_790, -153_790, -153_791, -153_791, -153_791],
+        ),
+        // A magnitude beside 69968.5, which the short kernel computes as
+        // that value itself: the tie rule then decides, on the magnitude,
+        // and either neighbour is within the bound.
+        (
+            -1_486_089_832,
+            817_966_079,
+            false,
+            [-69_969, -69_968, -69_968, -69_969, -69_968, -69_969],
+        ),
+        // In turns: a little below 9739, and 4134 and a little.
+        (
+            1_390_610_342,
+            1_029_075_470,
+            true,
+            [9_738, 9_740, 9_738, 9_739, 9_739, 9_739],
+        ),
+        (
+            850_250_176,
+            2_031_717_858,
+            true,
+            [4_133, 4_135, 4_133, 4_134, 4_134, 4_134],
+        ),
+    ];
+    const DEC_OUTWARD: [Point; 4] = [
+        (
+            1_074_810_920,
+            1_242_651_753,
+            false,
+            [7_130, 7_132, 7_130, 7_131, 7_131, 7_131],
+        ),
+        (
+            1_196_786_554,
+            519_586_510,
+            false,
+            [11_611, 11_613, 11_611, 11_612, 11_612, 11_612],
+        ),
+        (
+            569_819_297,
+            1_132_368_675,
+            true,
+            [741, 743, 741, 742, 742, 742],
+        ),
+        (
+            66_009_922,
+            108_789_547,
+            true,
+            [867, 869, 867, 868, 868, 868],
+        ),
+    ];
+
+    /// The entry of a format, in radians or in turns.
+    fn entry(fx: bool, n: u32, y: i32, x: i32, turns: bool, mode: Rounding) -> Option<i32> {
+        match (fx, turns) {
+            (true, false) => fx_atan2(y, x, n, mode),
+            (true, true) => fx_atan2_turns(y, x, n, mode),
+            (false, false) => dec_atan2(y, x, n as usize, mode),
+            (false, true) => dec_atan2_turns(y, x, n as usize, mode),
+        }
+    }
+
+    #[test]
+    fn short_kernel_steps_outward_beside_a_boundary() {
+        for (fx, n, points) in [(true, 16, &FX_OUTWARD[..]), (false, 4, &DEC_OUTWARD[..])] {
+            for &(y, x, turns, want) in points {
+                let mut moved = 0;
+                for (mode, w) in MODES.into_iter().zip(want) {
+                    let got = entry(fx, n, y, x, turns, mode);
+                    assert_eq!(got, Some(w), "{fx} {y} {x} {turns} {mode:?}");
+                    moved += (full(y, x, format(fx, n), turns, mode) != got) as u32;
+                }
+                assert!(moved > 0, "{fx} {y} {x} {turns}");
+            }
+        }
+    }
+
+    /// The short kernel serves `Fx32<16>` and `Dec32<4>`, in radians and in
+    /// turns: at a point where the two kernels differ, the entry gives the
+    /// value of the short one. One format above, it gives the value of the
+    /// full one.
+    #[test]
+    fn short_kernel_is_for_the_small_scales() {
+        assert!(format(true, 16).value == SHORT_SCALE && format(false, 4).value < SHORT_SCALE);
+        assert!(format(true, 17).value > SHORT_SCALE && format(false, 5).value > SHORT_SCALE);
+        for (fx, n, points) in [(true, 16, &FX_OUTWARD[..]), (false, 4, &DEC_OUTWARD[..])] {
+            for turns in [false, true] {
+                let found = points.iter().find(|p| p.2 == turns);
+                assert!(found.is_some(), "{fx} {turns}");
+                let Some(&(y, x, _, want)) = found else {
+                    continue;
+                };
+                // The first point of each kind differs under `Floor` or
+                // under `Ceil`.
+                let mut differ = 0;
+                for (mode, w) in MODES.into_iter().zip(want).take(2) {
+                    assert_eq!(entry(fx, n, y, x, turns, mode), Some(w));
+                    differ += (full(y, x, format(fx, n), turns, mode) != Some(w)) as u32;
+                    let above = entry(fx, n + 1, y, x, turns, mode);
+                    assert_eq!(above, full(y, x, format(fx, n + 1), turns, mode));
+                }
+                assert_eq!(differ, 1, "{fx} {turns}");
             }
         }
     }
