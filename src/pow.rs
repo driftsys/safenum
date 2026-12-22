@@ -800,6 +800,11 @@ pub(crate) const fn fifth(x: u64) -> Option<u64> {
     reason = "the count of zeros is at most the power of two of the scale, itself at most 30; k > 0 where it is reduced; den divides the scale, a u32"
 )]
 pub(crate) const fn reduced(v: u64, scale: Scale) -> (u64, u64) {
+    if v == 0 {
+        // Every factor of the scale divides zero. Leaving here, each exact
+        // division below makes the numerator smaller.
+        return (0, 1);
+    }
     // The lowest set bit of v, capped at the power of two of the scale.
     let twos = (v | (1u64 << scale.twos)).trailing_zeros();
     let mut num = v >> twos;
