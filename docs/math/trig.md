@@ -445,7 +445,9 @@ Monotonicity is not claimed for these functions.
   and `short_polynomial_is_the_cut_one` check its two steps;
   `short_interval_is_the_stated_allowance` its allowances and the cut at an
   exact leading term; `short_kernel_is_for_the_small_scales` the threshold;
-  `short_kernel_is_within_its_bound` the derived bound on a denser sample;
+  `full_cosine_starts_from_the_scale` the leading term of the full kernel on a
+  scale that no format brings to it; `short_kernel_is_within_its_bound` the
+  derived bound on a denser sample;
   `short_kernel_steps_outward_beside_a_boundary` pins three of the arguments
   found by the comparison of the two kernels. Oracle test
   `trig_short_kernel_boundaries`: fourteen such arguments, both signs, every
