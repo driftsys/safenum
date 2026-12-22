@@ -97,7 +97,7 @@ instruction pays more for every division.
 | The same, twice, less one reduction                    | `sin_cos` and `sin_cos_turns`, above `Fx32<16>` and `Dec32<4>`                                                                       | 900 to 1,100            |
 | Two wide products, then 32-bit ones                    | sine and cosine, in radians or in turns, up to `Fx32<16>` and `Dec32<4>`; twice less one reduction for `sin_cos`                     | 320 to 390, 570 to 670  |
 | 32-bit products, then two wide ones                    | logarithms, up to `Fx32<16>` and `Dec32<4>`                                                                                          | 270 to 340              |
-| Wide products and divisions                            | arctangent above `Fx32<16>` and `Dec32<4>`, powers (the most is the exponent 1/2)                                                    | 900 to 2,200            |
+| Wide products and divisions                            | arctangent above `Fx32<16>` and `Dec32<4>`, powers (the most is the exponent 1/2)                                                    | 840 to 1,950            |
 | A 32-bit division, a short reciprocal, 64-bit products | arctangent, in radians or in turns, up to `Fx32<16>` and `Dec32<4>`                                                                  | 310 to 420              |
 | Four 64-bit multiplications                            | the 64-bit decimal products and conversion from decimal to binary; twice that for a product whose step exceeds \\( 10^{18} \\)       | 160 to 280              |
 | A product by a 134-bit constant                        | the degrees and radians of the 64-bit types                                                                                          | 55 to 80                |
@@ -125,8 +125,8 @@ Three points follow for the choice of a format and of an operation.
   multiply or divide, and no more: their 128-bit divisions are done with a
   reciprocal, not one bit at a time. Their sums cost the same. The square root
   costs about twice the 32-bit one: it takes the root of the high word, then one
-  division and one correction. A power with a fractional exponent costs about
-  one third to four fifths more on 64 bits than on 32.
+  division and one correction. A power with a fractional exponent costs from one
+  quarter more to twice as much on 64 bits as on 32.
 - **A power with a simple exponent costs a little more.** A square root written
   as `checked_pow` with the exponent 1/2 costs up to half more than a power with
   an arbitrary exponent, and several times `checked_sqrt`: it first looks for

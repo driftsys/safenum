@@ -192,18 +192,20 @@ kernel of the exponentials, whose measured error is on [its page](exp.md).
 
 ## Cost
 
-Both paths start with the reduction of \\( a / S \\): two 64-bit divisions, and
-in decimal up to nine divisions by five. The exact path then takes at most 13
-multiplications of 64-bit integers for each of the two powers (a power that fits
-has an exponent of at most 63, and one that does not overflows by the seventh
-squaring), the reduction of the scale again, and the rounded division. The
-approximate path is two products for the reductions, eight products of 128 bits
-by 96 bits for the polynomial (each is twelve 32-bit by 32-bit multiplications:
-the multiplier has three words, and a product of 128 bits by 128 bits would take
-sixteen), two products for the exponent, and the kernel of the exponentials.
-There is no division after the reduction. The constants are tables of 32 and 65
-values of 128 bits, 65 values of 64 bits, 8 coefficients and 10 decimal
-constants: about 2.4 kilobytes.
+Both paths start with the reduction of \\( a / S \\): a shift, and in decimal up
+to nine exact divisions by five, each one multiplication by the inverse of five
+modulo \\( 2^{64} \\), and as many multiplications by five for the part of the
+scale that is left. There is no division by the common divisor. The exact path
+then takes at most 13 multiplications of 64-bit integers for each of the two
+powers (a power that fits has an exponent of at most 63, and one that does not
+overflows by the seventh squaring), the reduction of the scale again, and the
+rounded division. The approximate path is two products for the reductions, eight
+products of 128 bits by 96 bits for the polynomial (each is twelve 32-bit by
+32-bit multiplications: the multiplier has three words, and a product of 128
+bits by 128 bits would take sixteen), two products for the exponent, and the
+kernel of the exponentials. There is no division after the reduction. The
+constants are tables of 32 and 65 values of 128 bits, 65 values of 64 bits, 8
+coefficients and 10 decimal constants: about 2.4 kilobytes.
 
 Monotonicity is not claimed.
 
@@ -379,11 +381,11 @@ ten bit counts: 200 bytes.
 - Unit tests in `src/pow.rs`: every constant is recomputed by the reference
   (`tables_are_the_documented_values`); the measurement above is asserted
   against its derived bound (`kernel_is_within_its_derived_bound`);
-  `exact_powers_fit_or_not`, `common_divisor_with_the_scale`,
-  `exact_path_stops_at_63_bits` and `exact_path_rounds_once` (one column per
-  mode, both signs) cover the exact path;
-  `exponent_is_split_into_integer_and_fraction` the exponent of the approximate
-  path; `trivial_cases` the fixed cases;
+  `exact_powers_fit_or_not`, `fifth_is_the_exact_division`,
+  `common_divisor_with_the_scale`, `exact_path_stops_at_63_bits` and
+  `exact_path_rounds_once` (one column per mode, both signs) cover the exact
+  path; `exponent_is_split_into_integer_and_fraction` the exponent of the
+  approximate path; `trivial_cases` the fixed cases;
   `small_powers_beside_one_step_outward_in_the_finest_formats` pins the table
   above.
 - Unit tests `mul_shr_is_the_shifted_product` and

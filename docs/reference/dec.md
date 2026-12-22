@@ -391,10 +391,10 @@ more digits are exact: there is no rounding inside them.
   test `grid_powi`; exhaustive test `powi_small_arguments`.
 - `checked_pow`: harnesses `pow_of_zero`, `pow_of_zero_dec`, `pow_root_small`,
   `pow_root_square_total`, `pow_root_large_index`, `pow_even_power_residue`,
-  `pow_scale_root`, `pow_lowest`, `wide_mul_shr_total`, and those of
-  `checked_powi` for the shared stages; unit tests `pow_known_values` and those
-  of `src/pow.rs`; oracle tests `pow_*`; grid test `grid_pow`; exhaustive test
-  `pow_small_arguments`.
+  `pow_scale_root`, `pow_lowest`, `pow_reduced`, `wide_mul_shr_total`, and those
+  of `checked_powi` for the shared stages; unit tests `pow_known_values` and
+  those of `src/pow.rs`; oracle tests `pow_*`; grid test `grid_pow`; exhaustive
+  test `pow_small_arguments`.
 - `sin`, `cos`: harnesses `trig_poly_total`, `trig_reduce_total`,
   `trig_magnitude_total`, `trig_zero`, `trig_small_total`, and for the short
   kernel `trig_high3_total`, `trig_poly_short_total`,
