@@ -909,6 +909,23 @@ mod tests {
         assert_eq!(high.sub(mid), wide((1 << 27) + 4));
     }
 
+    /// The leading term of the cosine of the full kernel is the scale, in
+    /// units of 2^-62 of a step, whatever its low bits: the formats that
+    /// reach this kernel have a scale that is a multiple of four, so the
+    /// low word of that term is tested here, on a scale that is not. The
+    /// angle is 2^-44 of a quarter turn, whose cosine is one less 2^-88.
+    #[test]
+    fn full_cosine_starts_from_the_scale() {
+        let g = U128 { hi: 1 << 20, lo: 0 };
+        for (scale, hi, lo) in [(1u32, 0u64, 1u64 << 62), (10, 2, 1 << 63), (3, 0, 3 << 62)] {
+            let (low, mid, high) = magnitude(g, scale, true, None);
+            assert_eq!(mid.hi, hi, "{scale}");
+            let short = lo.wrapping_sub(mid.lo);
+            assert!(short < 64, "{scale}: {short}");
+            assert!(!mid.lt(low) && !high.lt(mid), "{scale}");
+        }
+    }
+
     /// The short kernel serves the scales up to 2^16 and no other.
     #[test]
     fn short_kernel_is_for_the_small_scales() {
