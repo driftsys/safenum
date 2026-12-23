@@ -4,7 +4,7 @@
 //! `docs/math/pow.md` for the derivation of the bound.
 
 use crate::Rounding;
-use crate::convert::{at, div_nz, div_round_pos, isqrt_rem, to_i32};
+use crate::convert::{at, div_round_pos, isqrt_rem, to_i32};
 use crate::exp::{exp2_magnitude, exp2_round};
 use crate::log::LOG2_INV;
 use crate::wide::U128;
@@ -773,27 +773,56 @@ pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
     })
 }
 
-/// The greatest common divisor of `v` and the scale (the scale itself for
-/// `v = 0`).
+/// The inverse of five modulo 2^64: `5 * INV5 = 2^66 + 1`.
+const INV5: u64 = 0xcccc_cccc_cccc_cccd;
+
+/// `x / 5` when `x` is a multiple of five.
+///
+/// The product by the inverse of five modulo 2^64 is the quotient of a
+/// multiple, at most `floor((2^64 - 1) / 5)`; the products of the other
+/// values are the rest of the range, the multiplication being a bijection.
+/// No division: a 32-bit target divides a `u64` in software, by a constant
+/// too.
+pub(crate) const fn fifth(x: u64) -> Option<u64> {
+    let q = x.wrapping_mul(INV5);
+    if q <= u64::MAX / 5 { Some(q) } else { None }
+}
+
+/// `v / scale` in lowest terms: `(v / g, scale / g)` for `g` their greatest
+/// common divisor (`(0, 1)` for `v = 0`, which every factor of the scale
+/// divides).
+///
+/// The scale is `2^twos * 5^fives`, so `g` takes from `v` its factors two
+/// and five, each up to the exponent of the scale: a shift and exact
+/// divisions by five, and the scale keeps the others. No division by `g`.
 #[expect(
     clippy::arithmetic_side_effects,
-    reason = "k > 0 in the loop; g divides the scale, a u32"
+    reason = "the count of zeros is at most the power of two of the scale, itself at most 30; k > 0 where it is reduced; den divides the scale, a u32"
 )]
-pub(crate) const fn common(v: u64, scale: Scale) -> u64 {
+pub(crate) const fn reduced(v: u64, scale: Scale) -> (u64, u64) {
+    if v == 0 {
+        // Every factor of the scale divides zero. Leaving here, each exact
+        // division below makes the numerator smaller.
+        return (0, 1);
+    }
     // The lowest set bit of v, capped at the power of two of the scale.
-    let capped = v | (1u64 << scale.twos);
-    let mut g = 1u64 << capped.trailing_zeros();
-    let mut rest = v;
+    let twos = (v | (1u64 << scale.twos)).trailing_zeros();
+    let mut num = v >> twos;
+    let mut den = 1u64 << (scale.twos - twos);
+    // The fives of the scale that v does not take.
     let mut k = scale.fives;
     while k > 0 {
-        k -= 1;
-        if !rest.is_multiple_of(5) {
+        let Some(q) = fifth(num) else {
             break;
-        }
-        rest /= 5;
-        g *= 5;
+        };
+        num = q;
+        k -= 1;
     }
-    g
+    while k > 0 {
+        den *= 5;
+        k -= 1;
+    }
+    (num, den)
 }
 
 /// The exponent `m * l` (or its opposite, with `negate`) as an integer and
@@ -985,17 +1014,12 @@ const fn log2_ratio(a: u32, scale: Scale) -> (U128, bool) {
 const fn pow(raw: i32, exp: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     // |y| = e / b in lowest terms.
     let ya = exp.unsigned_abs() as u64;
-    let g = common(ya, scale);
+    let (e, b) = reduced(ya, scale);
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "a quotient of the scale, a u32, by g >= 1"
+        reason = "a divisor of |exp| <= 2^31 and a divisor of the scale, a u32"
     )]
-    let b = div_nz(scale.value as u64, g) as u32;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a quotient of |exp| <= 2^31 by g >= 1"
-    )]
-    let e = div_nz(ya, g) as u32;
+    let (e, b) = (e as u32, b as u32);
     if b == 1 {
         // An integer exponent, zero included: |exp| = e * scale.
         let n = if exp.is_negative() {
@@ -1066,8 +1090,7 @@ const fn powi(raw: i32, n: i32, scale: Scale, mode: Rounding) -> Option<i32> {
     let e = n.unsigned_abs();
     let negative = raw.is_negative() && n & 1 == 1;
     // x = p / q in lowest terms, and |x|^n = (u / v)^e.
-    let g = common(a as u64, scale);
-    let (p, q) = (div_nz(a as u64, g), div_nz(scale.value as u64, g));
+    let (p, q) = reduced(a as u64, scale);
     let (u, v) = if positive { (p, q) } else { (q, p) };
     if let Some(r) = powi_exact(u, v, e, negative, scale, mode) {
         return r;
@@ -1116,11 +1139,10 @@ pub(crate) const fn powi_exact(
     };
     // u and v have no common factor: the fraction is reduced by the
     // common divisor of the scale and the denominator.
-    let g = common(den, scale);
-    let Some(num) = num.checked_mul(div_nz(scale.value as u64, g)) else {
+    let (den, rest) = reduced(den, scale);
+    let Some(num) = num.checked_mul(rest) else {
         return None;
     };
-    let den = div_nz(den, g);
     // Both below 2^63.
     if (num | den) >> 63 != 0 {
         return None;
@@ -1469,12 +1491,34 @@ mod tests {
     }
 
     #[test]
+    fn fifth_is_the_exact_division() {
+        assert_eq!(fifth(0), Some(0));
+        assert_eq!(fifth(5), Some(1));
+        assert_eq!(fifth(4), None);
+        assert_eq!(fifth(6), None);
+        // The largest multiple, and the end of the range.
+        assert_eq!(fifth(u64::MAX), Some(u64::MAX / 5));
+        assert_eq!(fifth(u64::MAX - 1), None);
+        assert_eq!(fifth(u64::MAX - 5), Some(u64::MAX / 5 - 1));
+        assert_eq!(INV5.wrapping_mul(5), 1);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2000 {
+            let x = next(&mut state);
+            let x = x >> (x % 64);
+            assert_eq!(fifth(x), x.is_multiple_of(5).then_some(x / 5), "{x}");
+            let m = (x / 5) * 5;
+            assert_eq!(fifth(m), Some(x / 5), "{m}");
+        }
+    }
+
+    #[test]
     fn common_divisor_with_the_scale() {
         fn gcd(a: u64, b: u64) -> u64 {
             if b == 0 { a } else { gcd(b, a % b) }
         }
         let values = [
-            1u64,
+            0u64,
+            1,
             2,
             3,
             5,
@@ -1496,14 +1540,12 @@ mod tests {
         ];
         for v in values {
             for d in 0..10usize {
-                assert_eq!(
-                    common(v, dec_scale(d)),
-                    gcd(v, 10u64.pow(d as u32)),
-                    "{v} D={d}"
-                );
+                let (ten, g) = (10u64.pow(d as u32), gcd(v, 10u64.pow(d as u32)));
+                assert_eq!(reduced(v, dec_scale(d)), (v / g, ten / g), "{v} D={d}");
             }
             for f in 0..=30u32 {
-                assert_eq!(common(v, fx_scale(f)), gcd(v, 1 << f), "{v} F={f}");
+                let g = gcd(v, 1 << f);
+                assert_eq!(reduced(v, fx_scale(f)), (v / g, (1 << f) / g), "{v} F={f}");
             }
         }
     }
@@ -1847,7 +1889,7 @@ mod tests {
                     "{a} / {}",
                     s.value
                 );
-                assert_eq!(common(a as u64, s), g);
+                assert_eq!(reduced(a as u64, s), (a as u64 / g, s.value as u64 / g));
             }
         }
     }

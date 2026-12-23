@@ -10,7 +10,7 @@ use crate::convert::{at, div_round_wide_run};
 use crate::exp64::{INV_POW10, POW10, exp2_magnitude};
 use crate::int128::fit_i64;
 use crate::log64::{LOG2_INV1, LOG2_INV2, LOG2_TABLE1, LOG2_TABLE2};
-use crate::pow::{pow_u64, root, scale_root};
+use crate::pow::{fifth, pow_u64, root, scale_root};
 use crate::wide::U128;
 
 /// The value `hi * 2^64 + lo`.
@@ -124,21 +124,6 @@ pub(crate) const fn dec_scale(d: usize) -> Option<Scale> {
         inv,
         inv_shift,
     })
-}
-
-/// The inverse of five modulo 2^64: `5 * INV5 = 2^66 + 1`.
-const INV5: u64 = 0xcccc_cccc_cccc_cccd;
-
-/// `x / 5` when `x` is a multiple of five.
-///
-/// The product by the inverse of five modulo 2^64 is the quotient of a
-/// multiple, at most `floor((2^64 - 1) / 5)`; the products of the other
-/// values are the rest of the range, the multiplication being a bijection.
-/// No division: a 32-bit target divides a `u64` in software, by a constant
-/// too.
-const fn fifth(x: u64) -> Option<u64> {
-    let q = x.wrapping_mul(INV5);
-    if q <= u64::MAX / 5 { Some(q) } else { None }
 }
 
 /// `v / scale` in lowest terms: `(v / g, scale / g)` for `g` their greatest
@@ -927,27 +912,6 @@ mod tests {
                     assert_eq!((k, f), (-whole - 1, wide(!frac)), "{mag} {mant:?} {shift}");
                 }
             }
-        }
-    }
-
-    #[test]
-    fn fifth_is_the_exact_division() {
-        assert_eq!(fifth(0), Some(0));
-        assert_eq!(fifth(5), Some(1));
-        assert_eq!(fifth(4), None);
-        assert_eq!(fifth(6), None);
-        // The largest multiple, and the end of the range.
-        assert_eq!(fifth(u64::MAX), Some(u64::MAX / 5));
-        assert_eq!(fifth(u64::MAX - 1), None);
-        assert_eq!(fifth(u64::MAX - 5), Some(u64::MAX / 5 - 1));
-        assert_eq!(INV5.wrapping_mul(5), 1);
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        for _ in 0..2000 {
-            let x = next(&mut state);
-            let x = x >> (x % 64);
-            assert_eq!(fifth(x), x.is_multiple_of(5).then_some(x / 5), "{x}");
-            let m = (x / 5) * 5;
-            assert_eq!(fifth(m), Some(x / 5), "{m}");
         }
     }
 

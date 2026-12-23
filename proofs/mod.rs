@@ -27,7 +27,7 @@ use crate::model::{self, allows};
 use crate::parse::{scale_fraction, scale_fraction_wide};
 use crate::pow::{
     dec_scale, exponent, fx_scale, is_even_power_residue, log2_wide, lowest as pow_lowest_terms,
-    pow_u64, root, scale_root,
+    pow_u64, reduced as pow_reduced_terms, root, scale_root,
 };
 use crate::pow64;
 use crate::text::field;
@@ -2330,6 +2330,31 @@ fn pow_scale_root() {
         let (i, j) = ((twos as u64 / b) as u32, (fives as u64 / b) as u32);
         assert!(t == 5u64.pow(j) << i);
     }
+}
+
+/// The reduction of a value against its scale without a division, in
+/// `Fx32<16>` for every 64-bit value, and in `Dec32<2>` for an 8-bit value
+/// at the bottom or at the top of the word: the numerator times the scale
+/// is the value times the denominator, the denominator divides the scale,
+/// and the two have no common factor left. (A symbolic division by five of
+/// a whole word did not finish.)
+#[kani::proof]
+#[kani::unwind(4)]
+fn pow_reduced() {
+    let v: u64 = kani::any();
+    let (num, den) = pow_reduced_terms(v, fx_scale(16));
+    assert!(den.is_power_of_two() && den <= 1 << 16);
+    assert!((num as u128) << 16 == v as u128 * den as u128);
+    assert!(den == 1 || num & 1 == 1);
+    let Some(scale) = dec_scale(2) else {
+        return;
+    };
+    let v = (kani::any::<u8>() as u64) << if kani::any() { 56 } else { 0 };
+    let (num, den) = pow_reduced_terms(v, scale);
+    assert!(den != 0 && 100 % den == 0);
+    assert!(num as u128 * 100 == v as u128 * den as u128);
+    assert!(den % 2 != 0 || num & 1 == 1);
+    assert!(den % 5 != 0 || num % 5 != 0);
 }
 
 /// The reduction of a base against its scale, in `Fx32<16>` for every raw
