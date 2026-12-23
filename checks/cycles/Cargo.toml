@@ -1,0 +1,18 @@
+# The cycle count (`just cycles`): a program that runs a few operations of
+# safenum on an ARM Linux device, such as an Android phone, and reads the
+# hardware cycle counter. It is its own workspace, so the build of the crate
+# never sees it.
+[package]
+name = "cycles"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+safenum = { path = "../.." }
+
+# As in checks/insn-count: the default release profile, in one codegen unit.
+[profile.release]
+codegen-units = 1

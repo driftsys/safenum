@@ -23,6 +23,7 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --manifest-path checks/cycles/Cargo.toml
     cargo fmt --all --manifest-path checks/compare/accuracy/Cargo.toml
     cargo fmt --all --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
@@ -38,6 +39,7 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    cargo fmt --all --check --manifest-path checks/cycles/Cargo.toml
     cargo fmt --all --check --manifest-path checks/compare/accuracy/Cargo.toml
     cargo fmt --all --check --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
@@ -233,6 +235,30 @@ insn-count-check:
         exit 1
     fi
     echo "insn-count-check: the counts match the recorded table."
+
+# Cycle counts on an ARM Android device: checks/cycles runs a few operations
+# on the inputs of `insn-count`, on one core, and reads the hardware counters.
+# Run by hand, never in CI (needs adb and one authorized device; with several,
+# set ANDROID_SERIAL). The result holds for that core only: record it with
+# `just cycles 0 > checks/cycles/<device>-core0.txt`.
+cycles core="0":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rustup target add {{ no_std_target }} >&2
+    cargo build --release --locked --target {{ no_std_target }} \
+        --manifest-path checks/cycles/Cargo.toml >&2
+    remote=/data/local/tmp/safenum-cycles
+    trap 'adb shell rm -f "$remote"' EXIT
+    adb push "checks/cycles/target/{{ no_std_target }}/release/cycles" "$remote" >&2
+    adb shell chmod 755 "$remote"
+    library="$(git log -1 --format=%h -- src)"
+    if [ -n "$(git status --porcelain -- src)" ]; then library="$library, modified"; fi
+    echo "library: $library (last commit of src/)"
+    echo "device: $(adb shell getprop ro.product.model), $(adb shell getprop ro.soc.model)"
+    echo "core: {{ core }}, CPU part $(adb shell cat /proc/cpuinfo \
+        | awk -v core="{{ core }}" '/^processor/ { n = $3 } /^CPU part/ && n == core { print $4 }')"
+    echo
+    adb shell taskset "$(printf '%x' $((1 << {{ core }})))" "$remote"
 
 # The C library of the comparison harness (checks/compare): CMSIS-DSP and the
 # CMSIS headers it includes, at fixed commits. They are fetched into
