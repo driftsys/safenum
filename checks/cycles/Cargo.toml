@@ -1,4 +1,4 @@
-# The cycle count (`just cycles`): a program that runs a few operations of
+# The cycle count (`just cycles`): a program that runs each operation of
 # safenum on an ARM Linux device, such as an Android phone, and reads the
 # hardware cycle counter. It is its own workspace, so the build of the crate
 # never sees it.

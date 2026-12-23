@@ -236,17 +236,21 @@ insn-count-check:
     fi
     echo "insn-count-check: the counts match the recorded table."
 
-# Cycle counts on an ARM Android device: checks/cycles runs a few operations
-# on the inputs of `insn-count`, on one core, and reads the hardware counters.
+# Compile checks/cycles, which no other recipe builds: a change of the library
+# that breaks it then shows without a device.
+cycles-build:
+    rustup target add {{ no_std_target }}
+    cargo build --release --locked --target {{ no_std_target }} \
+        --manifest-path checks/cycles/Cargo.toml
+
+# Cycle counts on an ARM Android device: checks/cycles runs the operations
+# of `insn-count` on its inputs, on one core, and reads the hardware counters.
 # Run by hand, never in CI (needs adb and one authorized device; with several,
 # set ANDROID_SERIAL). The result holds for that core only: record it with
 # `just cycles 0 > checks/cycles/<device>-core0.txt`.
-cycles core="0":
+cycles core="0": cycles-build
     #!/usr/bin/env bash
     set -euo pipefail
-    rustup target add {{ no_std_target }} >&2
-    cargo build --release --locked --target {{ no_std_target }} \
-        --manifest-path checks/cycles/Cargo.toml >&2
     remote=/data/local/tmp/safenum-cycles
     trap 'adb shell rm -f "$remote"' EXIT
     adb push "checks/cycles/target/{{ no_std_target }}/release/cycles" "$remote" >&2
@@ -493,7 +497,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt cycles-build shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint

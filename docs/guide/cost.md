@@ -73,7 +73,7 @@ one or two cycles; a hardware division counts for one and takes up to twelve on
 a Cortex-M4; a load from a table may miss a cache. The count is exact,
 repeatable and independent of the machine that runs the emulator, which makes it
 fit to compare two versions of the code. Cycle counts on a processor are a
-separate measurement.
+separate measurement: see [Cycles on one processor](#cycles-on-one-processor).
 
 The same method compares three functions with their counterparts in CMSIS-DSP:
 see [Against a reference: accuracy and speed](reference-libraries.md).
@@ -81,6 +81,24 @@ see [Against a reference: accuracy and speed](reference-libraries.md).
 The count depends on the compiler and on the target. It is recorded for the
 pinned toolchain and for `thumbv7em-none-eabi`; a core without a division
 instruction pays more for every division.
+
+## Cycles on one processor
+
+`just cycles` runs the same operations, on the same inputs and built for the
+same target, on an ARM Android device, and reads its hardware counters. The
+recorded device is a Pixel 5, on one of its small cores (CPU part `0x805`), in
+`checks/cycles/pixel-5-core0.txt`. Its instruction counts agree with the table
+above to 12 instructions or fewer.
+
+On that core an operation of more than 20 instructions takes 0.6 to 1.05 cycles
+per instruction: the square roots are at the low end, the short arctangent at
+the high end. The instruction count is thus a fair guide to the order of the
+costs, not to their exact ratio.
+
+These figures are for that core only. The caches are warm and the branches are
+predicted, so the most is the largest value measured, not a bound on the time.
+They do not give the cycles of a Cortex-M or of a Cortex-R, which have not been
+measured.
 
 ## Reading the table
 
