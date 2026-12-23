@@ -73,7 +73,7 @@ one or two cycles; a hardware division counts for one and takes up to twelve on
 a Cortex-M4; a load from a table may miss a cache. The count is exact,
 repeatable and independent of the machine that runs the emulator, which makes it
 fit to compare two versions of the code. Cycle counts on a processor are a
-separate measurement.
+separate measurement: see [Cycles on one processor](#cycles-on-one-processor).
 
 The same method compares three functions with their counterparts in CMSIS-DSP:
 see [Against a reference: accuracy and speed](reference-libraries.md).
@@ -81,6 +81,29 @@ see [Against a reference: accuracy and speed](reference-libraries.md).
 The count depends on the compiler and on the target. It is recorded for the
 pinned toolchain and for `thumbv7em-none-eabi`; a core without a division
 instruction pays more for every division.
+
+## Cycles on one processor
+
+`just cycles` runs the same operations, on the same inputs and built for the
+same target, on an ARM Android device, and reads its hardware counters. The
+recorded device is a Pixel 5: `checks/cycles/pixel-5-core0.txt` is one of its
+small cores (CPU part `0x805`) and `checks/cycles/pixel-5-core7.txt` one of its
+large ones (`0x804`). The recipe fails when a mean instruction count is more
+than 16 away from the table above.
+
+Each operation runs in two ways: many times on one input before the next
+("repeated"), and through the 64 inputs in order, many times ("sweep"). On the
+small core, the median of the sweep is 0.60 to 1.06 cycles per instruction for
+the operations of more than 20 instructions. The instruction count is thus a
+fair guide to the order of the costs there, not to their exact ratio. The large
+core takes 0.24 to 0.72 cycles per instruction, so the guide is weaker. Some of
+its shortest operations, `fx32_mul` for one, take from 4 to about 30 cycles from
+one input to another when repeated; the cause is not established.
+
+These figures are for those cores only. The caches are warm and the same inputs
+come back many times, so the largest value of a row is not a bound on the time.
+They do not give the cycles of a Cortex-M or of a Cortex-R, which have not been
+measured.
 
 ## Reading the table
 

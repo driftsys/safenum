@@ -92,6 +92,7 @@ just no-panic   # link check: no panic path in the public operations (part of `j
 just no-fmt     # link check: `checked_text` does not link core::fmt (part of `just build`)
 just insn-count # instructions each operation executes on the target (needs qemu-arm)
 just insn-count-check  # the same, compared with checks/insn-count/counts.txt (run in CI)
+just cycles     # cycles each operation takes on one core of an ARM Android device (needs adb and a device; by hand only)
 just compare-accuracy  # largest error of each function against CORE-MATH, and of CMSIS-DSP (needs a C compiler)
 just compare-speed  # instructions of a function and of its CMSIS-DSP counterpart (needs clang and qemu-arm)
 just compare-check  # the two reports, compared with checks/compare/*.txt (run in CI)

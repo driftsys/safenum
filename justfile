@@ -23,6 +23,8 @@ fmt:
     cargo fmt --all
     cargo fmt --all --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --manifest-path checks/insn-count/Cargo.toml
+    rustfmt --edition 2024 checks/insn-count/src/operations.rs
+    cargo fmt --all --manifest-path checks/cycles/Cargo.toml
     cargo fmt --all --manifest-path checks/compare/accuracy/Cargo.toml
     cargo fmt --all --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --manifest-path checks/no-fmt/Cargo.toml
@@ -38,6 +40,8 @@ fmt-check:
     cargo fmt --all --check
     cargo fmt --all --check --manifest-path checks/no-panic/Cargo.toml
     cargo fmt --all --check --manifest-path checks/insn-count/Cargo.toml
+    rustfmt --edition 2024 --check checks/insn-count/src/operations.rs
+    cargo fmt --all --check --manifest-path checks/cycles/Cargo.toml
     cargo fmt --all --check --manifest-path checks/compare/accuracy/Cargo.toml
     cargo fmt --all --check --manifest-path checks/compare/speed/Cargo.toml
     cargo fmt --all --check --manifest-path checks/no-fmt/Cargo.toml
@@ -233,6 +237,58 @@ insn-count-check:
         exit 1
     fi
     echo "insn-count-check: the counts match the recorded table."
+
+# Compile checks/cycles, which no other recipe builds: a change of the library
+# that breaks it then shows without a device. A linker warning is an error: a
+# program without its entry point links with a warning only.
+cycles-build:
+    rustup target add {{ no_std_target }}
+    RUSTFLAGS="-C link-arg=--fatal-warnings" \
+        cargo build --release --locked --target {{ no_std_target }} \
+        --manifest-path checks/cycles/Cargo.toml
+
+# Cycle counts on an ARM Android device: checks/cycles runs the operations of
+# `insn-count` on its inputs, on one core, and reads the hardware counters.
+# Fails when a mean instruction count is more than 16 away from
+# checks/insn-count/counts.txt: the program then did not measure what the table
+# measures. Run by hand, never in CI (needs adb and one authorized device that
+# runs 32-bit programs and lets the shell open the counters; with several, set
+# ANDROID_SERIAL). The result holds for that core only: record it with
+# `just cycles 0 > checks/cycles/<device>-core0.txt`.
+cycles core="0": cycles-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    library="$(git log -1 --format=%h -- src)"
+    if [ -n "$(git status --porcelain -- src)" ]; then library="$library, modified"; fi
+    model="$(adb shell getprop ro.product.model)"
+    soc="$(adb shell getprop ro.soc.model)"
+    part="$(adb shell cat /proc/cpuinfo \
+        | awk -v core="{{ core }}" '/^processor/ { n = $3 } /^CPU part/ && n == core { print $4 }')"
+    if [ -z "$model" ] || [ -z "$part" ]; then
+        echo "cycles: the device has no core {{ core }}, or did not answer" >&2
+        exit 1
+    fi
+    remote=/data/local/tmp/safenum-cycles
+    table="$(mktemp)"
+    trap 'rm -f "$table"; adb shell rm -f "$remote"' EXIT
+    adb push "checks/cycles/target/{{ no_std_target }}/release/cycles" "$remote" >&2
+    adb shell chmod 755 "$remote"
+    adb shell taskset "$(printf '%x' $((1 << {{ core }})))" "$remote" >"$table"
+    awk '
+        FNR == 1 { file++ }
+        file == 1 { if (FNR > 1) { want[$1] = $3; missing++ }; next }
+        FNR > 2 && $1 in want {
+            missing--
+            gap = $2 - want[$1]
+            if (gap > 16 || gap < -16) { print "cycles: " $1 ": " $2 " instructions, the table has " want[$1]; bad = 1 }
+        }
+        END { if (missing) { print "cycles: " missing " rows are missing"; bad = 1 }; exit bad }
+    ' checks/insn-count/counts.txt "$table" >&2
+    echo "library: $library (last commit of src/)"
+    echo "device: $model, $soc"
+    echo "core: {{ core }}, CPU part $part"
+    echo
+    cat "$table"
 
 # The C library of the comparison harness (checks/compare): CMSIS-DSP and the
 # CMSIS headers it includes, at fixed commits. They are fetched into
@@ -467,7 +523,7 @@ lint-commits base="main":
     fi
 
 # The full local gate. Kani runs separately (`just kani`) and in CI.
-build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt shellcheck ci-scope-test
+build: toolchain-check check fmt-check compile test lint no-std no-panic no-fmt cycles-build shellcheck ci-scope-test
 
 # Fast gate run by the pre-push hook.
 pre-push: lint-commits toolchain-check check fmt-check lint
