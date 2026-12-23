@@ -1,16 +1,21 @@
 //! Counts the processor cycles of each operation, for `just cycles`.
 //!
-//! The program is built for the bare-metal target of `checks/insn-count`, so
-//! it measures the same code, and it makes its own Linux system calls, so an
+//! The program is built for the bare-metal target of `checks/insn-count`, and
+//! it makes its own Linux system calls, so an
 //! ARM Linux kernel that runs 32-bit programs can run it. The inputs and the
 //! operations are those of `checks/insn-count`, from the same file: the
-//! instructions counted here agree with its recorded table to a few units.
+//! mean instruction counts stay within 16 of its recorded table, which the
+//! recipe checks.
 //!
 //! Each operation runs in two ways. "Repeated" calls it many times on one
 //! input, then on the next: the branches are predicted, and the figures
 //! compare with the least, mean and most of the instruction table. "Sweep"
 //! runs through the 64 inputs in order, many times: the branches change from
 //! one call to the next.
+//!
+//! In the repeated run each input has one figure, the median of its trials, and
+//! the table gives the least, the mean and the most of these 64 figures. For
+//! the sweep it gives the median, the least and the most of the trials.
 #![no_std]
 #![no_main]
 
@@ -151,6 +156,8 @@ fn read(fd: isize) -> Count {
     Count { cycles, insns }
 }
 
+/// The operation that measures the loop alone.
+const BASELINE: &str = "baseline";
 /// How many times each input runs between two reads of the counters.
 const REPEATS: u32 = 500;
 /// How many times each measurement is taken, after one that is dropped.
@@ -213,15 +220,15 @@ fn per_call(total: u64, baseline: u64, calls: u64) -> u64 {
 
 fn report(fd: isize) -> core::fmt::Result {
     const MID: usize = TRIALS / 2;
-    // The first operation of the list is the loop alone, to subtract.
-    let [(_, baseline), operations @ ..] = OPERATIONS else {
-        return Err(core::fmt::Error);
+    // The row that measures the loop alone, to subtract.
+    let Some(&(_, baseline)) = OPERATIONS.iter().find(|row| row.0 == BASELINE) else {
+        fail("the list has no baseline", 0);
     };
     let pairs = inputs();
     let one = u64::from(REPEATS);
     let all = one * INPUTS as u64;
-    let (one_cycles, one_insns) = trials(fd, *baseline, &pairs[..1]);
-    let (all_cycles, _) = trials(fd, *baseline, &pairs);
+    let (one_cycles, one_insns) = trials(fd, baseline, &pairs[..1]);
+    let (all_cycles, _) = trials(fd, baseline, &pairs);
 
     let mut out = Out(1);
     writeln!(
@@ -234,7 +241,7 @@ fn report(fd: isize) -> core::fmt::Result {
         "{:<18}{:>7}{:>9}{:>7}{:>7}{:>9}{:>7}{:>7}",
         "", "mean", "least", "mean", "most", "median", "min", "max"
     )?;
-    for &(name, operation) in operations {
+    for &(name, operation) in OPERATIONS.iter().filter(|row| row.0 != BASELINE) {
         let (mut least, mut most, mut cycles_sum, mut insns_sum) = (u64::MAX, 0, 0, 0);
         for pair in &pairs {
             let (cycles, insns) = trials(fd, operation, core::slice::from_ref(pair));

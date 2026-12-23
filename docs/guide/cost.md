@@ -86,17 +86,22 @@ instruction pays more for every division.
 
 `just cycles` runs the same operations, on the same inputs and built for the
 same target, on an ARM Android device, and reads its hardware counters. The
-recorded device is a Pixel 5, on one of its small cores (CPU part `0x805`), in
-`checks/cycles/pixel-5-core0.txt`. Its instruction counts agree with the table
-above to 12 instructions or fewer.
+recorded device is a Pixel 5: `checks/cycles/pixel-5-core0.txt` is one of its
+small cores (CPU part `0x805`) and `checks/cycles/pixel-5-core7.txt` one of its
+large ones (`0x804`). The recipe fails when a mean instruction count is more
+than 16 away from the table above.
 
-On that core an operation of more than 20 instructions takes 0.6 to 1.05 cycles
-per instruction: the square roots are at the low end, the short arctangent at
-the high end. The instruction count is thus a fair guide to the order of the
-costs, not to their exact ratio.
+Each operation runs in two ways: many times on one input before the next
+("repeated"), and through the 64 inputs in order, many times ("sweep"). On the
+small core, the median of the sweep is 0.60 to 1.06 cycles per instruction for
+the operations of more than 20 instructions. The instruction count is thus a
+fair guide to the order of the costs there, not to their exact ratio. The large
+core takes 0.24 to 0.72 cycles per instruction, so the guide is weaker. Some of
+its shortest operations, `fx32_mul` for one, take from 4 to about 30 cycles from
+one input to another when repeated; the cause is not established.
 
-These figures are for that core only. The caches are warm and the branches are
-predicted, so the most is the largest value measured, not a bound on the time.
+These figures are for those cores only. The caches are warm and the same inputs
+come back many times, so the largest value of a row is not a bound on the time.
 They do not give the cycles of a Cortex-M or of a Cortex-R, which have not been
 measured.
 

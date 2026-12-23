@@ -69,7 +69,7 @@ fn large(b: i32) -> i32 {
 }
 
 operations! {
-    // The cost of the loop and of the marks alone, to subtract.
+    // The cost of the measuring loop alone, to subtract.
     baseline: |a, b| (a, b);
 
     // A sum is the same code for the decimal and the binary type.

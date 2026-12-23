@@ -1,5 +1,5 @@
-# The cycle count (`just cycles`): a program that runs each operation of
-# safenum on an ARM Linux device, such as an Android phone, and reads the
+# The cycle count (`just cycles`): a program that runs the operations of
+# checks/insn-count on an ARM Linux device, such as an Android phone, and reads the
 # hardware cycle counter. It is its own workspace, so the build of the crate
 # never sees it.
 [package]
