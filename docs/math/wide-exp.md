@@ -54,15 +54,15 @@ the base \\( b \\) and the scale \\( S \\).
    to 128 bits. For a negative argument, \\( -(k + f) = -(k + 1) + (1 - f) \\),
    and \\( 1 - f \\) is taken as the complement of the 128 bits of \\( f \\),
    which is short by one unit of \\( 2^{-128} \\) at most.
-2. **Kernel.** \\( 2^f \\) is computed as an integer \\( m \\) in units of \\( u
-   = 2^{-126} \\). The five leading bits of \\( f \\) select \\( T_i = 2^{i/32}
-   \\) in a table of 32 values of 128 bits. The rest, \\( \rho < 1/32 \\), goes
-   through the Taylor polynomial of degree 12 of \\( 2^\rho - 1 \\), written in
-   \\( z = 32 \rho \in [0, 1) \\) and evaluated by Horner's rule. The terms of
-   degree 6 to 12 are below \\( 2^{-42} \\) together: their factor is evaluated
-   on 64 bits, in units of \\( 2^{-104} \\), with the high 64 bits of \\( z \\).
-   The terms of degree 5 to 1 are evaluated on 128 bits. Then \\( m = T_i + T_i
-   p \\).
+2. **Kernel.** \\( 2^f \\) is computed as an integer \\( m \\) in units of \\(
+   u = 2^{-126} \\). The five leading bits of \\( f \\) select \\( T_i =
+   2^{i/32} \\) in a table of 32 values of 128 bits. The rest, \\( \rho < 1/32
+   \\), goes through the Taylor polynomial of degree 12 of \\( 2^\rho - 1 \\),
+   written in \\( z = 32 \rho \in [0, 1) \\) and evaluated by Horner's rule. The
+   terms of degree 6 to 12 are below \\( 2^{-42} \\) together: their factor is
+   evaluated on 64 bits, in units of \\( 2^{-104} \\), with the high 64 bits of
+   \\( z \\). The terms of degree 5 to 1 are evaluated on 128 bits. Then \\( m =
+   T_i + T_i p \\).
 3. **Scaling and rounding.** Let \\( 2^d \\) be the power of two just above the
    scale (\\( 2^{d-1} \le S < 2^d \\)). The value \\( w = \lfloor m S / 2^d
    \rfloor \\) is formed from two 64-bit by 64-bit products; it lies in \\(

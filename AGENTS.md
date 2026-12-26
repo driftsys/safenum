@@ -29,8 +29,7 @@ Rules that hold for every change:
   parameters is the exception: it is named `new` and returns an `Option`, as in
   the standard library.
 - No panic path in the compiled code, not only no reachable panic:
-  `just
-  no-panic` fails on a `/`, `%`, `ilog` or index whose operand the
+  `just no-panic` fails on a `/`, `%`, `ilog` or index whose operand the
   compiler cannot see is valid. Use the checked form, `div_nz` or `at` from
   `src/convert.rs`, and add a new public operation to `checks/no-panic`.
 - No cast that can lose value without its reason, in library code: clippy denies

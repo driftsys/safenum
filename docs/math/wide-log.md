@@ -60,8 +60,8 @@ As on 32 bits, \\( y = (\log_2 a - \log_2 S) \cdot C \\) with \\( C = S / \log_2
 b \\), for the raw argument \\( a \\), \\( 0 < a < 2^{63} \\).
 
 1. **Kernel.** \\( L = \log_2 a \\) is computed in units of \\( 2^{-120} \\).
-   Write \\( a = 2^e m \\) with \\( m \in [1, 2) \\); a power of two gives \\( L
-   = e \\) exactly. Otherwise \\( m \\) is brought close to one in two exact
+   Write \\( a = 2^e m \\) with \\( m \in [1, 2) \\); a power of two gives \\(
+   L = e \\) exactly. Otherwise \\( m \\) is brought close to one in two exact
    steps, each a multiplication by a short reciprocal rounded up:
    - the five bits after the leading one of \\( m \\) select \\( c_i = \lceil
      2^{16} / (1 + i/32) \rceil \\), and \\( m c_i / 2^{16} = 1 + r_1 \\) with

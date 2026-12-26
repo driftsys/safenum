@@ -354,8 +354,8 @@ rational number.
   bits of \\( 4 \lvert a \rvert \\). The reduction is exact.
 - In decimal, the whole turns are removed by the remainder of \\( \lvert a
   \rvert \\) by \\( S \\), which is exact, and the quarters by two comparisons.
-  What is left is \\( t / S \\) quarter turn with \\( 0 \le t < S \\). If \\( t
-  = 0 \\) the rest is zero, exactly. Otherwise \\( t / S \\) is the product of
+  What is left is \\( t / S \\) quarter turn with \\( 0 \le t < S \\). If \\(
+  t = 0 \\) the rest is zero, exactly. Otherwise \\( t / S \\) is the product of
   \\( t \\) by \\( \lfloor 2^{128} / S \rfloor \\), one constant per scale: it
   is below the true quotient by less than \\( 2^{-98} \\), and never zero.
 

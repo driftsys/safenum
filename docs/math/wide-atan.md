@@ -84,8 +84,9 @@ of \\( y \\).
    two divisions of 128 bits by 64, through the [reciprocal](wide.md) of \\( h
    \\), which is computed once. For \\( l = h \\) the largest value stands for
    one.
-2. **The rotation.** Let \\( i \\) be \\( 64 t \\) rounded to an integer, \\( c
-   = i / 64 \\) and \\( d = t - c \\), at most \\( 1/128 \\) in magnitude. Then
+2. **The rotation.** Let \\( i \\) be \\( 64 t \\) rounded to an integer, \\(
+   c = i / 64 \\) and \\( d = t - c \\), at most \\( 1/128 \\) in magnitude.
+   Then
 
    \\[ \arctan t = \arctan c + \arctan u, \qquad u = \frac{d}{1 + c t}. \\]
 

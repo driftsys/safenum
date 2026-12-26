@@ -57,11 +57,11 @@ _Proof._ By induction on the statement \\( 2^k m \le s \le 2^k M \\), true for
 \\( s_0 \\). It gives \\( m \le y \le M \\), since a rounding is monotonic and
 leaves integers unchanged ([R1, R2](rounding.md)). Write \\( t = s / 2^k \le M
 \\). If \\( y \ge t \\) then \\( s - y \le (2^k - 1) t \le (2^k - 1) M \\). If
-\\( y \lt t \\), then \\( t \\) is not an integer and \\( y = \lfloor t \rfloor
-= j \\) with \\( j + 1 \le M \\); the fractional part of \\( t \\) is a multiple
-of \\( 2^{-k} \\), at most \\( 1 - 2^{-k} \\), so \\( s - y = (2^k - 1) j + 2^k
-(t - j) \le (2^k - 1)(j + 1) \le (2^k - 1) M \\). In both cases \\( s - y + x
-\le (2^k - 1) M + M = 2^k M \\). The lower bound is symmetric. ∎
+\\( y \lt t \\), then \\( t \\) is not an integer and \\( y = \lfloor t
+\rfloor = j \\) with \\( j + 1 \le M \\); the fractional part of \\( t \\) is a
+multiple of \\( 2^{-k} \\), at most \\( 1 - 2^{-k} \\), so \\( s - y = (2^k - 1)
+j + 2^k (t - j) \le (2^k - 1)(j + 1) \le (2^k - 1) M \\). In both cases \\( s -
+y + x \le (2^k - 1) M + M = 2^k M \\). The lower bound is symmetric. ∎
 
 **F2 (it follows the exact filter).** For every \\( n \\), \\( \lvert y_n - Y_n
 \rvert \\) is at most 1 step in a nearest mode, less than 1 step with `Floor` or
@@ -78,12 +78,12 @@ S_{n-1}}{2^k} + \frac{\delta_{n-1}}{2^k}, \\]
 so the difference \\( d_n = S_n - Y_n \\) satisfies \\( d_n = (1 - 2^{-k})
 d_{n-1} + 2^{-k} \delta_{n-1} \\), with \\( d_0 = 0 \\): a weighted mean of the
 previous difference and of a rounding error. By induction \\( \lvert d_n \rvert
-\\) is below 1, or at most 1/2. The output adds its own rounding, \\( y_n - Y_n
-= d_n - \delta_n \\): at most \\( 1/2 + 1/2 \\) in a nearest mode, less than \\(
-1 + 1 \\) in general. With `Floor` every \\( \delta \\) is in \\( [0, 1) \\), so
-\\( d_n \\) is too, and the difference of two numbers of \\( [0, 1) \\) is below
-1 in magnitude; `Ceil` is the mirror case. With `Trunc` the sign of \\( \delta
-\\) follows the sign of the state and can change. ∎
+\\) is below 1, or at most 1/2. The output adds its own rounding, \\( y_n -
+Y_n = d_n - \delta_n \\): at most \\( 1/2 + 1/2 \\) in a nearest mode, less than
+\\( 1 + 1 \\) in general. With `Floor` every \\( \delta \\) is in \\( [0, 1)
+\\), so \\( d_n \\) is too, and the difference of two numbers of \\( [0, 1) \\)
+is below 1 in magnitude; `Ceil` is the mirror case. With `Trunc` the sign of \\(
+\delta \\) follows the sign of the state and can change. ∎
 
 **F3 (a constant input is reached).** If \\( x_n = x \\) for every \\( n \\),
 the output moves towards \\( x \\) without ever moving back or passing it,

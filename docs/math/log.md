@@ -74,8 +74,8 @@ be the raw argument, \\( 0 < a < 2^{31} \\), and \\( b \\) the base. Then
 \frac{S}{\log_2 b}. \\]
 
 1. **Kernel.** \\( L = \log_2 a \\) is computed in units of \\( 2^{-59} \\).
-   Write \\( a = 2^e m \\) with \\( m \in [1, 2) \\). A power of two gives \\( L
-   = e \\) exactly. Otherwise the five bits after the leading one of \\( m \\)
+   Write \\( a = 2^e m \\) with \\( m \in [1, 2) \\). A power of two gives \\(
+   L = e \\) exactly. Otherwise the five bits after the leading one of \\( m \\)
    select an interval \\( i \\) of width \\( 1/32 \\), and \\( m \\) is
    multiplied by a 32-bit approximation \\( c_i \\) of the reciprocal of the
    centre of that interval. The product is exact (63 bits) and equals \\( 1 + r
@@ -148,8 +148,8 @@ polynomial:
 - the sign of \\( r \\) is taken apart and \\( \rho = \lvert r \rvert \\) is
   kept; the coefficients alternate, so \\( \log_2 (1 + r) \\) is \\( \rho (q_1 -
   \rho (q_2 - \dots)) \\) for a positive \\( r \\) and the opposite of \\( \rho
-  (q_1 + \rho (q_2 + \dots)) \\) for a negative one, with \\( q_n = 1 / (n \ln
-  2) \\): every value is positive;
+  (q_1 + \rho (q_2 + \dots)) \\) for a negative one, with \\( q_n = 1 / (n
+  \ln 2) \\): every value is positive;
 - the polynomial is cut after the term of degree 5, and \\( \rho \\) is given to
   Horner's rule in units of \\( 2^{-32} \\), so that a step is two products of
   32 bits by 32 bits;

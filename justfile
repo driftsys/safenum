@@ -175,8 +175,10 @@ semver: toolchain-check
         exit 0
     fi
     # The version in Cargo.toml only moves at a release: until then the change
-    # is checked as the next compatible release of the published version.
-    cargo semver-checks --baseline-version "${last#v}" --release-type minor
+    # is checked as the next compatible release of the last tagged version.
+    # The baseline is the tag itself, not the registry: a version can be
+    # tagged before it is published.
+    cargo semver-checks --baseline-rev "$last" --release-type minor
     echo "semver: no breaking change since $last (Cargo.toml: $version)"
 
 # Panic-freedom: checks/no-panic calls every public operation and links for

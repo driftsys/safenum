@@ -5673,3 +5673,61 @@ fn angle_small() {
     let rad = crate::angle::radians_wide(raw as i64, mode);
     assert!(angle_within(raw as i64, rad, RADIANS_BOUNDS, mode));
 }
+
+/// The saturating forms of the operations that fail on an overflow only, on
+/// the 32-bit types, for every `i32`: no panic, and each is the exact wide
+/// result clamped to the range, so the bound is on the side of that result.
+#[kani::proof]
+fn saturating_overflow_total() {
+    let (a, b, c): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    let clamp = |w: i64| sat_i32(w) as i64;
+    assert!(Fx32::<24>::saturating_from_int(a).raw() as i64 == clamp((a as i64) << 24));
+    assert!(Dec32::<2>::saturating_from_int(a).raw() as i64 == clamp(a as i64 * 100));
+    let (x, d) = (Fx32::<16>::from_raw(a), Dec32::<2>::from_raw(a));
+    assert!(x.saturating_rescale::<24>(mode).raw() as i64 == clamp((a as i64) << 8));
+    assert!(d.saturating_rescale::<4>(mode).raw() as i64 == clamp(a as i64 * 100));
+    assert!(Some(x.saturating_rescale::<3>(mode)) == x.checked_rescale::<3>(mode));
+    assert!(Some(d.saturating_rescale::<0>(mode)) == d.checked_rescale::<0>(mode));
+    let total = clamp(a as i64 + b as i64 + c as i64);
+    let xs = [x, Fx32::from_raw(b), Fx32::from_raw(c)];
+    assert!(Fx32::saturating_sum(&xs).raw() as i64 == total);
+    let ds = [d, Dec32::from_raw(b), Dec32::from_raw(c)];
+    assert!(Dec32::saturating_sum(&ds).raw() as i64 == total);
+}
+
+/// The saturating product by an integer, on the four types, for every pair
+/// of integers: the wide product clamped to the range.
+#[kani::proof]
+fn saturating_mul_int_total() {
+    let (a, k): (i32, i32) = (kani::any(), kani::any());
+    let want = sat_i32(a as i64 * k as i64);
+    assert!(Fx32::<24>::from_raw(a).saturating_mul_int(k).raw() == want);
+    assert!(Dec32::<2>::from_raw(a).saturating_mul_int(k).raw() == want);
+    let (a, k): (i64, i64) = (kani::any(), kani::any());
+    let want = a.saturating_mul(k);
+    assert!(Fx64::<32>::from_raw(a).saturating_mul_int(k).raw() == want);
+    assert!(Dec64::<9>::from_raw(a).saturating_mul_int(k).raw() == want);
+}
+
+/// The same forms on the 64-bit types, for every `i64`, and the return to
+/// 32 bits: the raw value clamped to an `i32`.
+#[kani::proof]
+fn wide_saturating_overflow_total() {
+    let (a, b, c): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    let mode = any_mode();
+    assert!(Fx64::<32>::saturating_from_int(a).raw() == sat_i64((a as i128) << 32));
+    assert!(Dec64::<9>::saturating_from_int(a).raw() == sat_i64(a as i128 * 1_000_000_000));
+    let (x, d) = (Fx64::<16>::from_raw(a), Dec64::<2>::from_raw(a));
+    assert!(x.saturating_rescale::<48>(mode).raw() == sat_i64((a as i128) << 32));
+    assert!(d.saturating_rescale::<5>(mode).raw() == sat_i64(a as i128 * 1000));
+    assert!(Some(x.saturating_rescale::<3>(mode)) == x.checked_rescale::<3>(mode));
+    assert!(Some(d.saturating_rescale::<1>(mode)) == d.checked_rescale::<1>(mode));
+    let total = sat_i64(a as i128 + b as i128 + c as i128);
+    let xs = [x, Fx64::from_raw(b), Fx64::from_raw(c)];
+    assert!(Fx64::saturating_sum(&xs).raw() == total);
+    let ds = [d, Dec64::from_raw(b), Dec64::from_raw(c)];
+    assert!(Dec64::saturating_sum(&ds).raw() == total);
+    assert!(x.saturating_to_fx32().raw() == sat_i32(a));
+    assert!(d.saturating_to_dec32().raw() == sat_i32(a));
+}

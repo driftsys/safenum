@@ -92,8 +92,7 @@ unit and no soft-float library, and they are `const fn`.
   `from_float_rounds_the_smallest_values`,
   `a_value_survives_the_trip_through_an_f64`.
 - Oracle tests
-  `float::*::{dec_to_float, fx_to_float, dec_from_float,
-  fx_from_float, round_trip}`
+  `float::*::{dec_to_float, fx_to_float, dec_from_float, fx_from_float, round_trip}`
   (four `D`/`F` pairs): each result is checked on integers against the
   definition of its mode, from the two floats that bracket the exact value;
   where one operation of the processor is correctly rounded (a division of two
