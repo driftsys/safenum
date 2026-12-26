@@ -48,10 +48,8 @@ exclude_re = [
   "LowPass64<F>::state",
   "Integrator64<F>::sums",
   "Integrator64<F>::with_sum",
-  # Equivalent: the total is tested against zero only, and these two
-  # mutants count every turn with the opposite sign (a zero term never
-  # goes round, so `<=` changes nothing else).
-  "replace < with > in Sum::add",
+  # Equivalent: a term that goes round is never zero, so `<` and `<=`
+  # count its turn with the same sign.
   "replace < with <= in Sum::add",
   # Equivalent: one more turn of the search for a root tries a bit of
   # weight zero, which leaves the root as it is.
