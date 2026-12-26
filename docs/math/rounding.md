@@ -104,10 +104,10 @@ merge two values, it can never swap their order.
 
 ### R5. Symmetry
 
-`Trunc`, `NearestTiesAway` and `NearestTiesEven` are odd functions: \\( \rho(-x)
-= -\rho(x) \\). `Floor` and `Ceil` are mirror images of each other: \\( \lfloor
--x \rfloor = -\lceil x \rceil \\). `NearestTiesUp` is not symmetric: 0.5 goes to
-1 but -0.5 goes to 0.
+`Trunc`, `NearestTiesAway` and `NearestTiesEven` are odd functions: \\(
+\rho(-x) = -\rho(x) \\). `Floor` and `Ceil` are mirror images of each other: \\(
+\lfloor -x \rfloor = -\lceil x \rceil \\). `NearestTiesUp` is not symmetric: 0.5
+goes to 1 but -0.5 goes to 0.
 
 ### R6. Shifting by an integer
 

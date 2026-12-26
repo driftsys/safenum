@@ -95,10 +95,8 @@ same contract; the state is an exact 128-bit integer.
 
 `Debug` of a filter names the type with its format and shows the state as raw
 integers, in the form of a struct:
-`LowPass<16> { state: 72, shift: 3, mode:
-Floor }`,
-`MovingAverage<24, 3> { window: [-7, 0, 0], sum: -7, len: 1, next: 1
-}`,
+`LowPass<16> { state: 72, shift: 3, mode: Floor }`,
+`MovingAverage<24, 3> { window: [-7, 0, 0], sum: -7, len: 1, next: 1 }`,
 `Integrator<16> { sum: 0, lo: .., hi: .., step: .., step_bits: 30 }`. The fields
 are those of the internal state, which is exact; their names and their number
 are not part of the interface.

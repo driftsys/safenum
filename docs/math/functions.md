@@ -15,10 +15,10 @@ is built and checked against it, and gets a page that derives its own error.
 
 ## Notation
 
-Let \\( f \\) be the function, \\( x \\) the exact value of the input and \\( y
-= f(x) \\) the true result, a real number. The output format has step \\( s \\)
-(\\( 2^{-F} \\) or \\( 10^{-D} \\)). Write \\( y^- \\) and \\( y^+ \\) for the
-two neighbours of \\( y \\) in the output format: the largest representable
+Let \\( f \\) be the function, \\( x \\) the exact value of the input and \\(
+y = f(x) \\) the true result, a real number. The output format has step \\( s
+\\) (\\( 2^{-F} \\) or \\( 10^{-D} \\)). Write \\( y^- \\) and \\( y^+ \\) for
+the two neighbours of \\( y \\) in the output format: the largest representable
 value not above \\( y \\) and the smallest not below it. When \\( y \\) is
 representable, \\( y^- = y^+ = y \\). The function returns \\( r \\).
 

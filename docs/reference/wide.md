@@ -1,8 +1,7 @@
 # Dec64 and Fx64
 
 `Dec64<D>` (`value = raw * 10^-D`, `D <= 18`) and `Fx64<F>`
-(`value = raw *
-2^-F`, `F <= 62`), on an `i64` raw value. The mathematics is in
+(`value = raw * 2^-F`, `F <= 62`), on an `i64` raw value. The mathematics is in
 [The 64-bit types](../math/wide.md). Below, `S` is the scale (`10^D` or `2^F`),
 and `fit` and `sat` are taken on the `i64` range.
 
@@ -248,8 +247,7 @@ On both types:
   exponent that is an integer gives the result of `checked_powi`. Otherwise zero
   to a positive power is zero, and a negative `x` gives `None`. With the
   exponent `n / b` in lowest terms, the result is rational only when
-  `x = (s /
-  t)^b`; it is then `(s / t)^n`, exact under the rule of
+  `x = (s / t)^b`; it is then `(s / t)^n`, exact under the rule of
   `checked_powi`. Everything else is faithful, with the same bound.
 - **Against the 32-bit powers**: on a value and an exponent that fit 32 bits,
   the result is the same wherever the 32-bit power is a fixed case or correctly

@@ -241,9 +241,9 @@ negative \\( x \\) gives `None`; \\( 1^y = 1 \\).
 fraction \\( s / t \\) in lowest terms, and it is then \\( (s / t)^n \\). In
 that case the result is the exact value rounded once when \\( s^{\lvert n
 \rvert} \\) and \\( t^{\lvert n \rvert} \\) are below \\( 2^{33} \\), and
-whenever it is a value of the format or lies halfway between two. So \\( 4^{1/2}
-= 2 \\), \\( 0.25^{-3/2} = 8 \\) and \\( 32^{1/5} = 2 \\) are exact in every
-mode.
+whenever it is a value of the format or lies halfway between two. So \\(
+4^{1/2} = 2 \\), \\( 0.25^{-3/2} = 8 \\) and \\( 32^{1/5} = 2 \\) are exact in
+every mode.
 
 **Faithful cases.** Everywhere else the bound is that of the integer power, with
 the same \\( \eta \\) and the same rule for `None`. The result is positive, so

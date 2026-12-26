@@ -40,8 +40,7 @@ A format says which kind it is through `is_human_readable`.
   with the reason of `ParseDecError`: `invalid decimal syntax`,
   `more fractional digits than the format holds`, or `decimal out of range`.
 - **A decimal is not read from a number.** `12.34` without quotes is refused
-  (`invalid type: floating point ..., expected a decimal number with at most 2
-  fractional digits, as text`):
+  (`invalid type: floating point ..., expected a decimal number with at most 2 fractional digits, as text`):
   a format reads such a number through a float, which is not the decimal that
   was written. An integer without quotes is refused too.
 - **A raw integer** that does not fit the width of the type is refused by

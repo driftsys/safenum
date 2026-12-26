@@ -67,8 +67,8 @@ every mode, `encode(decode(r)) = r`.
 _Proof._ \\( V - O = r F \\), so the quotient is the integer \\( r \\), and
 every mode leaves an integer unchanged ([R1](rounding.md)). ∎
 
-**S4 (decoding an encoded value).** Let \\( r = \\) `encode(v, mode)` and \\( v'
-= r f + o \\). Then \\( \lvert v' - v \rvert \lt \lvert f \rvert \\) for a
+**S4 (decoding an encoded value).** Let \\( r = \\) `encode(v, mode)` and \\(
+v' = r f + o \\). Then \\( \lvert v' - v \rvert \lt \lvert f \rvert \\) for a
 directed mode and \\( \lvert v' - v \rvert \le \lvert f \rvert / 2 \\) for a
 nearest mode, and \\( v' = v \\) exactly when \\( v \\) is on the grid of the
 signal, that is when \\( F \\) divides \\( V - O \\). Beside the ends of the
