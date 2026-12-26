@@ -39,7 +39,7 @@ dec32_mul                  46       62       66
 dec32_mul_to               46       62       66
 dec32_dot4                 88      101      103
 dec32_mul_add              48       64       68
-dec32_div                   9      110      227
+dec32_div                   4      110      227
 dec32_midpoint              0        4        4
 dec32_div_int               3       24       35
 dec32_rem_euclid            1       13       14
