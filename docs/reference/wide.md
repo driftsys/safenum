@@ -14,7 +14,9 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | `from_raw`, `raw`, `ZERO`, `ONE`, `MIN`, `MAX`, `SCALE` | the raw integer and the constants                                                               | never                                                          |
 | `checked_from_int(i)`                                   | `fit(i * S)`                                                                                    | `None` out of range                                            |
+| `saturating_from_int(int)`                              | the same with `sat`                                                                             | never                                                          |
 | `checked_sum(&xs)`                                      | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                      | `None` if the total does not fit; never for a partial sum      |
+| `saturating_sum(&xs)`                                   | `sat` of the same exact total                                                                   | never                                                          |
 | `checked_dot(&xs, &ys, mode)`                           | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / S, mode))`: one rounding, of the exact total | `None` if the lengths differ or the rounded total does not fit |
 | `checked_add`, `checked_sub`                            | exact                                                                                           | `None` on overflow                                             |
 | `saturating_add`, `saturating_sub`                      | exact, clamped                                                                                  | never                                                          |
@@ -34,15 +36,18 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_sqrt(mode)`                                    | `round(sqrt(a * S), mode)`, correctly rounded                                                   | `None` for a negative value only                               |
 | `checked_recip(mode)`                                   | `fit(round(S^2 / a, mode))`                                                                     | `None` for `a == 0` or out of range                            |
 | `checked_hypot(b, mode)`                                | `fit(round(sqrt(a^2 + b^2), mode))`                                                             | `None` out of range                                            |
+| `saturating_hypot(rhs, mode)`                           | the same, `MAX` where the rounded length does not fit                                           | never                                                          |
 | `checked_mul_add(b, c, mode)`                           | `fit(round((a * b + c * S) / S, mode))`: product and sum exact, one rounding, of the sum        | `None` if the rounded sum does not fit                         |
 | `saturating_mul_add(b, c, mode)`                        | the same with `sat`                                                                             | never                                                          |
 | `checked_mul_int(k)`                                    | `fit(a * k)`, exact                                                                             | `None` on overflow                                             |
+| `saturating_mul_int(k)`                                 | the same with `sat`                                                                             | never                                                          |
 | `checked_div_int(k, mode)`                              | `round(a / k, mode)`                                                                            | `None` for `k == 0` and for `MIN / -1`                         |
 | `checked_div_euclid(b)`                                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i64`                              | `None` for `b == 0` and for `MIN` by the value of raw `-1`     |
 | `checked_rem_euclid(b)`                                 | that `r`, exact, at the scale of the operands                                                   | `None` for `b == 0`                                            |
 | `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                                                                  | never                                                          |
 | `fract()`                                               | `a - trunc(a / S) * S`, exact, of the sign of `a`                                               | never                                                          |
 | `checked_rescale::<N>(mode)`                            | exact to more digits or bits, rounded to fewer                                                  | `None` out of range                                            |
+| `saturating_rescale::<N>(mode)`                         | the same, clamped to the range of the new format                                                | never                                                          |
 | ordering, `Default`, `Hash`                             | those of the raw integer                                                                        |                                                                |
 
 `midpoint` is exact when the raw sum is even. When it is odd the mean is half a
@@ -142,6 +147,7 @@ On both types, with `S` the scale of the format and angles in radians:
 | `checked_to_fx::<F>(mode)`              | `fit(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
 | `saturating_to_fx::<F>(mode)`           | `sat(round(raw * 2^F / 10^D, mode))`                                                                                                                                 |
 | `checked_to_dec32()`                    | the same value as a `Dec32<D>`; `None` if the raw integer leaves `i32`; needs `D <= 9`                                                                               |
+| `saturating_to_dec32()`                 | the same, clamped to the range of `Dec32<D>`                                                                                                                         |
 
 `parse(display(a)) == a` for every value.
 
@@ -157,6 +163,7 @@ format, then the exact decimal value or the raw integer, as a tuple struct
 | `checked_to_dec::<D>(mode)`    | `fit(round(raw * 10^D / 2^F, mode))`                                                        |
 | `saturating_to_dec::<D>(mode)` | `sat(round(raw * 10^D / 2^F, mode))`                                                        |
 | `checked_to_fx32()`            | the same value as an `Fx32<F>`; `None` if the raw integer leaves `i32`; needs `F <= 30`     |
+| `saturating_to_fx32()`         | the same, clamped to the range of `Fx32<F>`                                                 |
 | `display::<DIGITS>(mode)`      | `round(raw * 10^DIGITS / 2^F, mode)`, as an `FxDisplay64<DIGITS>` that implements `Display` |
 | `parse(text, mode)`            | the grammar, the contract and the errors of `Fx32::parse`: the whole text, rounded once     |
 
@@ -183,14 +190,15 @@ exact, never fails.
 
 On both types, with `S` the scale of the format:
 
-| Function              | Result                                                                | Fails                                                              |
-| --------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `checked_exp(mode)`   | `e^x * S`, faithful (error bound `2^-34` of a step)                   | `None` if the result does not fit                                  |
-| `checked_exp2(mode)`  | `2^x * S`, faithful; exact power rounded once for an integer `x`      | `None` if the result does not fit                                  |
-| `checked_exp10(mode)` | `10^x * S`, faithful; exact for an integer `x` whose power is a value | `None` if the result does not fit                                  |
-| `checked_ln(mode)`    | `ln(x) * S`, faithful (error bound `2^-37` of a step)                 | `None` for zero or a negative value, or if the result does not fit |
-| `checked_log2(mode)`  | `log2(x) * S`, faithful; exact for a power of two                     | `None` for zero or a negative value, or if the result does not fit |
-| `checked_log10(mode)` | `log10(x) * S`, faithful; exact for a power of ten                    | `None` for zero or a negative value, or if the result does not fit |
+| Function                                                                  | Result                                                                | Fails                                                              |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `checked_exp(mode)`                                                       | `e^x * S`, faithful (error bound `2^-34` of a step)                   | `None` if the result does not fit                                  |
+| `checked_exp2(mode)`                                                      | `2^x * S`, faithful; exact power rounded once for an integer `x`      | `None` if the result does not fit                                  |
+| `checked_exp10(mode)`                                                     | `10^x * S`, faithful; exact for an integer `x` whose power is a value | `None` if the result does not fit                                  |
+| `saturating_exp(mode)`, `saturating_exp2(mode)`, `saturating_exp10(mode)` | the three exponentials, `MAX` where the result does not fit           | never                                                              |
+| `checked_ln(mode)`                                                        | `ln(x) * S`, faithful (error bound `2^-37` of a step)                 | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log2(mode)`                                                      | `log2(x) * S`, faithful; exact for a power of two                     | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log10(mode)`                                                     | `log10(x) * S`, faithful; exact for a power of ten                    | `None` for zero or a negative value, or if the result does not fit |
 
 - **The exponentials** are faithful, not correctly rounded, as on 32 bits: a
   nearest mode is within `1/2 + 2^-34` of a step of the true value; `Floor` and
@@ -434,6 +442,16 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   asserted against its bound, the rounding table with one column per mode);
   oracle tests `exp64_*`; grid test `grid_exp64`; exhaustive test
   `exp64_small_formats`.
+- The saturating forms of the operations that fail on an overflow only
+  (`saturating_from_int`, `saturating_mul_int`, `saturating_sum`,
+  `saturating_rescale`, `saturating_hypot`, `saturating_exp`, `saturating_exp2`,
+  `saturating_exp10`, `saturating_to_dec32`, `saturating_to_fx32`): harnesses
+  `wide_saturating_overflow_total`, `saturating_mul_int_total` (the exact wide
+  result clamped, for every input); unit test
+  `saturating_forms_clamp_on_the_side_of_the_true_result`; oracle tests of
+  `tests/oracle_saturating.rs`; grid tests of `tests/grid_saturating.rs`. The
+  hypotenuse and the exponentials are compared with their checked forms by the
+  tests, not by a harness.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log64_exact_points`,
   `log64_of_non_positive_is_none`, `log64_kernel_total`, `log64_round_total`;
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of

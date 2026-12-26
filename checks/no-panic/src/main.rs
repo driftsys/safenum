@@ -55,6 +55,7 @@ macro_rules! dec32 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        bb(T::saturating_from_int(bb(1)));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -69,11 +70,13 @@ macro_rules! dec32 {
         bb(a.midpoint(b, m));
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul_int(bb(3)));
+        bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(T::checked_from_f64(bb(1.5f64), m));
         bb(T::checked_from_f32(bb(1.5f32), m));
@@ -82,7 +85,11 @@ macro_rules! dec32 {
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
+        bb(a.saturating_hypot(b, m));
         bb(a.checked_exp(m));
+        bb(a.saturating_exp(m));
+        bb(a.saturating_exp2(m));
+        bb(a.saturating_exp10(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
@@ -110,7 +117,9 @@ macro_rules! dec32 {
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
+        bb(a.saturating_rescale::<0>(m));
         bb(a.checked_rescale::<9>(m));
+        bb(a.saturating_rescale::<9>(m));
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
         bb(a.checked_mul_to::<$d, $d>(b, m));
@@ -132,6 +141,7 @@ macro_rules! fx32 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        bb(T::saturating_from_int(bb(1)));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -146,6 +156,7 @@ macro_rules! fx32 {
         bb(a.midpoint(b, m));
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
@@ -153,6 +164,7 @@ macro_rules! fx32 {
         bb(a.saturating_mul(b, m));
         bb(a.checked_mul(b, m));
         bb(a.checked_mul_int(bb(3)));
+        bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(a.saturating_mul_to::<$f, $f>(b, m));
         bb(a.checked_mul_to::<0, 30>(Fx32::from_raw(bb(1)), m));
@@ -167,7 +179,11 @@ macro_rules! fx32 {
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
+        bb(a.saturating_hypot(b, m));
         bb(a.checked_exp(m));
+        bb(a.saturating_exp(m));
+        bb(a.saturating_exp2(m));
+        bb(a.saturating_exp10(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
@@ -195,7 +211,9 @@ macro_rules! fx32 {
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
+        bb(a.saturating_rescale::<0>(m));
         bb(a.checked_rescale::<30>(m));
+        bb(a.saturating_rescale::<30>(m));
         bb(a.saturating_to_dec::<0>(m));
         bb(a.checked_to_dec::<2>(m));
         bb(a.checked_to_dec::<9>(m));
@@ -237,6 +255,7 @@ macro_rules! dec64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        bb(T::saturating_from_int(bb(1)));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
         bb(a.checked_neg());
@@ -251,6 +270,7 @@ macro_rules! dec64 {
         bb(a.midpoint(b, m));
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
@@ -260,13 +280,16 @@ macro_rules! dec64 {
         bb(a.checked_div(b, m));
         bb(a.saturating_div(b, m));
         bb(a.checked_mul_int(bb(3)));
+        bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
+        bb(a.saturating_rescale::<0>(m));
         bb(a.checked_rescale::<18>(m));
+        bb(a.saturating_rescale::<18>(m));
         bb(a.checked_to_fx::<0>(m));
         bb(a.saturating_to_fx::<62>(m));
         bb(a.sin(m));
@@ -285,6 +308,7 @@ macro_rules! dec64 {
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
+        bb(a.saturating_hypot(b, m));
         bb(a.checked_mul_to::<$d, 0>(b, m));
         bb(a.checked_mul_to::<$d, 18>(b, m));
         bb(a.saturating_mul_to::<$d, 0>(b, m));
@@ -295,6 +319,9 @@ macro_rules! dec64 {
         bb(a.saturating_div_to::<$d, 18>(b, m));
         let _ = bb(T::parse(bb("1.5")));
         bb(a.checked_exp(m));
+        bb(a.saturating_exp(m));
+        bb(a.saturating_exp2(m));
+        bb(a.saturating_exp10(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
@@ -313,6 +340,7 @@ macro_rules! fx64 {
         let (a, b) = (T::from_raw(bb(1)), T::from_raw(bb(2)));
         let m = mode();
         bb(T::checked_from_int(bb(1)));
+        bb(T::saturating_from_int(bb(1)));
         let _ = bb(T::parse(bb("1.5"), m));
         bb(a.checked_add(b));
         bb(a.checked_sub(b));
@@ -328,6 +356,7 @@ macro_rules! fx64 {
         bb(a.midpoint(b, m));
         bb(a.saturating_add(b));
         bb(T::checked_sum(bb(&[a, b, a])));
+        bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
@@ -337,13 +366,16 @@ macro_rules! fx64 {
         bb(a.checked_div(b, m));
         bb(a.saturating_div(b, m));
         bb(a.checked_mul_int(bb(3)));
+        bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
+        bb(a.saturating_rescale::<0>(m));
         bb(a.checked_rescale::<62>(m));
+        bb(a.saturating_rescale::<62>(m));
         bb(a.checked_to_dec::<0>(m));
         bb(a.saturating_to_dec::<18>(m));
         bb(a.sin(m));
@@ -369,6 +401,9 @@ macro_rules! fx64 {
         let shown = a.display::<18>(m);
         let _ = write!(sink, "{shown:?}{shown:#?}");
         bb(a.checked_exp(m));
+        bb(a.saturating_exp(m));
+        bb(a.saturating_exp2(m));
+        bb(a.saturating_exp10(m));
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
@@ -377,6 +412,7 @@ macro_rules! fx64 {
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
         bb(a.checked_hypot(b, m));
+        bb(a.saturating_hypot(b, m));
         bb(a.checked_mul_to::<$f, 0>(b, m));
         bb(a.checked_mul_to::<$f, 62>(b, m));
         bb(a.saturating_mul_to::<$f, 0>(b, m));
@@ -424,9 +460,13 @@ pub extern "C" fn _start() -> ! {
     }
     // Narrowing keeps the format, so it exists only where the 32-bit type does.
     bb(Dec64::<0>::from_raw(bb(1)).checked_to_dec32());
+    bb(Dec64::<0>::from_raw(bb(1)).saturating_to_dec32());
     bb(Dec64::<9>::from_raw(bb(1)).checked_to_dec32());
+    bb(Dec64::<9>::from_raw(bb(1)).saturating_to_dec32());
     bb(Fx64::<0>::from_raw(bb(1)).checked_to_fx32());
+    bb(Fx64::<0>::from_raw(bb(1)).saturating_to_fx32());
     bb(Fx64::<30>::from_raw(bb(1)).checked_to_fx32());
+    bb(Fx64::<30>::from_raw(bb(1)).saturating_to_fx32());
 
     if let Some(coding) = Linear::<2>::new(Dec32::from_raw(bb(1)), Dec32::from_raw(bb(2))) {
         bb(coding.factor());

@@ -87,6 +87,26 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// [`checked_from_int`](Self::checked_from_int), clamped to `MIN` or
+    /// `MAX` when the integer does not fit.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(Some(X::saturating_from_int(2)), X::checked_from_int(2));
+    /// assert_eq!(X::saturating_from_int(i64::MAX), X::MAX);
+    /// assert_eq!(X::saturating_from_int(i64::MIN), X::MIN);
+    /// ```
+    #[inline]
+    pub const fn saturating_from_int(int: i64) -> Self {
+        match Self::checked_from_int(int) {
+            Some(v) => v,
+            None if int < 0 => Self::MIN,
+            None => Self::MAX,
+        }
+    }
+
     /// The value of a raw integer held in 128 bits, or `None` out of range.
     #[inline]
     const fn from_wide128(raw: i128) -> Option<Self> {
@@ -109,17 +129,44 @@ impl<const D: u32> Dec64<D> {
     /// assert_eq!(Dec64::<2>::checked_sum(&[Dec64::<2>::MAX, Dec64::<2>::ONE]), None);
     /// assert_eq!(Dec64::<2>::checked_sum(&[]), Some(Dec64::<2>::ZERO));
     /// ```
+    pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
+        Self::from_wide128(Self::sum_wide(xs))
+    }
+
+    /// The exact sum of the values, in 128 bits.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "a slice holds fewer than 2^61 values, each below 2^63 in size: the sum stays below 2^124"
     )]
-    pub const fn checked_sum(xs: &[Self]) -> Option<Self> {
+    const fn sum_wide(xs: &[Self]) -> i128 {
         let (mut sum, mut rest) = (0i128, xs);
         while let [x, tail @ ..] = rest {
             sum += x.0 as i128;
             rest = tail;
         }
-        Self::from_wide128(sum)
+        sum
+    }
+
+    /// [`checked_sum`](Self::checked_sum), clamped to `MIN` or `MAX` when
+    /// the exact sum does not fit. Only the total is clamped, once: a
+    /// partial sum that leaves the range and comes back costs nothing.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(X::saturating_sum(&[X::MAX, X::ONE]), X::MAX);
+    /// assert_eq!(X::saturating_sum(&[X::MIN, X::MIN]), X::MIN);
+    /// let xs = [X::MAX, X::ONE, X::MIN];
+    /// assert_eq!(Some(X::saturating_sum(&xs)), X::checked_sum(&xs));
+    /// ```
+    pub const fn saturating_sum(xs: &[Self]) -> Self {
+        let sum = Self::sum_wide(xs);
+        match Self::from_wide128(sum) {
+            Some(v) => v,
+            None if sum < 0 => Self::MIN,
+            None => Self::MAX,
+        }
     }
 
     /// The dot product `xs[0] * ys[0] + xs[1] * ys[1] + ...`, rounded once
@@ -742,12 +789,53 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// [`checked_hypot`](Self::checked_hypot), clamped to `MAX` when the
+    /// rounded length does not fit: a length is never negative.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// type X = Dec64<4>;
+    /// let q = |i| X::checked_from_int(i).unwrap();
+    /// assert_eq!(q(3).saturating_hypot(q(-4), Rounding::Floor), q(5));
+    /// assert_eq!(X::MAX.saturating_hypot(X::MAX, Rounding::Floor), X::MAX);
+    /// assert_eq!(X::MIN.saturating_hypot(X::ZERO, Rounding::Floor), X::MAX);
+    /// ```
+    pub const fn saturating_hypot(self, rhs: Self, mode: Rounding) -> Self {
+        match self.checked_hypot(rhs, mode) {
+            Some(v) => v,
+            None => Self::MAX,
+        }
+    }
+
     /// Exact product by an integer, or `None` on overflow.
     #[inline]
     pub const fn checked_mul_int(self, k: i64) -> Option<Self> {
         match self.0.checked_mul(k) {
             Some(v) => Some(Self(v)),
             None => None,
+        }
+    }
+
+    /// [`checked_mul_int`](Self::checked_mul_int), clamped to `MIN` or `MAX`
+    /// when the product does not fit.
+    ///
+    /// ```
+    /// use safenum::Dec64;
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(Some(X::ONE.saturating_mul_int(3)), X::checked_from_int(3));
+    /// assert_eq!(X::MAX.saturating_mul_int(2), X::MAX);
+    /// assert_eq!(X::MAX.saturating_mul_int(-2), X::MIN);
+    /// assert_eq!(X::MIN.saturating_mul_int(-1), X::MAX);
+    /// ```
+    #[inline]
+    pub const fn saturating_mul_int(self, k: i64) -> Self {
+        match self.checked_mul_int(k) {
+            Some(v) => v,
+            // The product is out of range: neither factor is zero.
+            None if (self.0 < 0) != (k < 0) => Self::MIN,
+            None => Self::MAX,
         }
     }
 
@@ -868,6 +956,26 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// [`checked_rescale`](Self::checked_rescale), clamped to the `MIN` or
+    /// `MAX` of the new format when the value does not fit it.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// let m = Rounding::Floor;
+    /// assert_eq!(Dec64::<4>::ONE.saturating_rescale::<6>(m), Dec64::<6>::ONE);
+    /// assert_eq!(Dec64::<4>::MAX.saturating_rescale::<6>(m), Dec64::<6>::MAX);
+    /// assert_eq!(Dec64::<4>::MIN.saturating_rescale::<6>(m), Dec64::<6>::MIN);
+    /// ```
+    #[inline]
+    pub const fn saturating_rescale<const D2: u32>(self, mode: Rounding) -> Dec64<D2> {
+        match self.checked_rescale::<D2>(mode) {
+            Some(v) => v,
+            None if self.0 < 0 => Dec64::<D2>::MIN,
+            None => Dec64::<D2>::MAX,
+        }
+    }
+
     /// The same value as a [`Dec32`] with the same number of digits, or
     /// `None` if it does not fit 32 bits. Exact: to change the number of
     /// digits as well, rescale first. A build error for `D > 9`, which
@@ -879,6 +987,25 @@ impl<const D: u32> Dec64<D> {
     #[inline]
     pub const fn checked_to_dec32(self) -> Option<Dec32<D>> {
         Dec32::from_wide(self.0)
+    }
+
+    /// [`checked_to_dec32`](Self::checked_to_dec32), clamped to the `MIN` or `MAX`
+    /// of the 32-bit type when the value does not fit it.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Dec64};
+    ///
+    /// assert_eq!(Dec64::<4>::ONE.saturating_to_dec32(), Dec32::<4>::ONE);
+    /// assert_eq!(Dec64::<4>::MAX.saturating_to_dec32(), Dec32::<4>::MAX);
+    /// assert_eq!(Dec64::<4>::MIN.saturating_to_dec32(), Dec32::<4>::MIN);
+    /// ```
+    #[inline]
+    pub const fn saturating_to_dec32(self) -> Dec32<D> {
+        match self.checked_to_dec32() {
+            Some(v) => v,
+            None if self.0 < 0 => Dec32::<D>::MIN,
+            None => Dec32::<D>::MAX,
+        }
     }
 
     /// The exact numerator of the binary conversion, rounded per `mode`,
@@ -933,6 +1060,25 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// [`checked_exp`](Self::checked_exp), clamped to `MAX` when the
+    /// result does not fit: an exponential is positive, so it leaves the range
+    /// upwards only.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(X::ZERO.saturating_exp(Rounding::Floor), X::ONE);
+    /// assert_eq!(X::MAX.saturating_exp(Rounding::Floor), X::MAX);
+    /// assert_eq!(X::MIN.saturating_exp(Rounding::Floor), X::ZERO);
+    /// ```
+    pub const fn saturating_exp(self, mode: Rounding) -> Self {
+        match self.checked_exp(mode) {
+            Some(v) => v,
+            None => Self::MAX,
+        }
+    }
+
     /// The power of two `2^self`, with the guarantees of
     /// [`checked_exp`](Self::checked_exp). `None` when the result does not
     /// fit. For an integer argument the result is the exact power, rounded
@@ -955,6 +1101,25 @@ impl<const D: u32> Dec64<D> {
         }
     }
 
+    /// [`checked_exp2`](Self::checked_exp2), clamped to `MAX` when the
+    /// result does not fit: a power of two is positive, so it leaves the range
+    /// upwards only.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(X::ZERO.saturating_exp2(Rounding::Floor), X::ONE);
+    /// assert_eq!(X::MAX.saturating_exp2(Rounding::Floor), X::MAX);
+    /// assert_eq!(X::MIN.saturating_exp2(Rounding::Floor), X::ZERO);
+    /// ```
+    pub const fn saturating_exp2(self, mode: Rounding) -> Self {
+        match self.checked_exp2(mode) {
+            Some(v) => v,
+            None => Self::MAX,
+        }
+    }
+
     /// The power of ten `10^self`, with the guarantees of
     /// [`checked_exp`](Self::checked_exp). `None` when the result does not
     /// fit. A power of ten that the format holds is returned exactly.
@@ -973,6 +1138,25 @@ impl<const D: u32> Dec64<D> {
         match dec_exp10(self.0, D as usize, mode) {
             Some(raw) => Some(Self(raw)),
             None => None,
+        }
+    }
+
+    /// [`checked_exp10`](Self::checked_exp10), clamped to `MAX` when the
+    /// result does not fit: a power of ten is positive, so it leaves the range
+    /// upwards only.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    ///
+    /// type X = Dec64<4>;
+    /// assert_eq!(X::ZERO.saturating_exp10(Rounding::Floor), X::ONE);
+    /// assert_eq!(X::MAX.saturating_exp10(Rounding::Floor), X::MAX);
+    /// assert_eq!(X::MIN.saturating_exp10(Rounding::Floor), X::ZERO);
+    /// ```
+    pub const fn saturating_exp10(self, mode: Rounding) -> Self {
+        match self.checked_exp10(mode) {
+            Some(v) => v,
+            None => Self::MAX,
         }
     }
 
@@ -3691,6 +3875,56 @@ mod tests {
                     "{x} {mode:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn saturating_forms_clamp_on_the_side_of_the_true_result() {
+        type X = Dec64<4>;
+        let three = X::from_raw(3 * X::ONE.raw());
+        // In range, the saturating form is the checked one.
+        assert_eq!(X::saturating_from_int(3), three);
+        assert_eq!(X::ONE.saturating_mul_int(3), three);
+        assert_eq!(X::saturating_sum(&[X::ONE, X::ONE, X::ONE]), three);
+        assert_eq!(
+            X::saturating_sum(&[X::MAX, X::ONE, X::MIN]).raw(),
+            X::ONE.raw() - 1
+        );
+        assert_eq!(X::saturating_sum(&[]), X::ZERO);
+        assert_eq!(X::ONE.saturating_rescale::<6>(Floor), Dec64::<6>::ONE);
+        // Out of range, the bound has the sign of the true result.
+        assert_eq!(X::saturating_from_int(i64::MAX), X::MAX);
+        assert_eq!(X::saturating_from_int(i64::MIN), X::MIN);
+        assert_eq!(X::MAX.saturating_mul_int(2), X::MAX);
+        assert_eq!(X::MAX.saturating_mul_int(-2), X::MIN);
+        assert_eq!(X::MIN.saturating_mul_int(2), X::MIN);
+        assert_eq!(X::MIN.saturating_mul_int(-1), X::MAX);
+        assert_eq!(X::saturating_sum(&[X::MAX, X::ONE]), X::MAX);
+        assert_eq!(X::saturating_sum(&[X::MIN, X::from_raw(-1)]), X::MIN);
+        assert_eq!(X::MAX.saturating_rescale::<6>(Floor), Dec64::<6>::MAX);
+        assert_eq!(X::MIN.saturating_rescale::<6>(Floor), Dec64::<6>::MIN);
+        assert_eq!(X::MAX.saturating_to_dec32(), Dec32::<4>::MAX);
+        assert_eq!(X::MIN.saturating_to_dec32(), Dec32::<4>::MIN);
+        assert_eq!(
+            X::from_raw(-7).saturating_to_dec32(),
+            Dec32::<4>::from_raw(-7)
+        );
+        for m in MODES {
+            // A length and an exponential leave the range upwards only.
+            assert_eq!(X::MAX.saturating_hypot(X::MAX, m), X::MAX);
+            assert_eq!(X::MIN.saturating_hypot(X::MIN, m), X::MAX);
+            assert_eq!(
+                three
+                    .saturating_hypot(X::from_raw(-4 * X::ONE.raw()), m)
+                    .raw(),
+                5 * X::ONE.raw()
+            );
+            assert_eq!(X::MAX.saturating_exp(m), X::MAX);
+            assert_eq!(X::MAX.saturating_exp2(m), X::MAX);
+            assert_eq!(X::MAX.saturating_exp10(m), X::MAX);
+            assert_eq!(X::ZERO.saturating_exp(m), X::ONE);
+            assert_eq!(X::ZERO.saturating_exp2(m), X::ONE);
+            assert_eq!(X::ZERO.saturating_exp10(m), X::ONE);
         }
     }
 }
