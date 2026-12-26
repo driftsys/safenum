@@ -298,6 +298,18 @@ impl Sum {
             None
         }
     }
+
+    /// The end of the `i128` range on the side of a sum that left it: the
+    /// smallest `i128` for a sum below the range, the largest otherwise.
+    /// Meant for a sum whose [`total`](Self::total) is `None`.
+    #[inline]
+    pub(crate) const fn bound(self) -> i128 {
+        if self.wraps.is_negative() {
+            i128::MIN
+        } else {
+            i128::MAX
+        }
+    }
 }
 
 /// `x` clamped to the `i64` range.
