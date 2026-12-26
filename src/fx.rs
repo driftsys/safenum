@@ -103,7 +103,7 @@ impl<const F: u32> Fx32<F> {
     pub const fn saturating_from_int(int: i32) -> Self {
         match Self::checked_from_int(int) {
             Some(v) => v,
-            None if int < 0 => Self::MIN,
+            None if int.is_negative() => Self::MIN,
             None => Self::MAX,
         }
     }
@@ -165,7 +165,7 @@ impl<const F: u32> Fx32<F> {
         let sum = Self::sum_wide(xs);
         match Self::from_wide128(sum) {
             Some(v) => v,
-            None if sum < 0 => Self::MIN,
+            None if sum.is_negative() => Self::MIN,
             None => Self::MAX,
         }
     }
@@ -437,12 +437,7 @@ impl<const F: u32> Fx32<F> {
     /// ```
     #[inline]
     pub const fn saturating_mul_int(self, k: i32) -> Self {
-        match self.checked_mul_int(k) {
-            Some(v) => v,
-            // The product is out of range: neither factor is zero.
-            None if (self.0 < 0) != (k < 0) => Self::MIN,
-            None => Self::MAX,
-        }
+        Self(self.0.saturating_mul(k))
     }
 
     /// Quotient by an integer, rounded per `mode`. `None` if `k == 0` or if
@@ -1565,7 +1560,7 @@ impl<const F: u32> Fx32<F> {
     pub const fn saturating_rescale<const F2: u32>(self, mode: Rounding) -> Fx32<F2> {
         match self.checked_rescale::<F2>(mode) {
             Some(v) => v,
-            None if self.0 < 0 => Fx32::<F2>::MIN,
+            None if self.0.is_negative() => Fx32::<F2>::MIN,
             None => Fx32::<F2>::MAX,
         }
     }

@@ -118,7 +118,7 @@ impl<const D: u32> Dec32<D> {
     pub const fn saturating_from_int(int: i32) -> Self {
         match Self::checked_from_int(int) {
             Some(v) => v,
-            None if int < 0 => Self::MIN,
+            None if int.is_negative() => Self::MIN,
             None => Self::MAX,
         }
     }
@@ -180,7 +180,7 @@ impl<const D: u32> Dec32<D> {
         let sum = Self::sum_wide(xs);
         match Self::from_wide128(sum) {
             Some(v) => v,
-            None if sum < 0 => Self::MIN,
+            None if sum.is_negative() => Self::MIN,
             None => Self::MAX,
         }
     }
@@ -429,12 +429,7 @@ impl<const D: u32> Dec32<D> {
     /// ```
     #[inline]
     pub const fn saturating_mul_int(self, k: i32) -> Self {
-        match self.checked_mul_int(k) {
-            Some(v) => v,
-            // The product is out of range: neither factor is zero.
-            None if (self.0 < 0) != (k < 0) => Self::MIN,
-            None => Self::MAX,
-        }
+        Self(self.0.saturating_mul(k))
     }
 
     /// The exact product rounded to `D` digits, before the range check.
@@ -1404,7 +1399,7 @@ impl<const D: u32> Dec32<D> {
     pub const fn saturating_rescale<const D2: u32>(self, mode: Rounding) -> Dec32<D2> {
         match self.checked_rescale::<D2>(mode) {
             Some(v) => v,
-            None if self.0 < 0 => Dec32::<D2>::MIN,
+            None if self.0.is_negative() => Dec32::<D2>::MIN,
             None => Dec32::<D2>::MAX,
         }
     }
