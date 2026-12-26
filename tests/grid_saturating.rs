@@ -344,3 +344,163 @@ fn narrowing() {
         );
     }
 }
+
+/// The product and the quotient of two decimals into a third format, over
+/// the edge values of every listed triple of formats.
+macro_rules! dec32_to_grid {
+    ($name:ident, $d:literal, $d2:literal, $out:literal) => {
+        #[test]
+        fn $name() {
+            const LO: i128 = i32::MIN as i128;
+            const HI: i128 = i32::MAX as i128;
+            let mut raws: Vec<i32> = vec![i32::MIN, i32::MIN + 1, i32::MAX - 1, i32::MAX];
+            for centre in [
+                0i64,
+                10i64.pow($d),
+                -(10i64.pow($d2)),
+                46_341,
+                -46_341,
+                1 << 30,
+            ] {
+                for d in -1..=1 {
+                    raws.push((centre + d) as i32);
+                }
+            }
+            for &a in &raws {
+                for &b in &raws {
+                    for m in MODES {
+                        let (x, y) = (Dec32::<$d>::from_raw(a), Dec32::<$d2>::from_raw(b));
+                        let product: Dec32<$out> = x.saturating_mul_to(y, m);
+                        let exact = rnd(
+                            a as i128 * b as i128 * 10i128.pow($out),
+                            10i128.pow($d + $d2),
+                            m,
+                        );
+                        assert_eq!(
+                            product.raw() as i128,
+                            exact.clamp(LO, HI),
+                            "mul_to {a} {b} {m:?}"
+                        );
+                        let quotient: Option<Dec32<$out>> = x.saturating_div_to(y, m);
+                        let want = (b != 0).then(|| {
+                            rnd(
+                                a as i128 * 10i128.pow($out + $d2),
+                                b as i128 * 10i128.pow($d),
+                                m,
+                            )
+                            .clamp(LO, HI)
+                        });
+                        assert_eq!(
+                            quotient.map(|v| v.raw() as i128),
+                            want,
+                            "div_to {a} {b} {m:?}"
+                        );
+                    }
+                }
+            }
+        }
+    };
+}
+
+dec32_to_grid!(dec32_to_2_3_2, 2, 3, 2);
+dec32_to_grid!(dec32_to_0_0_9, 0, 0, 9);
+dec32_to_grid!(dec32_to_9_9_0, 9, 9, 0);
+dec32_to_grid!(dec32_to_9_0_0, 9, 0, 0);
+dec32_to_grid!(dec32_to_0_9_9, 0, 9, 9);
+dec32_to_grid!(dec32_to_4_4_4, 4, 4, 4);
+
+/// The quotient in one format, at every scale: the one into the same format.
+#[test]
+fn dec32_div() {
+    fn at<const D: u32>() {
+        let raws = [i32::MIN, -7, -1, 0, 1, 3, 10i32.pow(D), i32::MAX];
+        for a in raws {
+            for b in raws {
+                for m in MODES {
+                    let (x, y) = (Dec32::<D>::from_raw(a), Dec32::<D>::from_raw(b));
+                    let want = (b != 0).then(|| {
+                        rnd(a as i128 * 10i128.pow(D), b as i128, m)
+                            .clamp(i32::MIN as i128, i32::MAX as i128)
+                    });
+                    assert_eq!(
+                        x.saturating_div(y, m).map(|v| v.raw() as i128),
+                        want,
+                        "div {a} {b} {m:?}"
+                    );
+                }
+            }
+        }
+    }
+    at::<0>();
+    at::<2>();
+    at::<9>();
+}
+
+/// The table lookup held at its ends, over a table that reaches both ends
+/// of the type and one of a single point.
+macro_rules! saturating_interp_grid {
+    ($name:ident, $ty:ident, $int:ty) => {
+        #[test]
+        fn $name() {
+            type X = $ty<3>;
+            type Y = $ty<5>;
+            let x = X::from_raw;
+            let ys = [
+                Y::from_raw(-40),
+                Y::from_raw(10),
+                Y::from_raw(<$int>::MAX),
+                Y::from_raw(<$int>::MIN),
+            ];
+            let tables: [&[$int]; 4] = [
+                &[-100, 0, 50, 1000],
+                &[<$int>::MIN, -1, 0, <$int>::MAX],
+                &[7],
+                &[],
+            ];
+            for table in tables {
+                let xs: Vec<X> = table.iter().map(|&r| x(r)).collect();
+                let ys = &ys[..xs.len()];
+                let mut probes: Vec<$int> = vec![
+                    <$int>::MIN,
+                    <$int>::MIN + 1,
+                    -101,
+                    -1,
+                    0,
+                    1,
+                    7,
+                    8,
+                    999,
+                    1001,
+                    <$int>::MAX,
+                ];
+                probes.extend(table.iter().copied());
+                for p in probes {
+                    for m in MODES {
+                        let got = x(p).saturating_interp(&xs, ys, m);
+                        match (table.first(), table.last()) {
+                            (Some(&first), _) if p < first => {
+                                assert_eq!(got, Some(ys[0]), "{table:?} {p}")
+                            }
+                            (_, Some(&last)) if p > last => {
+                                assert_eq!(got, ys.last().copied(), "{table:?} {p}")
+                            }
+                            (Some(_), Some(_)) => {
+                                assert!(got.is_some(), "{table:?} {p}");
+                                assert_eq!(got, x(p).checked_interp(&xs, ys, m), "{table:?} {p}");
+                            }
+                            _ => assert_eq!(got, None),
+                        }
+                        if !ys.is_empty() {
+                            assert_eq!(x(p).saturating_interp(&xs, &ys[1..], m), None);
+                        }
+                    }
+                }
+            }
+        }
+    };
+}
+
+saturating_interp_grid!(fx32_interp, Fx32, i32);
+saturating_interp_grid!(dec32_interp, Dec32, i32);
+saturating_interp_grid!(fx64_interp, Fx64, i64);
+saturating_interp_grid!(dec64_interp, Dec64, i64);

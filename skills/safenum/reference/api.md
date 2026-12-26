@@ -83,7 +83,9 @@ Angles are in radians, except for `sin_turns(m)`, `cos_turns(m)` and
 quarter turns, on the four types. Between radians and degrees:
 `checked_to_degrees(m)`, `saturating_to_degrees(m)` and `to_radians(m)` convert,
 correctly rounded, on the four types. `checked_lerp` and `checked_interp`
-interpolate between two values and in a table.
+interpolate between two values and in a table. `saturating_interp` holds the
+table at its first and last value outside it, and is `None` only for an empty or
+mismatched table.
 
 ## Signals
 

@@ -270,10 +270,11 @@ On both types:
 On both types, with the contract of the 32-bit functions
 ([Linear interpolation](../math/interpolation.md)):
 
-| Function                         | Result                                                                                | Fails                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `checked_lerp(to, t, mode)`      | `round(a + (b - a) * t / S_T, mode)`, `t` a value of the same type with its own scale | `None` if `t` is outside `[0, 1]`                             |
-| `checked_interp(&xs, &ys, mode)` | piecewise-linear table value at `self`, rounded once                                  | `None` outside the table, or for an empty or mismatched table |
+| Function                            | Result                                                                                                               | Fails                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `checked_lerp(to, t, mode)`         | `round(a + (b - a) * t / S_T, mode)`, `t` a value of the same type with its own scale                                | `None` if `t` is outside `[0, 1]`                             |
+| `checked_interp(&xs, &ys, mode)`    | piecewise-linear table value at `self`, rounded once                                                                 | `None` outside the table, or for an empty or mismatched table |
+| `saturating_interp(&xs, &ys, mode)` | the same with the table held at its ends: the first value below the first point, the last value above the last point | `None` for an empty or mismatched table, only                 |
 
 - The result is the exact interpolated value rounded once
   ([W10](../math/wide.md#interpolation)). It lies between the two ends, or
@@ -469,6 +470,11 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `*_domain` and `*_atan2` of `tests/oracle_saturating.rs`; grid tests of the
   same names in `tests/grid_saturating.rs`. The logarithms, the powers and the
   angle are compared with their checked forms by the tests, not by a harness.
+- `saturating_interp`: harness `wide_saturating_interp_ends` (a table of two
+  points, every value at or outside its ends); unit test
+  `saturating_interp_holds_the_table_at_its_ends`; oracle tests `*_interp` of
+  `tests/oracle_saturating.rs`; grid tests of the same names in
+  `tests/grid_saturating.rs`.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log64_exact_points`,
   `log64_of_non_positive_is_none`, `log64_kernel_total`, `log64_round_total`;
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of

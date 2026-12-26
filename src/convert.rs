@@ -17,6 +17,31 @@ pub(crate) const fn sat_i32(x: i64) -> i32 {
     }
 }
 
+/// `x` brought into `[lo, hi]`: `lo` below it, `hi` above it. For
+/// `lo > hi` the result is one of the two; nothing panics.
+#[inline]
+pub(crate) const fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+/// The same for an `i64`.
+#[inline]
+pub(crate) const fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
 /// Does `x` fit in an `i32`?
 #[inline]
 pub(crate) const fn fits_i32(x: i64) -> bool {

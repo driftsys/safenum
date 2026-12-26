@@ -5,8 +5,8 @@ use crate::{
     angle::{degrees, radians},
     atan::{dec_atan2, dec_atan2_turns},
     convert::{
-        Divisor, at, div_round, div_round_by, div_round_pos, fits_i32, interp_round, midpoint_i32,
-        sat_i32, sqrt_round, to_i32,
+        Divisor, at, clamp_i32, div_round, div_round_by, div_round_pos, fits_i32, interp_round,
+        midpoint_i32, sat_i32, sqrt_round, to_i32,
     },
     exp::{dec_exp, dec_exp2, dec_exp10},
     log::{dec_ln, dec_log2, dec_log10},
@@ -1517,7 +1517,7 @@ impl<const D: u32> Dec32<D> {
     /// `xs` must be strictly increasing. Returns `None` if the table is
     /// empty, if the two slices differ in length, or if `self` is outside
     /// `[xs[0], xs[last]]`: there is no extrapolation. To hold the end values
-    /// instead, clamp the input to the table's range first.
+    /// instead, use [`saturating_interp`](Self::saturating_interp).
     ///
     /// The result is the exact value on the segment, rounded once; at a
     /// point of the table it is the table's value. The segment is found by
@@ -1590,6 +1590,39 @@ impl<const D: u32> Dec32<D> {
         let den = x1.0.abs_diff(x0.0);
         let num = self.0.abs_diff(x0.0);
         Some(Dec32(interp_round(y0.0, y1.0, num, den, mode)))
+    }
+
+    /// [`checked_interp`](Self::checked_interp) with the table held at its
+    /// ends: a value below the first point gives the first value of the
+    /// table, a value above the last point gives the last one. It is the
+    /// argument that is clamped; the result always fits.
+    ///
+    /// `None` only if the table is empty or the two slices differ in
+    /// length, for a table that is strictly increasing.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// type X = Dec32<1>;
+    /// type Y = Dec32<2>;
+    /// let m = Rounding::Floor;
+    /// let xs = [X::from_raw(0), X::from_raw(40)];
+    /// let ys = [Y::from_raw(100), Y::from_raw(3 * (100))]; // 1, 3
+    /// assert_eq!(X::from_raw(20).saturating_interp(&xs, &ys, m), Some(Y::from_raw(2 * (100))));
+    /// assert_eq!(X::from_raw(-5).saturating_interp(&xs, &ys, m), Some(ys[0]));
+    /// assert_eq!(X::MAX.saturating_interp(&xs, &ys, m), Some(ys[1]));
+    /// assert_eq!(X::from_raw(20).saturating_interp(&xs, &ys[..1], m), None);
+    /// ```
+    pub const fn saturating_interp<const D2: u32>(
+        self,
+        xs: &[Self],
+        ys: &[Dec32<D2>],
+        mode: Rounding,
+    ) -> Option<Dec32<D2>> {
+        let held = match (xs.first(), xs.last()) {
+            (Some(first), Some(last)) => Self(clamp_i32(self.0, first.0, last.0)),
+            _ => self,
+        };
+        held.checked_interp(xs, ys, mode)
     }
 
     /// Round to an integer number of units (for display), per `mode`.
@@ -1696,32 +1729,67 @@ impl<const D: u32> Dec32<D> {
     /// let a = Dec32::<2>::ONE;
     /// let _: Option<Dec32<10>> = a.checked_mul_to(Dec32::<2>::ONE, Rounding::Floor);
     /// ```
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "|a|, |b| <= 2^31: the product is within 2^62; D and D2 are at most 9; the second product is of an i32 value by at most 10^9"
-    )]
     pub const fn checked_mul_to<const D2: u32, const OUT: u32>(
         self,
         rhs: Dec32<D2>,
         mode: Rounding,
     ) -> Option<Dec32<OUT>> {
+        Dec32::<OUT>::from_wide(self.mul_to_wide::<D2, OUT>(rhs, mode))
+    }
+
+    /// The product in the format `OUT`, rounded per `mode`, in 64 bits. A
+    /// product that leaves them is far outside the type: the end of the
+    /// 64-bit range on its side stands for it.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "|a|, |b| <= 2^31: the product is within 2^62; D and D2 are at most 9; the second product is of an i32 value by at most 10^9"
+    )]
+    const fn mul_to_wide<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> i64 {
         let () = Self::SCALE_OK;
         let () = Dec32::<D2>::SCALE_OK;
         let () = Dec32::<OUT>::SCALE_OK;
         // |a * b| <= 2^62, with D + D2 <= 18 decimal digits.
         let prod = (self.0 as i64) * (rhs.0 as i64);
-        let wide = if OUT <= D + D2 {
+        if OUT <= D + D2 {
             // The step is at most 10^18 < 2^63.
             let step = const { Divisor::new(10u64.pow((D + D2).saturating_sub(OUT))) };
             div_round_by(prod, step, mode)
         } else if fits_i32(prod) {
             // |prod| <= 2^31 and the factor is at most 10^9: within 2^61.
             prod * const { 10i64.pow(OUT.saturating_sub(D + D2)) }
-        } else {
+        } else if prod.is_negative() {
             // Scaling up by at least 10 only moves further out.
-            return None;
-        };
-        Dec32::<OUT>::from_wide(wide)
+            i64::MIN
+        } else {
+            i64::MAX
+        }
+    }
+
+    /// [`checked_mul_to`](Self::checked_mul_to), clamped to the `MIN` or
+    /// `MAX` of the result format when the rounded product does not fit.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let m = Rounding::NearestTiesEven;
+    /// let price = Dec32::<2>::from_raw(1999); // 19.99
+    /// let rate = Dec32::<3>::from_raw(175); // 0.175
+    /// let tax: Dec32<2> = price.saturating_mul_to(rate, m);
+    /// assert_eq!(tax, Dec32::from_raw(350)); // 3.49825 -> 3.50
+    /// let big: Dec32<2> = Dec32::<2>::MAX.saturating_mul_to(Dec32::<3>::MAX, m);
+    /// assert_eq!(big, Dec32::MAX);
+    /// let low: Dec32<9> = Dec32::<0>::MAX.saturating_mul_to(Dec32::<0>::MIN, m);
+    /// assert_eq!(low, Dec32::MIN);
+    /// ```
+    pub const fn saturating_mul_to<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> Dec32<OUT> {
+        Dec32(sat_i32(self.mul_to_wide::<D2, OUT>(rhs, mode)))
     }
 
     /// Quotient of two decimals into a third format:
@@ -1747,35 +1815,82 @@ impl<const D: u32> Dec32<D> {
     /// let a = Dec32::<2>::ONE;
     /// let _: Option<Dec32<10>> = a.checked_div_to(Dec32::<2>::ONE, Rounding::Floor);
     /// ```
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "OUT and D2 are at most 9; |b| <= 2^31 and the factor is at most 10^9: the product stays below 2^61"
-    )]
     pub const fn checked_div_to<const D2: u32, const OUT: u32>(
         self,
         rhs: Dec32<D2>,
         mode: Rounding,
     ) -> Option<Dec32<OUT>> {
+        match self.div_to_wide::<D2, OUT>(rhs, mode) {
+            Some(v) => Dec32::<OUT>::from_wide(v),
+            None => None,
+        }
+    }
+
+    /// The quotient in the format `OUT`, rounded per `mode`, in 64 bits;
+    /// `None` on a zero divisor. A quotient whose numerator leaves the 64
+    /// bits is far outside the type: the end of the 64-bit range on its side
+    /// stands for it.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "OUT and D2 are at most 9; |b| <= 2^31 and the factor is at most 10^9: the product stays below 2^61"
+    )]
+    const fn div_to_wide<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> Option<i64> {
         let () = Self::SCALE_OK;
         let () = Dec32::<D2>::SCALE_OK;
         let () = Dec32::<OUT>::SCALE_OK;
+        if rhs.0 == 0 {
+            return None;
+        }
         // raw_out = a * 10^(OUT + D2 - D) / b, with the exponent in -9..=18.
-        let quotient = if OUT + D2 >= D {
-            // If a * 10^e leaves i64 its magnitude is at least 2^63, and
-            // dividing by |b| <= 2^31 leaves at least 2^32: out of range.
+        if OUT + D2 >= D {
             let up = const { 10i64.pow((OUT + D2).saturating_sub(D)) };
             match (self.0 as i64).checked_mul(up) {
                 Some(num) => div_round(num, rhs.0 as i64, mode),
-                None => None,
+                // If a * 10^e leaves i64 its magnitude is at least 2^63, and
+                // dividing by |b| <= 2^31 leaves at least 2^32: out of range,
+                // on the side of the sign of the quotient.
+                None if self.0.is_negative() != rhs.0.is_negative() => Some(i64::MIN),
+                None => Some(i64::MAX),
             }
         } else {
             // |b| <= 2^31 and the factor is at most 10^9 < 2^30: within 2^61.
             let down = const { 10i64.pow(D.saturating_sub(OUT + D2)) };
             div_round(self.0 as i64, (rhs.0 as i64) * down, mode)
-        };
-        match quotient {
-            Some(v) => Dec32::<OUT>::from_wide(v),
-            _ => None,
+        }
+    }
+
+    /// [`checked_div_to`](Self::checked_div_to), clamped to the `MIN` or
+    /// `MAX` of the result format when the rounded quotient does not fit.
+    /// `None` on a zero divisor only: a quotient by zero has no value to
+    /// clamp to.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let m = Rounding::NearestTiesEven;
+    /// let distance = Dec32::<1>::from_raw(1234); // 123.4 km
+    /// let fuel = Dec32::<2>::from_raw(875); // 8.75 l
+    /// let per_litre: Option<Dec32<3>> = distance.saturating_div_to(fuel, m);
+    /// assert_eq!(per_litre, Some(Dec32::from_raw(14_103))); // 14.102857... -> 14.103
+    /// let cent = Dec32::<2>::from_raw(1);
+    /// let big: Option<Dec32<3>> = Dec32::<1>::MAX.saturating_div_to(cent, m);
+    /// assert_eq!(big, Some(Dec32::MAX));
+    /// let low: Option<Dec32<3>> = Dec32::<1>::MIN.saturating_div_to(cent, m);
+    /// assert_eq!(low, Some(Dec32::MIN));
+    /// let none: Option<Dec32<3>> = distance.saturating_div_to(Dec32::<2>::ZERO, m);
+    /// assert_eq!(none, None);
+    /// ```
+    pub const fn saturating_div_to<const D2: u32, const OUT: u32>(
+        self,
+        rhs: Dec32<D2>,
+        mode: Rounding,
+    ) -> Option<Dec32<OUT>> {
+        match self.div_to_wide::<D2, OUT>(rhs, mode) {
+            Some(v) => Some(Dec32(sat_i32(v))),
+            None => None,
         }
     }
 
@@ -1791,6 +1906,22 @@ impl<const D: u32> Dec32<D> {
     /// ```
     pub const fn checked_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
         self.checked_div_to::<D, D>(rhs, mode)
+    }
+
+    /// [`checked_div`](Self::checked_div), clamped to `[MIN, MAX]`. `None`
+    /// on a zero divisor only.
+    ///
+    /// ```
+    /// use safenum::{Dec32, Rounding};
+    /// let m = Rounding::Floor;
+    /// let x = Dec32::<2>::from_raw(700); // 7.00
+    /// assert_eq!(x.saturating_div(Dec32::from_raw(200), m), Some(Dec32::from_raw(350)));
+    /// assert_eq!(Dec32::<2>::MAX.saturating_div(Dec32::from_raw(1), m), Some(Dec32::MAX));
+    /// assert_eq!(Dec32::<2>::MAX.saturating_div(Dec32::from_raw(-1), m), Some(Dec32::MIN));
+    /// assert_eq!(x.saturating_div(Dec32::ZERO, m), None);
+    /// ```
+    pub const fn saturating_div(self, rhs: Self, mode: Rounding) -> Option<Self> {
+        self.saturating_div_to::<D, D>(rhs, mode)
     }
 
     /// The value as an `F`-bit binary fraction, before the range check:
@@ -7553,5 +7684,105 @@ mod powi_tests {
             Y::ONE.checked_atan2(Y::ONE, m)
         );
         assert_eq!(Y::ZERO.saturating_atan2(Y::ZERO, m), None);
+    }
+
+    #[test]
+    fn saturating_interp_holds_the_table_at_its_ends() {
+        type X = Dec32<3>;
+        type Y = Dec32<5>;
+        let m = Rounding::Floor;
+        let xs = [X::from_raw(-100), X::from_raw(0), X::from_raw(40)];
+        let ys = [Y::from_raw(7), Y::from_raw(10), Y::from_raw(30)];
+        // Inside the table: the checked lookup.
+        for raw in [-100, -50, 0, 20, 40] {
+            let x = X::from_raw(raw);
+            assert_eq!(
+                x.saturating_interp(&xs, &ys, m),
+                x.checked_interp(&xs, &ys, m)
+            );
+        }
+        assert_eq!(
+            X::from_raw(20).saturating_interp(&xs, &ys, m),
+            Some(Y::from_raw(20))
+        );
+        // Outside it: the first and the last value.
+        assert_eq!(
+            X::from_raw(-101).saturating_interp(&xs, &ys, m),
+            Some(ys[0])
+        );
+        assert_eq!(X::MIN.saturating_interp(&xs, &ys, m), Some(ys[0]));
+        assert_eq!(X::from_raw(41).saturating_interp(&xs, &ys, m), Some(ys[2]));
+        assert_eq!(X::MAX.saturating_interp(&xs, &ys, m), Some(ys[2]));
+        // A table of one point holds its value everywhere.
+        assert_eq!(X::MIN.saturating_interp(&xs[..1], &ys[..1], m), Some(ys[0]));
+        assert_eq!(X::MAX.saturating_interp(&xs[..1], &ys[..1], m), Some(ys[0]));
+        // No table, or two lengths: no value.
+        assert_eq!(X::ZERO.saturating_interp(&[], &ys[..0], m), None);
+        assert_eq!(X::ZERO.saturating_interp(&xs, &ys[..2], m), None);
+        assert_eq!(X::MAX.saturating_interp(&xs[..2], &ys, m), None);
+    }
+
+    #[test]
+    fn saturating_product_and_quotient_into_a_format() {
+        let m = Rounding::Floor;
+        let (a, b) = (Dec32::<2>::from_raw(1999), Dec32::<3>::from_raw(175));
+        // In range: the checked result.
+        assert_eq!(
+            Some(a.saturating_mul_to::<3, 2>(b, m)),
+            a.checked_mul_to::<3, 2>(b, m)
+        );
+        assert_eq!(
+            a.saturating_div_to::<3, 2>(b, m),
+            a.checked_div_to::<3, 2>(b, m)
+        );
+        assert_eq!(a.saturating_div(a, m), Some(Dec32::ONE));
+        // A product out of range, to fewer digits and to more.
+        assert_eq!(
+            Dec32::<2>::MAX.saturating_mul_to::<3, 2>(Dec32::MAX, m),
+            Dec32::MAX
+        );
+        assert_eq!(
+            Dec32::<2>::MAX.saturating_mul_to::<3, 2>(Dec32::MIN, m),
+            Dec32::MIN
+        );
+        assert_eq!(
+            Dec32::<0>::MAX.saturating_mul_to::<0, 9>(Dec32::MAX, m),
+            Dec32::MAX
+        );
+        assert_eq!(
+            Dec32::<0>::MAX.saturating_mul_to::<0, 9>(Dec32::MIN, m),
+            Dec32::MIN
+        );
+        assert_eq!(
+            Dec32::<0>::MIN.saturating_mul_to::<0, 9>(Dec32::MIN, m),
+            Dec32::MAX
+        );
+        // A quotient out of range: the numerator inside 64 bits, and outside.
+        let cent = Dec32::<2>::from_raw(1);
+        assert_eq!(a.saturating_div_to::<2, 9>(cent, m), Some(Dec32::MAX));
+        assert_eq!(
+            a.saturating_div_to::<2, 9>(Dec32::from_raw(-1), m),
+            Some(Dec32::MIN)
+        );
+        let (top, one) = (Dec32::<0>::MAX, Dec32::<9>::from_raw(1));
+        assert_eq!(top.saturating_div_to::<9, 9>(one, m), Some(Dec32::MAX));
+        assert_eq!(
+            top.saturating_div_to::<9, 9>(Dec32::from_raw(-1), m),
+            Some(Dec32::MIN)
+        );
+        assert_eq!(
+            Dec32::<0>::MIN.saturating_div_to::<9, 9>(one, m),
+            Some(Dec32::MIN)
+        );
+        assert_eq!(
+            Dec32::<0>::MIN.saturating_div_to::<9, 9>(Dec32::from_raw(-1), m),
+            Some(Dec32::MAX)
+        );
+        assert_eq!(Dec32::<2>::MAX.saturating_div(cent, m), Some(Dec32::MAX));
+        assert_eq!(Dec32::<2>::MIN.saturating_div(cent, m), Some(Dec32::MIN));
+        // A zero divisor has no value, whatever the dividend.
+        assert_eq!(a.saturating_div_to::<3, 2>(Dec32::ZERO, m), None);
+        assert_eq!(top.saturating_div_to::<9, 9>(Dec32::ZERO, m), None);
+        assert_eq!(a.saturating_div(Dec32::ZERO, m), None);
     }
 }
