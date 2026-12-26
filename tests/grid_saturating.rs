@@ -408,6 +408,8 @@ dec32_to_grid!(dec32_to_9_9_0, 9, 9, 0);
 dec32_to_grid!(dec32_to_9_0_0, 9, 0, 0);
 dec32_to_grid!(dec32_to_0_9_9, 0, 9, 9);
 dec32_to_grid!(dec32_to_4_4_4, 4, 4, 4);
+dec32_to_grid!(dec32_to_2_3_0, 2, 3, 0);
+dec32_to_grid!(dec32_to_9_2_3, 9, 2, 3);
 
 /// The quotient in one format, at every scale: the one into the same format.
 #[test]
