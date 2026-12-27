@@ -75,6 +75,7 @@ converting to `Dec32`, with an explicit rounding mode either way.
 | `to_radians(mode)`                                                        | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                                             | never: the result is smaller than the input                                                                        |
 | `checked_lerp(to, t, mode)`                                               | `round(a + (b - a) * t / 2^T, mode)`, `t` a `Fx32<T>`                                                                                                            | `None` if `t` is outside `[0, 1]`                                                                                  |
 | `checked_interp(&xs, &ys, mode)`                                          | piecewise-linear table value at `self`, rounded once                                                                                                             | `None` outside the table, or for an empty or mismatched table                                                      |
+| `saturating_interp(&xs, &ys, mode)`                                       | the same with the table held at its ends: the first value below the first point, the last value above the last point                                             | `None` for an empty or mismatched table, only                                                                      |
 | `round_to_int(mode)`                                                      | `round(raw / 2^F, mode)` as `i32`                                                                                                                                | never                                                                                                              |
 | `fract()`                                                                 | `raw mod 2^F` of the sign of the value: the value less its integer part towards zero, exact                                                                      |                                                                                                                    |
 | `checked_rescale::<F2>(mode)`                                             | same value with `F2` fractional bits                                                                                                                             | `None` if the result does not fit                                                                                  |
@@ -397,6 +398,11 @@ integer so that `checked_mul_int` applies it exactly.
   `*_domain` and `*_atan2` of `tests/oracle_saturating.rs`; grid tests of the
   same names in `tests/grid_saturating.rs`. The logarithms, the powers and the
   angle are compared with their checked forms by the tests, not by a harness.
+- `saturating_interp`: harness `saturating_interp_ends` (a table of two points,
+  every value at or outside its ends); unit test
+  `saturating_interp_holds_the_table_at_its_ends`; oracle tests `*_interp` of
+  `tests/oracle_saturating.rs`; grid tests of the same names in
+  `tests/grid_saturating.rs`.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log_kernel_total`,
   `log_short_kernel_total`, `log_round_total`, `log_exact_points`,
   `log_of_non_positive_is_none`; unit tests `log_known_values`,

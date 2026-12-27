@@ -7,7 +7,7 @@ use crate::{
     angle::{degrees_wide, radians_wide},
     atan64::{dec_atan2, dec_atan2_turns},
     convert::{
-        Divisor, Reciprocal, at, div_nz, div_round, div_round_by, div_round_wide_by,
+        Divisor, Reciprocal, at, clamp_i64, div_nz, div_round, div_round_by, div_round_wide_by,
         div_round_wide_run, midpoint_i64,
     },
     int128::{
@@ -1870,7 +1870,7 @@ impl<const D: u32> Dec64<D> {
     /// `xs` must be strictly increasing. Returns `None` if the table is
     /// empty, if the two slices differ in length, or if `self` is outside
     /// `[xs[0], xs[last]]`: there is no extrapolation. To hold the end values
-    /// instead, clamp the input to the table's range first.
+    /// instead, use [`saturating_interp`](Self::saturating_interp).
     ///
     /// The result is the exact value on the segment, rounded once; at a
     /// point of the table it is the table's value. The segment is found by
@@ -1944,6 +1944,39 @@ impl<const D: u32> Dec64<D> {
         let den = x1.0.abs_diff(x0.0);
         let num = self.0.abs_diff(x0.0);
         Some(Dec64(interp_round_run(y0.0, y1.0, num, den, mode)))
+    }
+
+    /// [`checked_interp`](Self::checked_interp) with the table held at its
+    /// ends: a value below the first point gives the first value of the
+    /// table, a value above the last point gives the last one. It is the
+    /// argument that is clamped; the result always fits.
+    ///
+    /// `None` only if the table is empty or the two slices differ in
+    /// length, for a table that is strictly increasing.
+    ///
+    /// ```
+    /// use safenum::{Dec64, Rounding};
+    /// type X = Dec64<1>;
+    /// type Y = Dec64<2>;
+    /// let m = Rounding::Floor;
+    /// let xs = [X::from_raw(0), X::from_raw(40)];
+    /// let ys = [Y::from_raw(100), Y::from_raw(3 * (100))]; // 1, 3
+    /// assert_eq!(X::from_raw(20).saturating_interp(&xs, &ys, m), Some(Y::from_raw(2 * (100))));
+    /// assert_eq!(X::from_raw(-5).saturating_interp(&xs, &ys, m), Some(ys[0]));
+    /// assert_eq!(X::MAX.saturating_interp(&xs, &ys, m), Some(ys[1]));
+    /// assert_eq!(X::from_raw(20).saturating_interp(&xs, &ys[..1], m), None);
+    /// ```
+    pub const fn saturating_interp<const D2: u32>(
+        self,
+        xs: &[Self],
+        ys: &[Dec64<D2>],
+        mode: Rounding,
+    ) -> Option<Dec64<D2>> {
+        let held = match (xs.first(), xs.last()) {
+            (Some(first), Some(last)) => Self(clamp_i64(self.0, first.0, last.0)),
+            _ => self,
+        };
+        held.checked_interp(xs, ys, mode)
     }
 }
 
@@ -4235,5 +4268,41 @@ mod tests {
             X::saturating_dot(&[X::MIN; 5], &[X::MAX; 5], m),
             Some(X::MIN)
         );
+    }
+
+    #[test]
+    fn saturating_interp_holds_the_table_at_its_ends() {
+        type X = Dec64<3>;
+        type Y = Dec64<5>;
+        let m = Floor;
+        let xs = [X::from_raw(-100), X::from_raw(0), X::from_raw(40)];
+        let ys = [Y::from_raw(7), Y::from_raw(10), Y::from_raw(30)];
+        // Inside the table: the checked lookup.
+        for raw in [-100, -50, 0, 20, 40] {
+            let x = X::from_raw(raw);
+            assert_eq!(
+                x.saturating_interp(&xs, &ys, m),
+                x.checked_interp(&xs, &ys, m)
+            );
+        }
+        assert_eq!(
+            X::from_raw(20).saturating_interp(&xs, &ys, m),
+            Some(Y::from_raw(20))
+        );
+        // Outside it: the first and the last value.
+        assert_eq!(
+            X::from_raw(-101).saturating_interp(&xs, &ys, m),
+            Some(ys[0])
+        );
+        assert_eq!(X::MIN.saturating_interp(&xs, &ys, m), Some(ys[0]));
+        assert_eq!(X::from_raw(41).saturating_interp(&xs, &ys, m), Some(ys[2]));
+        assert_eq!(X::MAX.saturating_interp(&xs, &ys, m), Some(ys[2]));
+        // A table of one point holds its value everywhere.
+        assert_eq!(X::MIN.saturating_interp(&xs[..1], &ys[..1], m), Some(ys[0]));
+        assert_eq!(X::MAX.saturating_interp(&xs[..1], &ys[..1], m), Some(ys[0]));
+        // No table, or two lengths: no value.
+        assert_eq!(X::ZERO.saturating_interp(&[], &ys[..0], m), None);
+        assert_eq!(X::ZERO.saturating_interp(&xs, &ys[..2], m), None);
+        assert_eq!(X::MAX.saturating_interp(&xs[..2], &ys, m), None);
     }
 }

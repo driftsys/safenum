@@ -341,3 +341,115 @@ proptest! {
         prop_assert_eq!(i64::from(Dec64::<4>::from_raw(w).saturating_to_dec32().raw()), want);
     }
 }
+
+/// The product and the quotient of two decimals into a third format,
+/// against the exact rational result clamped to the range.
+macro_rules! dec32_to {
+    ($name:ident, $d:literal, $d2:literal, $out:literal) => {
+        mod $name {
+            use super::*;
+            const LO: i128 = i32::MIN as i128;
+            const HI: i128 = i32::MAX as i128;
+
+            proptest! {
+                #[test]
+                fn mul_to(a in edge32(), b in edge32(), m in mode()) {
+                    let got: Dec32<$out> = Dec32::<$d>::from_raw(a).saturating_mul_to(Dec32::<$d2>::from_raw(b), m);
+                    let exact = exact_round_wide(a as i128 * b as i128 * 10i128.pow($out), 10i128.pow($d + $d2), m);
+                    prop_assert_eq!(got.raw() as i128, exact.clamp(LO, HI));
+                }
+
+                #[test]
+                fn div_to(a in edge32(), b in edge32(), m in mode()) {
+                    let got: Option<Dec32<$out>> =
+                        Dec32::<$d>::from_raw(a).saturating_div_to(Dec32::<$d2>::from_raw(b), m);
+                    let want = (b != 0).then(|| {
+                        let (n, d) = (a as i128 * 10i128.pow($out + $d2), b as i128 * 10i128.pow($d));
+                        let q = if d < 0 { exact_round_wide(-n, -d, m) } else { exact_round_wide(n, d, m) };
+                        q.clamp(LO, HI)
+                    });
+                    prop_assert_eq!(got.map(|v| v.raw() as i128), want);
+                }
+            }
+        }
+    };
+}
+
+dec32_to!(dec32_to_2_3_2, 2, 3, 2);
+dec32_to!(dec32_to_0_0_9, 0, 0, 9);
+dec32_to!(dec32_to_9_9_0, 9, 9, 0);
+dec32_to!(dec32_to_9_0_0, 9, 0, 0);
+dec32_to!(dec32_to_0_9_9, 0, 9, 9);
+dec32_to!(dec32_to_4_4_4, 4, 4, 4);
+dec32_to!(dec32_to_2_3_0, 2, 3, 0);
+dec32_to!(dec32_to_9_2_3, 9, 2, 3);
+
+proptest! {
+    /// The quotient in one format is the one into the same format.
+    #[test]
+    fn dec32_div(a in edge32(), b in edge32(), m in mode()) {
+        let (x, y) = (Dec32::<4>::from_raw(a), Dec32::<4>::from_raw(b));
+        prop_assert_eq!(x.saturating_div(y, m), x.saturating_div_to::<4, 4>(y, m));
+        match x.checked_div(y, m) {
+            Some(q) => prop_assert_eq!(x.saturating_div(y, m), Some(q)),
+            None => prop_assert!(b == 0 || x.saturating_div(y, m).is_some()),
+        }
+    }
+}
+
+/// The table lookup held at its ends: inside the table it is the checked
+/// lookup, outside it the first or the last value.
+macro_rules! saturating_interp {
+    ($name:ident, $ty:ident, $int:ty, $edge:ident) => {
+        proptest! {
+            #[test]
+            fn $name(
+                points in prop::collection::btree_set($edge(), 0..8),
+                values in prop::collection::vec($edge(), 8),
+                x in $edge(),
+                inside in any::<prop::sample::Index>(),
+                m in mode(),
+            ) {
+                type X = $ty<3>;
+                type Y = $ty<5>;
+                let xs: Vec<X> = points.iter().map(|&r| X::from_raw(r)).collect();
+                let ys: Vec<Y> = values.iter().take(xs.len()).map(|&r| Y::from_raw(r)).collect();
+                // The abscissa is drawn freely, or between the two ends.
+                let mut tried = vec![X::from_raw(x)];
+                if let (Some(&lo), Some(&hi)) = (points.first(), points.last()) {
+                    let span = (hi as i128 - lo as i128 + 1) as u128;
+                    tried.push(X::from_raw((lo as i128 + (inside.index(usize::MAX) as u128 % span) as i128) as $int));
+                    tried.extend([X::from_raw(lo), X::from_raw(hi), X::MIN, X::MAX]);
+                }
+                for v in tried {
+                    let got = v.saturating_interp(&xs, &ys, m);
+                    match (xs.first(), xs.last()) {
+                        (Some(first), Some(last)) if v < *first => {
+                            prop_assert_eq!(got, ys.first().copied());
+                            prop_assert_eq!(v.checked_interp(&xs, &ys, m), None);
+                            let _ = last;
+                        }
+                        (Some(_), Some(last)) if v > *last => {
+                            prop_assert_eq!(got, ys.last().copied());
+                            prop_assert_eq!(v.checked_interp(&xs, &ys, m), None);
+                        }
+                        (Some(_), Some(_)) => {
+                            prop_assert!(got.is_some());
+                            prop_assert_eq!(got, v.checked_interp(&xs, &ys, m));
+                        }
+                        _ => prop_assert_eq!(got, None),
+                    }
+                    // Two lengths have no value.
+                    if !ys.is_empty() {
+                        prop_assert_eq!(v.saturating_interp(&xs, &ys[1..], m), None);
+                    }
+                }
+            }
+        }
+    };
+}
+
+saturating_interp!(fx32_interp, Fx32, i32, edge32);
+saturating_interp!(dec32_interp, Dec32, i32, edge32);
+saturating_interp!(fx64_interp, Fx64, i64, edge64);
+saturating_interp!(dec64_interp, Dec64, i64, edge64);

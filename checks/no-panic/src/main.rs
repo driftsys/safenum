@@ -121,6 +121,7 @@ macro_rules! dec32 {
         bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.saturating_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
         bb(a.saturating_div_euclid(b));
@@ -133,10 +134,15 @@ macro_rules! dec32 {
         bb(a.checked_mul(b, m));
         bb(a.saturating_mul(b, m));
         bb(a.checked_mul_to::<$d, $d>(b, m));
+        bb(a.saturating_mul_to::<$d, $d>(b, m));
         bb(a.checked_mul_to::<0, 9>(Dec32::from_raw(bb(1)), m));
+        bb(a.saturating_mul_to::<0, 9>(Dec32::from_raw(bb(1)), m));
         bb(a.checked_div_to::<$d, $d>(b, m));
+        bb(a.saturating_div_to::<$d, $d>(b, m));
         bb(a.checked_div_to::<9, 0>(Dec32::from_raw(bb(1)), m));
+        bb(a.saturating_div_to::<9, 0>(Dec32::from_raw(bb(1)), m));
         bb(a.checked_div(b, m));
+        bb(a.saturating_div(b, m));
         bb(a.saturating_to_fx::<0>(m));
         bb(a.checked_to_fx::<24>(m));
         bb(a.checked_to_fx::<30>(m));
@@ -225,6 +231,7 @@ macro_rules! fx32 {
         bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.saturating_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
         bb(a.saturating_div_euclid(b));
@@ -360,6 +367,7 @@ macro_rules! dec64 {
         bb(a.saturating_pow(b, m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.saturating_interp(bb(&[a, b]), bb(&[b, a]), m));
     })*};
 }
 
@@ -426,6 +434,7 @@ macro_rules! fx64 {
         bb(a.to_radians(m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
+        bb(a.saturating_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.display::<0>(m).scaled());
         bb(a.display::<18>(m).scaled());
         // Debug, plain and pretty, into a sink that keeps nothing.

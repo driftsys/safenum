@@ -12,6 +12,10 @@ all_features = true
 exclude_re = [
   "replace > with >= in sat_i32",
   "replace < with <= in sat_i32",
+  # Equivalent: at x == lo (or hi) both branches of a clamp return the
+  # same value.
+  "replace < with <= in clamp_i(32|64)",
+  "replace > with >= in clamp_i(32|64)",
   # Equivalent: the text kernels of src/buffer.rs give a zero no sign
   # (`negative && mag != 0`), so calling them with `raw <= 0` for
   # `raw < 0` writes the same text. The kernels keep the test: it is their

@@ -5830,3 +5830,100 @@ fn wide_saturating_dot_small() {
     let vs = [Dec64::<0>::from_raw(c), Dec64::from_raw(e)];
     assert!(Dec64::saturating_dot(&us, &vs, mode).map(Dec64::raw) == Some(want));
 }
+
+/// The product and the quotient of two decimals into a third format, for
+/// the 8-bit raw values and the two ends, to fewer digits and to more: the
+/// checked result wherever there is one; otherwise the bound of the sign of
+/// the result; `None` exactly for a zero divisor.
+#[kani::proof]
+fn dec_saturating_to_small() {
+    let (a, b) = (small_or_end_32(), small_or_end_32());
+    let mode = any_mode();
+    let negative = (a < 0) != (b < 0);
+    let (x, y) = (Dec32::<2>::from_raw(a), Dec32::<3>::from_raw(b));
+    let product: Dec32<2> = x.saturating_mul_to(y, mode);
+    match x.checked_mul_to::<3, 2>(y, mode) {
+        Some(v) => assert!(product == v),
+        None => assert!(product == if negative { Dec32::MIN } else { Dec32::MAX }),
+    }
+    let (x, y) = (Dec32::<0>::from_raw(a), Dec32::<0>::from_raw(b));
+    let product: Dec32<9> = x.saturating_mul_to(y, mode);
+    match x.checked_mul_to::<0, 9>(y, mode) {
+        Some(v) => assert!(product == v),
+        None => assert!(product == if negative { Dec32::MIN } else { Dec32::MAX }),
+    }
+    let y = Dec32::<9>::from_raw(b);
+    let quotient: Option<Dec32<9>> = x.saturating_div_to(y, mode);
+    assert!(quotient.is_none() == (b == 0));
+    match x.checked_div_to::<9, 9>(y, mode) {
+        Some(v) => assert!(quotient == Some(v)),
+        None => assert!(b == 0 || quotient == Some(if negative { Dec32::MIN } else { Dec32::MAX })),
+    }
+    let (x, y) = (Dec32::<9>::from_raw(a), Dec32::<9>::from_raw(b));
+    let quotient: Option<Dec32<0>> = x.saturating_div_to(y, mode);
+    assert!(quotient.is_none() == (b == 0));
+    match x.checked_div_to::<9, 0>(y, mode) {
+        Some(v) => assert!(quotient == Some(v)),
+        // Only `MIN / -ULP` leaves the range here, upwards.
+        None => assert!(b == 0 || (a == i32::MIN && b == -1 && quotient == Some(Dec32::MAX))),
+    }
+}
+
+/// The table lookup held at its ends, on a table of two points, for every
+/// value at or outside the ends: the first value of the table at and below
+/// the first point, the last one at and above the last point; `None` for
+/// two lengths.
+#[kani::proof]
+fn saturating_interp_ends() {
+    let (x, x0, x1): (i32, i32, i32) = (kani::any(), kani::any(), kani::any());
+    kani::assume(x0 < x1 && (x <= x0 || x >= x1));
+    let mode = any_mode();
+    let want = if x <= x0 { 0 } else { 1 };
+    let ys = [
+        Fx32::<8>::from_raw(kani::any()),
+        Fx32::from_raw(kani::any()),
+    ];
+    let xs = [Fx32::<16>::from_raw(x0), Fx32::from_raw(x1)];
+    let got = Fx32::<16>::from_raw(x).saturating_interp(&xs, &ys, mode);
+    assert!(got == Some(ys[want]));
+    assert!(
+        Fx32::<16>::from_raw(x)
+            .saturating_interp(&xs, &ys[..1], mode)
+            .is_none()
+    );
+    let ys = [
+        Dec32::<2>::from_raw(kani::any()),
+        Dec32::from_raw(kani::any()),
+    ];
+    let xs = [Dec32::<4>::from_raw(x0), Dec32::from_raw(x1)];
+    let got = Dec32::<4>::from_raw(x).saturating_interp(&xs, &ys, mode);
+    assert!(got == Some(ys[want]));
+}
+
+/// The same on the 64-bit types.
+#[kani::proof]
+fn wide_saturating_interp_ends() {
+    let (x, x0, x1): (i64, i64, i64) = (kani::any(), kani::any(), kani::any());
+    kani::assume(x0 < x1 && (x <= x0 || x >= x1));
+    let mode = any_mode();
+    let want = if x <= x0 { 0 } else { 1 };
+    let ys = [
+        Fx64::<8>::from_raw(kani::any()),
+        Fx64::from_raw(kani::any()),
+    ];
+    let xs = [Fx64::<16>::from_raw(x0), Fx64::from_raw(x1)];
+    let got = Fx64::<16>::from_raw(x).saturating_interp(&xs, &ys, mode);
+    assert!(got == Some(ys[want]));
+    assert!(
+        Fx64::<16>::from_raw(x)
+            .saturating_interp(&xs, &ys[..1], mode)
+            .is_none()
+    );
+    let ys = [
+        Dec64::<2>::from_raw(kani::any()),
+        Dec64::from_raw(kani::any()),
+    ];
+    let xs = [Dec64::<4>::from_raw(x0), Dec64::from_raw(x1)];
+    let got = Dec64::<4>::from_raw(x).saturating_interp(&xs, &ys, mode);
+    assert!(got == Some(ys[want]));
+}
