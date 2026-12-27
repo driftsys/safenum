@@ -687,6 +687,32 @@ release-tag-current:
     git push origin "v$version"
     echo "release-tag-current: tagged $commit as v$version"
 
+# Publish the current version to crates.io, from its tag and not from the
+# working tree: main may already hold later commits under the same version.
+# Does nothing if the registry has the version. `just publish --dry-run`
+# packages and builds without uploading. Needs a crates.io token in
+# CARGO_REGISTRY_TOKEN, or `cargo login`; the release workflow gets a
+# short-lived one by trusted publishing.
+publish *ARGS: toolchain-check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+    # Only this tag: the test below reports one that the remote does not have.
+    git fetch origin tag "v$version" --quiet 2>/dev/null || true
+    git rev-parse -q --verify "refs/tags/v$version^{commit}" >/dev/null \
+        || { echo "publish: no tag v$version: tag the release first" >&2; exit 1; }
+    # The sparse index lists one line per published version.
+    index="https://index.crates.io/${name:0:2}/${name:2:2}/$name"
+    if curl -fsSL "$index" | grep -q "\"vers\":\"$version\""; then
+        echo "publish: $name $version is already on crates.io"; exit 0
+    fi
+    tree="$(mktemp -d)"
+    trap 'git worktree remove --force "$tree" 2>/dev/null || true' EXIT
+    git worktree add --quiet --detach "$tree" "v$version"
+    (cd "$tree" && cargo publish --locked {{ ARGS }})
+    echo "publish: $name $version from v$version"
+
 # Set up a fresh clone.
 install:
     ./bootstrap
