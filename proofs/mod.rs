@@ -5731,3 +5731,102 @@ fn wide_saturating_overflow_total() {
     assert!(x.saturating_to_fx32().raw() == sat_i32(a));
     assert!(d.saturating_to_dec32().raw() == sat_i32(a));
 }
+
+/// An 8-bit value, or one of the two ends of an `i32`.
+fn small_or_end_32() -> i32 {
+    match kani::any::<u8>() % 3 {
+        0 => i32::MIN,
+        1 => i32::MAX,
+        _ => kani::any::<i8>() as i32,
+    }
+}
+
+/// An 8-bit value, or one of the two ends of an `i64`.
+fn small_or_end_64() -> i64 {
+    match kani::any::<u8>() % 3 {
+        0 => i64::MIN,
+        1 => i64::MAX,
+        _ => kani::any::<i8>() as i64,
+    }
+}
+
+/// The saturating quotients and reciprocal of the 32-bit types, for the
+/// 8-bit raw values and the two ends: `None` exactly for a zero divisor or
+/// a zero operand; the checked result wherever there is one; otherwise the
+/// bound on the side of the true result, which is `MAX` for the two
+/// quotients (`MIN / -1`). The checked forms have their own harnesses over
+/// every input.
+#[kani::proof]
+fn saturating_quotients_small() {
+    let (a, k) = (small_or_end_32(), small_or_end_32());
+    let mode = any_mode();
+    let x = Fx32::<24>::from_raw(a);
+    let sat = x.saturating_div_int(k, mode);
+    assert!(sat.is_none() == (k == 0));
+    match x.checked_div_int(k, mode) {
+        Some(v) => assert!(sat == Some(v)),
+        None => assert!(k == 0 || (a == i32::MIN && k == -1 && sat == Some(Fx32::MAX))),
+    }
+    let quotient = Dec32::<2>::from_raw(a).saturating_div_euclid(Dec32::from_raw(k));
+    assert!(quotient.is_none() == (k == 0));
+    match a.checked_div_euclid(k) {
+        Some(q) => assert!(quotient == Some(q)),
+        None => assert!(k == 0 || quotient == Some(i32::MAX)),
+    }
+    let recip = x.saturating_recip(mode);
+    assert!(recip.is_none() == (a == 0));
+    match x.checked_recip(mode) {
+        Some(v) => assert!(recip == Some(v)),
+        None => assert!(a == 0 || recip == Some(if a < 0 { Fx32::MIN } else { Fx32::MAX })),
+    }
+}
+
+/// The same on the 64-bit types.
+#[kani::proof]
+fn wide_saturating_quotients_small() {
+    let (a, k) = (small_or_end_64(), small_or_end_64());
+    let mode = any_mode();
+    let x = Fx64::<32>::from_raw(a);
+    let sat = x.saturating_div_int(k, mode);
+    assert!(sat.is_none() == (k == 0));
+    match x.checked_div_int(k, mode) {
+        Some(v) => assert!(sat == Some(v)),
+        None => assert!(k == 0 || (a == i64::MIN && k == -1 && sat == Some(Fx64::MAX))),
+    }
+    let quotient = Dec64::<9>::from_raw(a).saturating_div_euclid(Dec64::from_raw(k));
+    assert!(quotient.is_none() == (k == 0));
+    match a.checked_div_euclid(k) {
+        Some(q) => assert!(quotient == Some(q)),
+        None => assert!(k == 0 || quotient == Some(i64::MAX)),
+    }
+    let recip = x.saturating_recip(mode);
+    assert!(recip.is_none() == (a == 0));
+    match x.checked_recip(mode) {
+        Some(v) => assert!(recip == Some(v)),
+        None => assert!(a == 0 || recip == Some(if a < 0 { Fx64::MIN } else { Fx64::MAX })),
+    }
+}
+
+/// The saturating dot product of two terms on 64 bits, for the 8-bit raw
+/// values and the two ends: `None` exactly for two lengths; otherwise the
+/// exact total of the two products clamped to an `i64`, on the side of
+/// that total even where it leaves 128 bits.
+#[kani::proof]
+fn wide_saturating_dot_small() {
+    let (a, b) = (small_or_end_64(), small_or_end_64());
+    let (c, e) = (small_or_end_64(), small_or_end_64());
+    let mode = any_mode();
+    let xs = [Fx64::<0>::from_raw(a), Fx64::from_raw(b)];
+    let ys = [Fx64::<0>::from_raw(c), Fx64::from_raw(e)];
+    // At the scale one the total is the sum of the two products, exactly.
+    // Only `MIN * MIN` twice leaves an `i128`, upwards.
+    let want = match ((a as i128) * (c as i128)).checked_add((b as i128) * (e as i128)) {
+        Some(total) => sat_i64(total),
+        None => i64::MAX,
+    };
+    assert!(Fx64::saturating_dot(&xs, &ys, mode).map(Fx64::raw) == Some(want));
+    assert!(Fx64::saturating_dot(&xs[..1], &ys, mode).is_none());
+    let us = [Dec64::<0>::from_raw(a), Dec64::from_raw(b)];
+    let vs = [Dec64::<0>::from_raw(c), Dec64::from_raw(e)];
+    assert!(Dec64::saturating_dot(&us, &vs, mode).map(Dec64::raw) == Some(want));
+}

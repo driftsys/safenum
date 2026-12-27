@@ -185,11 +185,20 @@ impl<const F: u32> Fx64<F> {
     /// let m = Fx64::<8>::MIN;
     /// assert_eq!(Fx64::<8>::checked_dot(&[m; 4], &[m; 4], Rounding::Floor), None);
     /// ```
+    pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+        match Self::dot_wide(xs, ys, mode) {
+            Some(total) => Self::from_wide128(total),
+            None => None,
+        }
+    }
+
+    /// The rounded total of the products, in 128 bits; `None` if the lengths
+    /// differ.
     #[expect(
         clippy::arithmetic_side_effects,
         reason = "a product of two raw values is at most 2^126, exact in i128"
     )]
-    pub const fn checked_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+    const fn dot_wide(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<i128> {
         let () = Self::SCALE_OK;
         if xs.len() != ys.len() {
             return None;
@@ -199,9 +208,36 @@ impl<const F: u32> Fx64<F> {
             sum = sum.add((x.0 as i128) * (y.0 as i128));
             (xs, ys) = (xt, yt);
         }
-        // A total outside i128 is far outside the type once divided by ONE.
-        match sum.total() {
-            Some(total) => Self::from_wide128(shr_round_wide(total, F, mode)),
+        // A total outside i128 is far outside the type once divided by ONE:
+        // its bound stands for it.
+        Some(match sum.total() {
+            Some(total) => shr_round_wide(total, F, mode),
+            None => sum.bound(),
+        })
+    }
+
+    /// [`checked_dot`](Self::checked_dot), clamped to `MIN` or `MAX` when
+    /// the rounded total does not fit. `None` only if the lengths differ: a
+    /// product of two slices of different lengths has no value to clamp.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<16>;
+    /// let m = Rounding::Floor;
+    /// let two = X::checked_from_int(2).unwrap();
+    /// assert_eq!(X::saturating_dot(&[two, two], &[two, X::ONE], m), X::checked_from_int(6));
+    /// assert_eq!(X::saturating_dot(&[X::MAX, X::MAX], &[X::MAX, X::MAX], m), Some(X::MAX));
+    /// assert_eq!(X::saturating_dot(&[X::MAX], &[X::MIN], m), Some(X::MIN));
+    /// assert_eq!(X::saturating_dot(&[two], &[two, two], m), None);
+    /// ```
+    pub const fn saturating_dot(xs: &[Self], ys: &[Self], mode: Rounding) -> Option<Self> {
+        match Self::dot_wide(xs, ys, mode) {
+            Some(total) => Some(match Self::from_wide128(total) {
+                Some(v) => v,
+                None if total.is_negative() => Self::MIN,
+                None => Self::MAX,
+            }),
             None => None,
         }
     }
@@ -713,6 +749,32 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// [`checked_recip`](Self::checked_recip), clamped to `MIN` or `MAX`
+    /// when the rounded result does not fit. `None` for zero only: the
+    /// reciprocal of zero has no value to clamp to.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<40>;
+    /// let m = Rounding::Floor;
+    /// let four = X::checked_from_int(4).unwrap();
+    /// assert_eq!(four.saturating_recip(m), four.checked_recip(m));
+    /// assert_eq!(X::from_raw(1).saturating_recip(m), Some(X::MAX));
+    /// assert_eq!(X::from_raw(-1).saturating_recip(m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_recip(m), None);
+    /// ```
+    pub const fn saturating_recip(self, mode: Rounding) -> Option<Self> {
+        if self.0 == 0 {
+            return None;
+        }
+        Some(match self.checked_recip(mode) {
+            Some(v) => v,
+            None if self.0.is_negative() => Self::MIN,
+            None => Self::MAX,
+        })
+    }
+
     /// The length of the hypotenuse, `sqrt(self^2 + rhs^2)`, correctly
     /// rounded per `mode`. `None` if the rounded result does not fit.
     ///
@@ -799,6 +861,30 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// [`checked_div_int`](Self::checked_div_int), clamped to `MAX` for
+    /// `MIN / -1`, the one quotient that does not fit. `None` for `k == 0`
+    /// only.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<16>;
+    /// let m = Rounding::Floor;
+    /// let six = X::checked_from_int(6).unwrap();
+    /// assert_eq!(six.saturating_div_int(3, m), X::checked_from_int(2));
+    /// assert_eq!(X::MIN.saturating_div_int(-1, m), Some(X::MAX));
+    /// assert_eq!(six.saturating_div_int(0, m), None);
+    /// ```
+    pub const fn saturating_div_int(self, k: i64, mode: Rounding) -> Option<Self> {
+        if k == 0 {
+            return None;
+        }
+        Some(match self.checked_div_int(k, mode) {
+            Some(v) => v,
+            None => Self::MAX,
+        })
+    }
+
     /// How many whole `rhs` the value holds, as `i64::div_euclid` defines the
     /// quotient: the integer `q` with `self = q * rhs + r` and
     /// `0 <= r < |rhs|`, where `r` is [`checked_rem_euclid`](Self::checked_rem_euclid).
@@ -819,6 +905,29 @@ impl<const F: u32> Fx64<F> {
     #[inline]
     pub const fn checked_div_euclid(self, rhs: Self) -> Option<i64> {
         self.0.checked_div_euclid(rhs.0)
+    }
+
+    /// [`checked_div_euclid`](Self::checked_div_euclid), clamped to
+    /// `i64::MAX` for `MIN / -ULP`, the one quotient that does not fit.
+    /// `None` for a zero divisor only.
+    ///
+    /// ```
+    /// use safenum::Fx64;
+    ///
+    /// type X = Fx64<16>;
+    /// let q = |i| X::checked_from_int(i).unwrap();
+    /// assert_eq!(q(7).saturating_div_euclid(q(2)), Some(3));
+    /// assert_eq!(X::MIN.saturating_div_euclid(X::from_raw(-1)), Some(i64::MAX));
+    /// assert_eq!(q(7).saturating_div_euclid(X::ZERO), None);
+    /// ```
+    pub const fn saturating_div_euclid(self, rhs: Self) -> Option<i64> {
+        if rhs.0 == 0 {
+            return None;
+        }
+        Some(match self.checked_div_euclid(rhs) {
+            Some(q) => q,
+            None => i64::MAX,
+        })
     }
 
     /// What is left of the value once the whole `rhs` it holds are taken
@@ -1231,6 +1340,35 @@ impl<const F: u32> Fx64<F> {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
+    }
+
+    /// [`checked_atan2`](Self::checked_atan2), clamped to `MIN` or `MAX`
+    /// when the angle does not fit, which only the formats whose range ends
+    /// below `pi` allow. `None` when both are zero only: the origin has no
+    /// angle.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<62>;
+    /// let m = Rounding::Floor;
+    /// assert_eq!(X::ONE.saturating_atan2(X::ONE, m), X::ONE.checked_atan2(X::ONE, m));
+    /// // pi and -pi are outside the range of this format.
+    /// assert_eq!(X::ZERO.saturating_atan2(X::from_raw(-1), m), Some(X::MAX));
+    /// assert_eq!(X::from_raw(-1).saturating_atan2(X::MIN, m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_atan2(X::ZERO, m), None);
+    /// ```
+    pub const fn saturating_atan2(self, x: Self, mode: Rounding) -> Option<Self> {
+        if self.0 == 0 && x.0 == 0 {
+            return None;
+        }
+        Some(match self.checked_atan2(x, mode) {
+            Some(v) => v,
+            // The angle has the sign of the ordinate, and is pi on the
+            // negative half of the horizontal axis.
+            None if self.0.is_negative() => Self::MIN,
+            None => Self::MAX,
+        })
     }
 
     /// The arctangent of `self`, in radians, in `(-pi/2, pi/2)`. Never
@@ -1658,6 +1796,31 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// [`checked_ln`](Self::checked_ln), clamped to `MIN` when the
+    /// result does not fit: a logarithm is below its argument, so it leaves
+    /// the range downwards only, for a value close to zero. `None` for zero
+    /// or a negative value only.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<62>;
+    /// let m = Rounding::Floor;
+    /// assert_eq!(X::ONE.saturating_ln(m), Some(X::ZERO));
+    /// assert_eq!(X::from_raw(1).saturating_ln(m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_ln(m), None);
+    /// assert_eq!(X::from_raw(-1).saturating_ln(m), None);
+    /// ```
+    pub const fn saturating_ln(self, mode: Rounding) -> Option<Self> {
+        if self.0 <= 0 {
+            return None;
+        }
+        Some(match self.checked_ln(mode) {
+            Some(v) => v,
+            None => Self::MIN,
+        })
+    }
+
     /// The base-2 logarithm, with the guarantees of
     /// [`checked_ln`](Self::checked_ln). The logarithm of a power of two is
     /// the exact integer, or `None` when the format does not hold it.
@@ -1679,6 +1842,31 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// [`checked_log2`](Self::checked_log2), clamped to `MIN` when the
+    /// result does not fit: a logarithm is below its argument, so it leaves
+    /// the range downwards only, for a value close to zero. `None` for zero
+    /// or a negative value only.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<62>;
+    /// let m = Rounding::Floor;
+    /// assert_eq!(X::ONE.saturating_log2(m), Some(X::ZERO));
+    /// assert_eq!(X::from_raw(1).saturating_log2(m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_log2(m), None);
+    /// assert_eq!(X::from_raw(-1).saturating_log2(m), None);
+    /// ```
+    pub const fn saturating_log2(self, mode: Rounding) -> Option<Self> {
+        if self.0 <= 0 {
+            return None;
+        }
+        Some(match self.checked_log2(mode) {
+            Some(v) => v,
+            None => Self::MIN,
+        })
+    }
+
     /// The base-10 logarithm, with the guarantees of
     /// [`checked_ln`](Self::checked_ln). The logarithm of a power of ten is
     /// the exact integer, or `None` when the format does not hold it.
@@ -1697,6 +1885,31 @@ impl<const F: u32> Fx64<F> {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
+    }
+
+    /// [`checked_log10`](Self::checked_log10), clamped to `MIN` when the
+    /// result does not fit: a logarithm is below its argument, so it leaves
+    /// the range downwards only, for a value close to zero. `None` for zero
+    /// or a negative value only.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<62>;
+    /// let m = Rounding::Floor;
+    /// assert_eq!(X::ONE.saturating_log10(m), Some(X::ZERO));
+    /// assert_eq!(X::from_raw(1).saturating_log10(m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_log10(m), None);
+    /// assert_eq!(X::from_raw(-1).saturating_log10(m), None);
+    /// ```
+    pub const fn saturating_log10(self, mode: Rounding) -> Option<Self> {
+        if self.0 <= 0 {
+            return None;
+        }
+        Some(match self.checked_log10(mode) {
+            Some(v) => v,
+            None => Self::MIN,
+        })
     }
 
     /// The integer power `self^n`. `None` if the result does not fit, and
@@ -1731,6 +1944,33 @@ impl<const F: u32> Fx64<F> {
         }
     }
 
+    /// [`checked_powi`](Self::checked_powi), clamped to `MIN` or `MAX` when
+    /// the result does not fit: `MIN` for an odd power of a negative value,
+    /// `MAX` otherwise. `None` for zero to a negative power only.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<16>;
+    /// let m = Rounding::Floor;
+    /// let q = |i| X::checked_from_int(i).unwrap();
+    /// assert_eq!(q(2).saturating_powi(3, m), Some(q(8)));
+    /// assert_eq!(X::MAX.saturating_powi(2, m), Some(X::MAX));
+    /// assert_eq!(X::MIN.saturating_powi(2, m), Some(X::MAX));
+    /// assert_eq!(X::MIN.saturating_powi(3, m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_powi(-1, m), None);
+    /// ```
+    pub const fn saturating_powi(self, n: i32, mode: Rounding) -> Option<Self> {
+        if self.0 == 0 && n < 0 {
+            return None;
+        }
+        Some(match self.checked_powi(n, mode) {
+            Some(v) => v,
+            None if self.0.is_negative() && n & 1 != 0 => Self::MIN,
+            None => Self::MAX,
+        })
+    }
+
     /// The power `self^exp`, for an exponent of the same format. `None` if
     /// the result does not fit, for zero to a negative power, and for a
     /// negative `self` with an exponent that is not an integer.
@@ -1762,6 +2002,38 @@ impl<const F: u32> Fx64<F> {
             Some(raw) => Some(Self(raw)),
             None => None,
         }
+    }
+
+    /// [`checked_pow`](Self::checked_pow), clamped to `MIN` or `MAX` when
+    /// the result does not fit: `MIN` for an odd integer power of a negative
+    /// value, `MAX` otherwise. `None` for zero to a negative power and for a
+    /// negative `self` with an exponent that is not an integer, which have
+    /// no value to clamp to.
+    ///
+    /// ```
+    /// use safenum::{Fx64, Rounding};
+    ///
+    /// type X = Fx64<16>;
+    /// let m = Rounding::Floor;
+    /// let q = |i| X::checked_from_int(i).unwrap();
+    /// let half = X::from_raw(X::ONE.raw() / 2);
+    /// assert_eq!(q(2).saturating_pow(q(3), m), Some(q(8)));
+    /// assert_eq!(X::MAX.saturating_pow(q(2), m), Some(X::MAX));
+    /// assert_eq!(X::MIN.saturating_pow(q(3), m), Some(X::MIN));
+    /// assert_eq!(X::ZERO.saturating_pow(q(-1), m), None);
+    /// assert_eq!(q(-2).saturating_pow(half, m), None);
+    /// ```
+    pub const fn saturating_pow(self, exp: Self, mode: Rounding) -> Option<Self> {
+        let whole = exp.fract().is_zero();
+        if (self.0 == 0 && exp.0 < 0) || (self.0 < 0 && !whole) {
+            return None;
+        }
+        Some(match self.checked_pow(exp, mode) {
+            Some(v) => v,
+            // A negative base has a whole exponent here: its parity decides.
+            None if self.0.is_negative() && exp.round_to_int(Rounding::Trunc) & 1 != 0 => Self::MIN,
+            None => Self::MAX,
+        })
     }
 }
 
@@ -4037,5 +4309,85 @@ mod tests {
             assert_eq!(X::ZERO.saturating_exp2(m), X::ONE);
             assert_eq!(X::ZERO.saturating_exp10(m), X::ONE);
         }
+    }
+
+    #[test]
+    fn saturating_forms_keep_none_for_an_operation_without_a_value() {
+        type X = Fx64<16>;
+        type Y = Fx64<62>;
+        let m = Floor;
+        let q = |i: i64| X::from_raw(i * X::ONE.raw());
+        let half = X::from_raw(X::ONE.raw() / 2);
+        // The reciprocal: zero has none, a value near zero is clamped on its side.
+        assert_eq!(X::ZERO.saturating_recip(m), None);
+        assert_eq!(q(4).saturating_recip(m), q(4).checked_recip(m));
+        assert_eq!(Y::from_raw(1).saturating_recip(m), Some(Y::MAX));
+        assert_eq!(Y::from_raw(-1).saturating_recip(m), Some(Y::MIN));
+        // The quotients: a zero divisor has none, MIN by -1 is clamped upwards.
+        assert_eq!(q(6).saturating_div_int(0, m), None);
+        assert_eq!(q(6).saturating_div_int(3, m), Some(q(2)));
+        assert_eq!(X::MIN.saturating_div_int(-1, m), Some(X::MAX));
+        assert_eq!(q(7).saturating_div_euclid(X::ZERO), None);
+        assert_eq!(q(7).saturating_div_euclid(q(2)), Some(3));
+        assert_eq!(q(-7).saturating_div_euclid(q(2)), Some(-4));
+        assert_eq!(
+            X::MIN.saturating_div_euclid(X::from_raw(-1)),
+            Some(i64::MAX)
+        );
+        // The logarithms: none at zero and below, clamped downwards near zero.
+        for x in [Y::ZERO, Y::from_raw(-1), Y::MIN] {
+            assert_eq!(x.saturating_ln(m), None);
+            assert_eq!(x.saturating_log2(m), None);
+            assert_eq!(x.saturating_log10(m), None);
+        }
+        assert_eq!(Y::from_raw(1).saturating_ln(m), Some(Y::MIN));
+        assert_eq!(Y::from_raw(1).saturating_log2(m), Some(Y::MIN));
+        assert_eq!(Y::from_raw(1).saturating_log10(m), Some(Y::MIN));
+        assert_eq!(Y::ONE.saturating_ln(m), Some(Y::ZERO));
+        assert_eq!(Y::ONE.saturating_log2(m), Some(Y::ZERO));
+        assert_eq!(Y::ONE.saturating_log10(m), Some(Y::ZERO));
+        // The powers: the bound has the sign of the result.
+        assert_eq!(X::ZERO.saturating_powi(-1, m), None);
+        assert_eq!(X::ZERO.saturating_powi(0, m), Some(X::ONE));
+        assert_eq!(q(2).saturating_powi(3, m), Some(q(8)));
+        assert_eq!(X::MAX.saturating_powi(3, m), Some(X::MAX));
+        assert_eq!(X::MIN.saturating_powi(2, m), Some(X::MAX));
+        assert_eq!(X::MIN.saturating_powi(3, m), Some(X::MIN));
+        assert_eq!(Y::from_raw(-1).saturating_powi(-3, m), Some(Y::MIN));
+        assert_eq!(Y::from_raw(-1).saturating_powi(-2, m), Some(Y::MAX));
+        assert_eq!(X::ZERO.saturating_pow(q(-1), m), None);
+        assert_eq!(X::ZERO.saturating_pow(X::from_raw(-1), m), None);
+        assert_eq!(q(-2).saturating_pow(half, m), None);
+        assert_eq!(X::ZERO.saturating_pow(X::ZERO, m), Some(X::ONE));
+        assert_eq!(X::ZERO.saturating_pow(half, m), Some(X::ZERO));
+        assert_eq!(q(2).saturating_pow(q(3), m), Some(q(8)));
+        assert_eq!(X::MAX.saturating_pow(q(2), m), Some(X::MAX));
+        assert_eq!(X::MIN.saturating_pow(q(2), m), Some(X::MAX));
+        assert_eq!(X::MIN.saturating_pow(q(3), m), Some(X::MIN));
+        // The dot product: none for two lengths, clamped on the side of the total.
+        assert_eq!(X::saturating_dot(&[q(2)], &[q(2), q(2)], m), None);
+        assert_eq!(
+            X::saturating_dot(&[q(2), q(2)], &[q(2), X::ONE], m),
+            Some(q(6))
+        );
+        assert_eq!(X::saturating_dot(&[X::MAX], &[X::MAX], m), Some(X::MAX));
+        assert_eq!(X::saturating_dot(&[X::MAX], &[X::MIN], m), Some(X::MIN));
+        assert_eq!(
+            X::saturating_dot(&[X::MIN; 5], &[X::MIN; 5], m),
+            Some(X::MAX)
+        );
+        assert_eq!(
+            X::saturating_dot(&[X::MIN; 5], &[X::MAX; 5], m),
+            Some(X::MIN)
+        );
+        // An angle is clamped only where the range ends below pi.
+        assert_eq!(Y::ZERO.saturating_atan2(Y::from_raw(-1), m), Some(Y::MAX));
+        assert_eq!(Y::from_raw(1).saturating_atan2(Y::MIN, m), Some(Y::MAX));
+        assert_eq!(Y::from_raw(-1).saturating_atan2(Y::MIN, m), Some(Y::MIN));
+        assert_eq!(
+            Y::ONE.saturating_atan2(Y::ONE, m),
+            Y::ONE.checked_atan2(Y::ONE, m)
+        );
+        assert_eq!(Y::ZERO.saturating_atan2(Y::ZERO, m), None);
     }
 }

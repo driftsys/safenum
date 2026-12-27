@@ -17,6 +17,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_sum(&xs)`                                      | `fit(xs[0] + xs[1] + ...)`, exact; zero for an empty slice                                      | `None` if the total does not fit; never for a partial sum      |
 | `saturating_sum(&xs)`                                   | `sat` of the same exact total                                                                   | never                                                          |
 | `checked_dot(&xs, &ys, mode)`                           | `fit(round((xs[0] * ys[0] + xs[1] * ys[1] + ...) / S, mode))`: one rounding, of the exact total | `None` if the lengths differ or the rounded total does not fit |
+| `saturating_dot(&xs, &ys, mode)`                        | the same with `sat`                                                                             | `None` if the lengths differ, only                             |
 | `checked_add`, `checked_sub`                            | exact                                                                                           | `None` on overflow                                             |
 | `saturating_add`, `saturating_sub`                      | exact, clamped                                                                                  | never                                                          |
 | `checked_neg`, `checked_abs`                            | exact                                                                                           | `None` for `MIN`                                               |
@@ -34,6 +35,7 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `saturating_div_to::<G, OUT>(b, mode)`                  | the same, clamped                                                                               | `None` for `b == 0` only                                       |
 | `checked_sqrt(mode)`                                    | `round(sqrt(a * S), mode)`, correctly rounded                                                   | `None` for a negative value only                               |
 | `checked_recip(mode)`                                   | `fit(round(S^2 / a, mode))`                                                                     | `None` for `a == 0` or out of range                            |
+| `saturating_recip(mode)`                                | the same with `sat`                                                                             | `None` for zero, only                                          |
 | `checked_hypot(b, mode)`                                | `fit(round(sqrt(a^2 + b^2), mode))`                                                             | `None` out of range                                            |
 | `saturating_hypot(rhs, mode)`                           | the same, `MAX` where the rounded length does not fit                                           | never                                                          |
 | `checked_mul_add(b, c, mode)`                           | `fit(round((a * b + c * S) / S, mode))`: product and sum exact, one rounding, of the sum        | `None` if the rounded sum does not fit                         |
@@ -41,7 +43,9 @@ An out-of-range `D` or `F` is a build error, as for the 32-bit types.
 | `checked_mul_int(k)`                                    | `fit(a * k)`, exact                                                                             | `None` on overflow                                             |
 | `saturating_mul_int(k)`                                 | the same with `sat`                                                                             | never                                                          |
 | `checked_div_int(k, mode)`                              | `round(a / k, mode)`                                                                            | `None` for `k == 0` and for `MIN / -1`                         |
+| `saturating_div_int(k, mode)`                           | the same, `MAX` for `MIN / -1`                                                                  | `None` if `k == 0`, only                                       |
 | `checked_div_euclid(b)`                                 | the integer `q` of `a = q * b + r`, `0 <= r < abs(b)`, as an `i64`                              | `None` for `b == 0` and for `MIN` by the value of raw `-1`     |
+| `saturating_div_euclid(b)`                              | the same, `i64::MAX` for `MIN / -ULP`                                                           | `None` for a zero divisor, only                                |
 | `checked_rem_euclid(b)`                                 | that `r`, exact, at the scale of the operands                                                   | `None` for `b == 0`                                            |
 | `round_to_int(mode)`                                    | `round(a / S, mode)`, an `i64`                                                                  | never                                                          |
 | `fract()`                                               | `a - trunc(a / S) * S`, exact, of the sign of `a`                                               | never                                                          |
@@ -80,16 +84,17 @@ integer so that `checked_mul_int` applies it exactly.
 
 On both types, with `S` the scale of the format and angles in radians:
 
-| Function                                                    | Result                                                                                                                                         | Fails                                                                               |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `sin(mode)`, `cos(mode)`                                    | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                                                        | never                                                                               |
-| `sin_cos(mode)`                                             | the pair `(sin, cos)` from one reduction of the angle                                                                                          | never                                                                               |
-| `sin_turns(mode)`, `cos_turns(mode)`, `sin_cos_turns(mode)` | `sin(2 pi x) * S` and `cos(2 pi x) * S` for an angle in turns, and their pair: faithful, and exact at a whole number of quarter turns          | never                                                                               |
-| `checked_atan2(x, mode)`                                    | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step)                                 | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians)      |
-| `atan(mode)`                                                | the angle of the point `(1, x)`, faithful, same bound                                                                                          | never                                                                               |
-| `checked_atan2_turns(x, mode)`, `atan_turns(mode)`          | the same angles in turns, in `(-1/2, 1/2]`: faithful with the same bound, and the eighths of a turn rounded once on the axes and the diagonals | `None` at the origin only; `atan_turns` never                                       |
-| `checked_to_degrees(mode)`, `saturating_to_degrees(mode)`   | `round(raw * 180 / pi, mode)`: radians to degrees, correctly rounded                                                                           | `None`, or the bound, if it does not fit (the result is about 57.3 times the input) |
-| `to_radians(mode)`                                          | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                           | never                                                                               |
+| Function                                                              | Result                                                                                                                                         | Fails                                                                               |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `sin(mode)`, `cos(mode)`                                              | `sin(x) * S` and `cos(x) * S`, faithful (error bound `2^-45` of a step)                                                                        | never                                                                               |
+| `sin_cos(mode)`                                                       | the pair `(sin, cos)` from one reduction of the angle                                                                                          | never                                                                               |
+| `sin_turns(mode)`, `cos_turns(mode)`, `sin_cos_turns(mode)`           | `sin(2 pi x) * S` and `cos(2 pi x) * S` for an angle in turns, and their pair: faithful, and exact at a whole number of quarter turns          | never                                                                               |
+| `checked_atan2(x, mode)`                                              | the angle of the point `(x, y)` for the receiver `y`, in `(-pi, pi]`, faithful (error bound `2^-59` of a step)                                 | `None` at the origin, or if the angle does not fit (`Fx64<62>` from 2 radians)      |
+| `saturating_atan2(x, mode)` (`Fx64` only: every angle fits a `Dec64`) | the same, `MIN` or `MAX` on the side of the angle where it does not fit                                                                        | `None` when both are zero, only                                                     |
+| `atan(mode)`                                                          | the angle of the point `(1, x)`, faithful, same bound                                                                                          | never                                                                               |
+| `checked_atan2_turns(x, mode)`, `atan_turns(mode)`                    | the same angles in turns, in `(-1/2, 1/2]`: faithful with the same bound, and the eighths of a turn rounded once on the axes and the diagonals | `None` at the origin only; `atan_turns` never                                       |
+| `checked_to_degrees(mode)`, `saturating_to_degrees(mode)`             | `round(raw * 180 / pi, mode)`: radians to degrees, correctly rounded                                                                           | `None`, or the bound, if it does not fit (the result is about 57.3 times the input) |
+| `to_radians(mode)`                                                    | `round(raw * pi / 180, mode)`: degrees to radians, correctly rounded                                                                           | never                                                                               |
 
 - **The sine and the cosine** are faithful, as on 32 bits: a nearest mode is
   within `1/2 + 2^-45` of a step of the true value; `Floor` is never above it
@@ -189,15 +194,16 @@ exact, never fails.
 
 On both types, with `S` the scale of the format:
 
-| Function                                                                  | Result                                                                | Fails                                                              |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `checked_exp(mode)`                                                       | `e^x * S`, faithful (error bound `2^-34` of a step)                   | `None` if the result does not fit                                  |
-| `checked_exp2(mode)`                                                      | `2^x * S`, faithful; exact power rounded once for an integer `x`      | `None` if the result does not fit                                  |
-| `checked_exp10(mode)`                                                     | `10^x * S`, faithful; exact for an integer `x` whose power is a value | `None` if the result does not fit                                  |
-| `saturating_exp(mode)`, `saturating_exp2(mode)`, `saturating_exp10(mode)` | the three exponentials, `MAX` where the result does not fit           | never                                                              |
-| `checked_ln(mode)`                                                        | `ln(x) * S`, faithful (error bound `2^-37` of a step)                 | `None` for zero or a negative value, or if the result does not fit |
-| `checked_log2(mode)`                                                      | `log2(x) * S`, faithful; exact for a power of two                     | `None` for zero or a negative value, or if the result does not fit |
-| `checked_log10(mode)`                                                     | `log10(x) * S`, faithful; exact for a power of ten                    | `None` for zero or a negative value, or if the result does not fit |
+| Function                                                                  | Result                                                                            | Fails                                                              |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `checked_exp(mode)`                                                       | `e^x * S`, faithful (error bound `2^-34` of a step)                               | `None` if the result does not fit                                  |
+| `checked_exp2(mode)`                                                      | `2^x * S`, faithful; exact power rounded once for an integer `x`                  | `None` if the result does not fit                                  |
+| `checked_exp10(mode)`                                                     | `10^x * S`, faithful; exact for an integer `x` whose power is a value             | `None` if the result does not fit                                  |
+| `saturating_exp(mode)`, `saturating_exp2(mode)`, `saturating_exp10(mode)` | the three exponentials, `MAX` where the result does not fit                       | never                                                              |
+| `checked_ln(mode)`                                                        | `ln(x) * S`, faithful (error bound `2^-37` of a step)                             | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log2(mode)`                                                      | `log2(x) * S`, faithful; exact for a power of two                                 | `None` for zero or a negative value, or if the result does not fit |
+| `checked_log10(mode)`                                                     | `log10(x) * S`, faithful; exact for a power of ten                                | `None` for zero or a negative value, or if the result does not fit |
+| `saturating_ln(mode)`, `saturating_log2(mode)`, `saturating_log10(mode)`  | the three logarithms, `MIN` where the result does not fit (a value close to zero) | `None` for zero or a negative value, only                          |
 
 - **The exponentials** are faithful, not correctly rounded, as on 32 bits: a
   nearest mode is within `1/2 + 2^-34` of a step of the true value; `Floor` and
@@ -227,10 +233,12 @@ On both types, with `S` the scale of the format:
 
 On both types:
 
-| Function                 | Result                                                                                                                                             | Fails                                                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `checked_powi(n, mode)`  | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
-| `checked_pow(exp, mode)` | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+| Function                    | Result                                                                                                                                             | Fails                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `checked_powi(n, mode)`     | `x^n` for an integer `n`; exact when the result is a small fraction, faithful otherwise                                                            | `None` if the result does not fit, and for zero to a negative power                                                |
+| `saturating_powi(n, mode)`  | the same, `MIN` for an odd power of a negative value that does not fit, `MAX` for any other that does not                                          | `None` for zero to a negative power, only                                                                          |
+| `checked_pow(exp, mode)`    | `x^y` for an exponent of the same format; an integer exponent gives `checked_powi`; exact for a rational result of small terms, faithful otherwise | `None` if the result does not fit, for zero to a negative power, and for a negative `x` with a fractional exponent |
+| `saturating_pow(exp, mode)` | the same, clamped as `saturating_powi`                                                                                                             | `None` for zero to a negative power and for a negative base with an exponent that is not an integer, only          |
 
 - **`checked_powi`** computes `x^n` for an integer `n` of either sign. `x^0` is
   one, for zero too; `x^1` is `x`. With `x = p / q` in lowest terms, the result
@@ -450,6 +458,17 @@ of the 64-bit types are in [Signals](signal.md) and [Filters](filter.md).
   `tests/oracle_saturating.rs`; grid tests of `tests/grid_saturating.rs`. The
   hypotenuse and the exponentials are compared with their checked forms by the
   tests, not by a harness.
+- The saturating forms that keep `None` for an operation without a value
+  (`saturating_recip`, `saturating_div_int`, `saturating_div_euclid`,
+  `saturating_ln`, `saturating_log2`, `saturating_log10`, `saturating_powi`,
+  `saturating_pow`, `saturating_dot`, `saturating_atan2`): harnesses
+  `wide_saturating_quotients_small`, `wide_saturating_dot_small` (the quotients,
+  the reciprocal and the dot product of two terms, for the 8-bit raw values and
+  the two ends); unit test
+  `saturating_forms_keep_none_for_an_operation_without_a_value`; oracle tests
+  `*_domain` and `*_atan2` of `tests/oracle_saturating.rs`; grid tests of the
+  same names in `tests/grid_saturating.rs`. The logarithms, the powers and the
+  angle are compared with their checked forms by the tests, not by a harness.
 - `checked_ln`, `checked_log2`, `checked_log10`: harnesses `log64_exact_points`,
   `log64_of_non_positive_is_none`, `log64_kernel_total`, `log64_round_total`;
   unit tests `log_known_values`, `log_exact_points_and_ends` and those of

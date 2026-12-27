@@ -68,14 +68,22 @@ outside the domain or the range. `sin(m)`, `cos(m)`, `atan(m)`: `Self`; they
 cannot fail. `sin_cos(m)`: `(Self, Self)`, both from one reduction.
 `saturating_hypot(rhs, m)`, `saturating_exp(m)`, `saturating_exp2(m)`,
 `saturating_exp10(m)`: `Self`, `MAX` where the checked form returns `None`.
-`checked_atan2_turns(x, m)` (`None` at the origin only) and `atan_turns(m)` give
-the angle in turns, exact on the axes and the diagonals. Angles are in radians,
-except for `sin_turns(m)`, `cos_turns(m)` and `sin_cos_turns(m)`, which take
-turns (one is a full turn) and are exact at the quarter turns, on the four
-types. Between radians and degrees: `checked_to_degrees(m)`,
-`saturating_to_degrees(m)` and `to_radians(m)` convert, correctly rounded, on
-the four types. `checked_lerp` and `checked_interp` interpolate between two
-values and in a table.
+`saturating_recip(m)`, `saturating_div_int(k, m)`, `saturating_div_euclid(rhs)`,
+`saturating_ln(m)`, `saturating_log2(m)`, `saturating_log10(m)`,
+`saturating_powi(n, m)`, `saturating_pow(rhs, m)`, `saturating_atan2(x, m)`,
+`T::saturating_dot(&xs, &ys, m)`: each an `Option`, clamped to `MIN` or `MAX` on
+the side of the true result where it does not fit, and `None` only where the
+operation has no value at all (a zero divisor, the logarithm of a value that is
+not positive, zero to a negative power, the origin, two lengths). Generated code
+that needs a value in every cycle picks its own for that `None` and raises a
+fault flag. `checked_atan2_turns(x, m)` (`None` at the origin only) and
+`atan_turns(m)` give the angle in turns, exact on the axes and the diagonals.
+Angles are in radians, except for `sin_turns(m)`, `cos_turns(m)` and
+`sin_cos_turns(m)`, which take turns (one is a full turn) and are exact at the
+quarter turns, on the four types. Between radians and degrees:
+`checked_to_degrees(m)`, `saturating_to_degrees(m)` and `to_radians(m)` convert,
+correctly rounded, on the four types. `checked_lerp` and `checked_interp`
+interpolate between two values and in a table.
 
 ## Signals
 

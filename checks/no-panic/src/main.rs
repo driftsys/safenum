@@ -72,18 +72,21 @@ macro_rules! dec32 {
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(T::saturating_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
         bb(a.checked_mul_int(bb(3)));
         bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
+        bb(a.saturating_div_int(bb(3), m));
         bb(T::checked_from_f64(bb(1.5f64), m));
         bb(T::checked_from_f32(bb(1.5f32), m));
         bb(a.to_f64(m));
         bb(a.to_f32(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
+        bb(a.saturating_recip(m));
         bb(a.checked_hypot(b, m));
         bb(a.saturating_hypot(b, m));
         bb(a.checked_exp(m));
@@ -93,10 +96,15 @@ macro_rules! dec32 {
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
+        bb(a.saturating_ln(m));
         bb(a.checked_log2(m));
+        bb(a.saturating_log2(m));
         bb(a.checked_log10(m));
+        bb(a.saturating_log10(m));
         bb(a.checked_powi(bb(3), m));
+        bb(a.saturating_powi(bb(3), m));
         bb(a.checked_pow(b, m));
+        bb(a.saturating_pow(b, m));
         bb(a.sin(m));
         bb(a.cos(m));
         bb(a.sin_cos(m));
@@ -104,6 +112,7 @@ macro_rules! dec32 {
         bb(a.cos_turns(m));
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
+        bb(a.saturating_atan2(b, m));
         bb(a.atan(m));
         bb(a.checked_atan2_turns(b, m));
         bb(a.atan_turns(m));
@@ -114,6 +123,7 @@ macro_rules! dec32 {
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
+        bb(a.saturating_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
@@ -158,6 +168,7 @@ macro_rules! fx32 {
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(T::saturating_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
@@ -166,6 +177,7 @@ macro_rules! fx32 {
         bb(a.checked_mul_int(bb(3)));
         bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
+        bb(a.saturating_div_int(bb(3), m));
         bb(a.saturating_mul_to::<$f, $f>(b, m));
         bb(a.checked_mul_to::<0, 30>(Fx32::from_raw(bb(1)), m));
         bb(a.checked_div_to::<$f, $f>(b, m));
@@ -178,6 +190,7 @@ macro_rules! fx32 {
         bb(a.to_f32(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
+        bb(a.saturating_recip(m));
         bb(a.checked_hypot(b, m));
         bb(a.saturating_hypot(b, m));
         bb(a.checked_exp(m));
@@ -187,10 +200,15 @@ macro_rules! fx32 {
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
+        bb(a.saturating_ln(m));
         bb(a.checked_log2(m));
+        bb(a.saturating_log2(m));
         bb(a.checked_log10(m));
+        bb(a.saturating_log10(m));
         bb(a.checked_powi(bb(3), m));
+        bb(a.saturating_powi(bb(3), m));
         bb(a.checked_pow(b, m));
+        bb(a.saturating_pow(b, m));
         bb(a.sin(m));
         bb(a.cos(m));
         bb(a.sin_cos(m));
@@ -198,6 +216,7 @@ macro_rules! fx32 {
         bb(a.cos_turns(m));
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
+        bb(a.saturating_atan2(b, m));
         bb(a.atan(m));
         bb(a.checked_atan2_turns(b, m));
         bb(a.atan_turns(m));
@@ -208,6 +227,7 @@ macro_rules! fx32 {
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
+        bb(a.saturating_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
@@ -272,6 +292,7 @@ macro_rules! dec64 {
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(T::saturating_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
@@ -282,8 +303,10 @@ macro_rules! dec64 {
         bb(a.checked_mul_int(bb(3)));
         bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
+        bb(a.saturating_div_int(bb(3), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
+        bb(a.saturating_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
@@ -307,6 +330,7 @@ macro_rules! dec64 {
         bb(a.to_radians(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
+        bb(a.saturating_recip(m));
         bb(a.checked_hypot(b, m));
         bb(a.saturating_hypot(b, m));
         bb(a.checked_mul_to::<$d, 0>(b, m));
@@ -325,10 +349,15 @@ macro_rules! dec64 {
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
+        bb(a.saturating_ln(m));
         bb(a.checked_log2(m));
+        bb(a.saturating_log2(m));
         bb(a.checked_log10(m));
+        bb(a.saturating_log10(m));
         bb(a.checked_powi(bb(3), m));
+        bb(a.saturating_powi(bb(3), m));
         bb(a.checked_pow(b, m));
+        bb(a.saturating_pow(b, m));
         bb(a.checked_lerp(b, T::from_raw(bb(1)), m));
         bb(a.checked_interp(bb(&[a, b]), bb(&[b, a]), m));
     })*};
@@ -358,6 +387,7 @@ macro_rules! fx64 {
         bb(T::checked_sum(bb(&[a, b, a])));
         bb(T::saturating_sum(bb(&[a, b, a])));
         bb(T::checked_dot(bb(&[a, b]), bb(&[b, a]), m));
+        bb(T::saturating_dot(bb(&[a, b]), bb(&[b, a]), m));
         bb(a.checked_mul_add(b, a, m));
         bb(a.saturating_mul_add(b, a, m));
         bb(a.saturating_sub(b));
@@ -368,8 +398,10 @@ macro_rules! fx64 {
         bb(a.checked_mul_int(bb(3)));
         bb(a.saturating_mul_int(bb(3)));
         bb(a.checked_div_int(bb(3), m));
+        bb(a.saturating_div_int(bb(3), m));
         bb(a.round_to_int(m));
         bb(a.checked_div_euclid(b));
+        bb(a.saturating_div_euclid(b));
         bb(a.checked_rem_euclid(b));
         bb(a.fract());
         bb(a.checked_rescale::<0>(m));
@@ -385,6 +417,7 @@ macro_rules! fx64 {
         bb(a.cos_turns(m));
         bb(a.sin_cos_turns(m));
         bb(a.checked_atan2(b, m));
+        bb(a.saturating_atan2(b, m));
         bb(a.atan(m));
         bb(a.checked_atan2_turns(b, m));
         bb(a.atan_turns(m));
@@ -407,10 +440,14 @@ macro_rules! fx64 {
         bb(a.checked_exp2(m));
         bb(a.checked_exp10(m));
         bb(a.checked_ln(m));
+        bb(a.saturating_ln(m));
         bb(a.checked_log2(m));
+        bb(a.saturating_log2(m));
         bb(a.checked_log10(m));
+        bb(a.saturating_log10(m));
         bb(a.checked_sqrt(m));
         bb(a.checked_recip(m));
+        bb(a.saturating_recip(m));
         bb(a.checked_hypot(b, m));
         bb(a.saturating_hypot(b, m));
         bb(a.checked_mul_to::<$f, 0>(b, m));
@@ -422,7 +459,9 @@ macro_rules! fx64 {
         bb(a.saturating_div_to::<$f, 0>(b, m));
         bb(a.saturating_div_to::<$f, 62>(b, m));
         bb(a.checked_powi(bb(3), m));
+        bb(a.saturating_powi(bb(3), m));
         bb(a.checked_pow(b, m));
+        bb(a.saturating_pow(b, m));
     })*};
 }
 
