@@ -108,7 +108,7 @@ just publish    # the current version to crates.io, from its tag; nothing if it 
 
 CI (`.github/workflows/ci.yml`) runs only `just` recipes. On a pull request the
 mutation job tests the mutants of the changed lines only; the full run happens
-on `main`, cut into 48 parallel parts (`just mutants-shard`). The Kani harnesses
+on `main`, cut into 72 parallel parts (`just mutants-shard`). The Kani harnesses
 run in four parallel parts (`just kani-shard`). CI skips what a change cannot
 affect (`just ci-scope`): add a new file there only if no build, test or proof
 reads it.
