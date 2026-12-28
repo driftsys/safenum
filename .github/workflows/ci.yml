@@ -334,14 +334,16 @@ jobs:
       - name: mutants of the changed lines
         run: just mutants-diff ${{ github.base_ref }} ${{ matrix.shard }} 8
 
-  # main (when code or documentation changed) and a manual run test every mutant. There are about 3500 of
-  # them, each a build and a run of the tests, so the list is cut into 48
-  # parts tested side by side, of about 80 mutants each. A part runs the unit
+  # main (when code or documentation changed) and a manual run test every mutant. There are about 5100 of
+  # them, each a build and a run of the tests, so the list is cut into 72
+  # parts tested side by side, of about 70 mutants each. A part runs the unit
   # and oracle tests on its mutants first, and the whole suite only on those
   # they miss (checks/mutants/run.sh): with the whole suite on every mutant a
-  # part took 53 to 115 minutes, and six of 48 passed the limit.
+  # part took 53 to 115 minutes, and six of 48 passed the limit. With 48 parts
+  # of about 106 mutants a part took 90 minutes on average and reached the
+  # limit again: keep a part near 70 mutants as the library grows.
   mutants-full:
-    name: mutation testing (${{ matrix.shard }}/48)
+    name: mutation testing (${{ matrix.shard }}/72)
     needs: changes
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.mutants != 'false' }}
     runs-on: ubuntu-latest
@@ -398,6 +400,30 @@ jobs:
           45,
           46,
           47,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          63,
+          64,
+          65,
+          66,
+          67,
+          68,
+          69,
+          70,
+          71,
         ]
     steps:
       - uses: actions/checkout@v4
@@ -408,4 +434,4 @@ jobs:
         with:
           tool: just@${{ env.JUST_VERSION }},cargo-mutants@${{ env.MUTANTS_VERSION }}
       - name: one part of every mutant
-        run: just mutants-shard ${{ matrix.shard }} 48
+        run: just mutants-shard ${{ matrix.shard }} 72
