@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.1] (2026-12-29)
+
+### Features
+
+- **dec:** hold a table at its ends, and clamp the product and quotient of
+  decimals ([#174]) ([9095c2d]), closes [#171]
+- **fx:** saturating forms that keep None for an operation without a value
+  ([#173]) ([54ef19d]), refs [#171]
+- **fx:** saturating forms of the operations that fail on an overflow only
+  ([#172]) ([e8f7461]), refs [#171]
+
+[0.3.1]: https://github.com/driftsys/safenum/compare/v0.3.0...v0.3.1
+[9095c2d]: https://github.com/driftsys/safenum/commit/9095c2d
+[#174]: https://github.com/driftsys/safenum/issues/174
+[#171]: https://github.com/driftsys/safenum/issues/171
+[54ef19d]: https://github.com/driftsys/safenum/commit/54ef19d
+[#173]: https://github.com/driftsys/safenum/issues/173
+[e8f7461]: https://github.com/driftsys/safenum/commit/e8f7461
+[#172]: https://github.com/driftsys/safenum/issues/172
+
 ## [0.3.0] (2026-12-24)
 
 ### Performance
