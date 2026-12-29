@@ -92,6 +92,13 @@ jobs:
       - name: tag the current version
         if: inputs.action == 'tag-current'
         run: just release-tag-current
+      - name: deploy the docs for the new tag
+        if: inputs.action == 'bump'
+        # On main, which is the tagged commit: the github-pages environment
+        # only lets main deploy, so a run on the tag ref is rejected.
+        run: gh workflow run docs.yml --ref main
+      # Last: a refusal by crates.io then leaves the tag pushed and the docs
+      # deployed, and `publish-current` finishes the release.
       - name: get a crates.io token for this run
         id: crates-io
         uses: rust-lang/crates-io-auth-action@v1
@@ -99,8 +106,3 @@ jobs:
         run: just publish
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
-      - name: deploy the docs for the new tag
-        if: inputs.action == 'bump'
-        # On main, which is the tagged commit: the github-pages environment
-        # only lets main deploy, so a run on the tag ref is rejected.
-        run: gh workflow run docs.yml --ref main
